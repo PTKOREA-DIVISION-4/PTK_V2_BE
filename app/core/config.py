@@ -32,10 +32,10 @@ class Settings(BaseSettings):
 
     # MySQL 8.0 (utf8mb4)
     DATABASE_URL: str = (
-        "mysql+aiomysql://factbook:factbook_pw@127.0.0.1:3306/factbook?charset=utf8mb4"
+        "mysql+aiomysql://factbook:factbook_pw@127.0.0.1:3307/factbook?charset=utf8mb4"
     )
     DATABASE_SYNC_URL: str = (
-        "mysql+pymysql://factbook:factbook_pw@127.0.0.1:3306/factbook?charset=utf8mb4"
+        "mysql+pymysql://factbook:factbook_pw@127.0.0.1:3307/factbook?charset=utf8mb4"
     )
     DB_AUTO_CREATE_TABLES: bool = True
 
