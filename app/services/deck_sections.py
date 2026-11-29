@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from typing import Any
+from urllib.parse import urlparse
 
 from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsTopPost
 from app.models.factbook import FactItem, SlideDraft
@@ -11,13 +12,103 @@ from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.press_metrics_service import PressMetricsService
 
 PART_LABELS: dict[str, tuple[str, str]] = {
-    SectionCode.OVERVIEW.value: ("PART 0", "분석 개요"),
+    SectionCode.OVERVIEW.value: ("PART 0", "Executive Summary"),
     SectionCode.OWN.value: ("PART 1", "자사 분석 (제품·SNS·언론보도)"),
     SectionCode.MARKET.value: ("PART 2", "시장 분석 (규모·수요·플레이어)"),
     SectionCode.COMPETITOR.value: ("PART 3", "경쟁사 분석 (1:1 심층·PR·마케팅)"),
     SectionCode.CONSUMER.value: ("PART 4", "소비자 분석 · 트렌드 · 벤치마크"),
     SectionCode.SUMMARY_CONCLUSION.value: ("PART 5", "종합 요약 · 전략 방향 · 출처"),
 }
+
+
+_JARGON_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ("단일 분석 타겟:", ""),
+    ("단일 분석 타겟 :", ""),
+    ("단일 분석 타겟", "분석 대상"),
+    ("단일 브랜드·제품 원칙:", ""),
+    ("단일 브랜드·제품 원칙", "주력 제품 기준"),
+    ("단일 브랜드·단일 주력 제품 원칙 적용", "브랜드·주력 제품 기준"),
+    ("비교 경쟁 세트", "주요 경쟁사"),
+    ("경쟁 세트", "주요 경쟁사"),
+    ("수집·검증 원천", "조사 출처"),
+    ("관찰된 특징", "핵심 인사이트"),
+    ("트랙 분기:", ""),
+    ("트랙 분기", "분석 방향"),
+    ("확인 못 함 (원문 수치 구조화)", "-"),
+    ("확인 못 함 (원문 구조화 필요)", "-"),
+    ("확인 못 함 (수집 원문 부족 — 추가 리서치 권장)", ""),
+    ("확인 못 함 (공식 계정 URL 또는 기간 내 게시물 부족)", ""),
+    ("제공된 자료에 따르면", ""),
+    ("수집된 자료에 따르면", ""),
+)
+
+_ENDING_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"불가하다(?=\.?\s*$)"), "불가"),
+    (re.compile(r"불가합니다(?=\.?\s*$)"), "불가"),
+    (re.compile(r"필요하다(?=\.?\s*$)"), "필요"),
+    (re.compile(r"필요합니다(?=\.?\s*$)"), "필요"),
+    (re.compile(r"가능하다(?=\.?\s*$)"), "가능"),
+    (re.compile(r"가능합니다(?=\.?\s*$)"), "가능"),
+    (re.compile(r"중요하다(?=\.?\s*$)"), "중요"),
+    (re.compile(r"유효하다(?=\.?\s*$)"), "유효"),
+    (re.compile(r"부족하다(?=\.?\s*$)"), "부족"),
+    (re.compile(r"다양하다(?=\.?\s*$)"), "다양"),
+    (re.compile(r"뚜렷하다(?=\.?\s*$)"), "뚜렷"),
+    (re.compile(r"우세하다(?=\.?\s*$)"), "우세"),
+    (re.compile(r"양호하다(?=\.?\s*$)"), "양호"),
+    (re.compile(r"저조하다(?=\.?\s*$)"), "저조"),
+    (re.compile(r"미미하다(?=\.?\s*$)"), "미미"),
+    (re.compile(r"있습니다(?=\.?\s*$)"), "있음"),
+    (re.compile(r"있다(?=\.?\s*$)"), "있음"),
+    (re.compile(r"없습니다(?=\.?\s*$)"), "없음"),
+    (re.compile(r"없다(?=\.?\s*$)"), "없음"),
+    (re.compile(r"분석된다(?=\.?\s*$)"), "분석됨"),
+    (re.compile(r"확인된다(?=\.?\s*$)"), "확인됨"),
+    (re.compile(r"추정된다(?=\.?\s*$)"), "추정됨"),
+    (re.compile(r"집계된다(?=\.?\s*$)"), "집계됨"),
+    (re.compile(r"판단된다(?=\.?\s*$)"), "판단됨"),
+    (re.compile(r"예상된다(?=\.?\s*$)"), "예상됨"),
+    (re.compile(r"해석된다(?=\.?\s*$)"), "해석됨"),
+    (re.compile(r"요구된다(?=\.?\s*$)"), "요구됨"),
+    (re.compile(r"됩니다(?=\.?\s*$)"), "됨"),
+    (re.compile(r"된다(?=\.?\s*$)"), "됨"),
+    (re.compile(r"합니다(?=\.?\s*$)"), "함"),
+    (re.compile(r"한다(?=\.?\s*$)"), "함"),
+    (re.compile(r"달한다(?=\.?\s*$)"), "달함"),
+    (re.compile(r"보인다(?=\.?\s*$)"), "보임"),
+    (re.compile(r"나타난다(?=\.?\s*$)"), "나타남"),
+    (re.compile(r"높다(?=\.?\s*$)"), "높음"),
+    (re.compile(r"낮다(?=\.?\s*$)"), "낮음"),
+    (re.compile(r"크다(?=\.?\s*$)"), "큼"),
+    (re.compile(r"적다(?=\.?\s*$)"), "적음"),
+    (re.compile(r"많다(?=\.?\s*$)"), "많음"),
+    (re.compile(r"([가-힣])이다(?=\.?\s*$)"), r"\1임"),
+    (re.compile(r"([가-힣])입니다(?=\.?\s*$)"), r"\1임"),
+)
+
+
+def _format_publisher_or_host(raw: str | None) -> str:
+    s = clean_slide_text(raw)
+    if not s:
+        return "-"
+    if s.startswith("http://") or s.startswith("https://"):
+        try:
+            host = urlparse(s).netloc.replace("www.", "")
+            return host or "-"
+        except Exception:
+            return "-"
+    return s
+
+
+def _fmt_kr_num(n: int | float) -> str:
+    val = int(round(n))
+    if val >= 100_000_000:
+        return f"{val / 100_000_000:.1f}억"
+    if val >= 1_000_000:
+        return f"{round(val / 10_000):,}만"
+    if val >= 10_000:
+        return f"{val / 10_000:.1f}만"
+    return f"{val:,}"
 
 
 def clean_slide_text(text: str | None) -> str:
@@ -30,6 +121,25 @@ def clean_slide_text(text: str | None) -> str:
     cleaned = re.sub(r"\.{2,}", "…", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned
+
+
+def polish_korean_ppt_style(text: str | None, *, convert_endings: bool = True) -> str:
+    """Replace AI/system jargon and convert prose ~다 endings to crisp PPT noun endings."""
+    t = clean_slide_text(text)
+    if not t:
+        return ""
+    if t.startswith("http://") or t.startswith("https://"):
+        return t
+    for old, new in _JARGON_REPLACEMENTS:
+        if old in t:
+            t = t.replace(old, new)
+    t = re.sub(r"\s{2,}", " ", t).strip()
+    if convert_endings and t:
+        for pat, repl in _ENDING_REPLACEMENTS:
+            t = pat.sub(repl, t)
+        if t.endswith(".") and not t.endswith("..") and not re.search(r"\d\.$", t):
+            t = t[:-1].rstrip()
+    return t
 
 
 def smart_truncate(text: str | None, max_len: int) -> str:
@@ -46,11 +156,13 @@ def smart_truncate(text: str | None, max_len: int) -> str:
 
 
 def format_post_metrics_caption(p: SnsTopPost) -> str:
-    """Format post engagement stats cleanly without zero-view noise for IG photo posts."""
-    parts = [f"좋아요 {p.likes:,}", f"댓글 {p.comments:,}"]
+    """Format compact, non-wrapping Korean engagement metrics for executive slides."""
+    parts: list[str] = []
     if p.views > 0:
-        parts.insert(0, f"조회 {p.views:,}")
-    return f"{p.published_at.strftime('%Y-%m-%d')} | " + " / ".join(parts)
+        parts.append(f"조회 {_fmt_kr_num(p.views)}")
+    parts.append(f"좋아요 {_fmt_kr_num(p.likes)}")
+    parts.append(f"댓글 {_fmt_kr_num(p.comments)}")
+    return " · ".join(parts)
 
 
 def facts_to_bullets(
@@ -59,14 +171,14 @@ def facts_to_bullets(
     bullets: list[dict[str, Any]] = []
     seen_claims: set[str] = set()
     for f in facts:
-        claim = smart_truncate(f.claim_text, 145)
+        claim = smart_truncate(polish_korean_ppt_style(f.claim_text), 115)
         if not claim or claim in seen_claims:
             continue
         seen_claims.add(claim)
         bullets.append(
             {
                 "claim": claim,
-                "evidence_quote": smart_truncate(f.evidence_quote, 130) or None,
+                "evidence_quote": smart_truncate(clean_slide_text(f.evidence_quote), 95) or None,
                 "source_name": f.source_name,
                 "source_url": f.source_url,
                 "fact_id": f.id,
@@ -77,9 +189,9 @@ def facts_to_bullets(
     if not bullets:
         bullets.append(
             {
-                "claim": fallback_claim,
-                "evidence_quote": "확인 못 함 (수집 원문 부족 — 추가 리서치 권장)",
-                "source_name": "팩트북 검증 기준",
+                "claim": polish_korean_ppt_style(fallback_claim),
+                "evidence_quote": None,
+                "source_name": None,
                 "source_url": None,
                 "fact_id": None,
             }
@@ -88,16 +200,16 @@ def facts_to_bullets(
 
 
 def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
-    """Apply clean_slide_text to top-level text, bullets, KPIs, and table cells."""
-    slide.title = smart_truncate(slide.title, 120)
-    slide.headcopy = clean_slide_text(slide.headcopy)[:360]
+    """Apply clean_slide_text and Korean PPT tone polish to slide titles, copy, KPIs, and tables."""
+    slide.title = smart_truncate(polish_korean_ppt_style(slide.title, convert_endings=False), 120)
+    slide.headcopy = polish_korean_ppt_style(slide.headcopy)[:220]
     slide.footnote = clean_slide_text(slide.footnote)[:480] if slide.footnote else None
     if slide.bullets_json:
         slide.bullets_json = [
             {
                 **b,
-                "claim": smart_truncate(b.get("claim"), 155),
-                "evidence_quote": smart_truncate(b.get("evidence_quote"), 135) or None,
+                "claim": smart_truncate(polish_korean_ppt_style(b.get("claim")), 135),
+                "evidence_quote": smart_truncate(b.get("evidence_quote"), 115) or None,
                 "source_name": smart_truncate(b.get("source_name"), 44) or None,
             }
             for b in slide.bullets_json
@@ -106,13 +218,36 @@ def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
         slide.kpi_cards_json = [
             {
                 **k,
-                "label": clean_slide_text(k.get("label"))[:28],
+                "label": polish_korean_ppt_style(k.get("label"), convert_endings=False)[:28],
                 "value": clean_slide_text(k.get("value"))[:26],
                 "delta": clean_slide_text(k.get("delta"))[:34] or None,
                 "basis": clean_slide_text(k.get("basis"))[:34] or None,
             }
             for k in slide.kpi_cards_json
         ]
+    if slide.table_json and isinstance(slide.table_json, dict) and slide.slide_type != "APPENDIX_SOURCES":
+        rows = slide.table_json.get("rows") or []
+        polished_rows = []
+        for row in rows:
+            if not isinstance(row, list):
+                continue
+            polished_rows.append(
+                [
+                    polish_korean_ppt_style(str(cell), convert_endings=False)
+                    if not (str(cell).startswith("http://") or str(cell).startswith("https://"))
+                    else str(cell)
+                    for cell in row
+                ]
+            )
+        slide.table_json = {**slide.table_json, "rows": polished_rows}
+    if slide.as_is_to_be_json and isinstance(slide.as_is_to_be_json, dict):
+        a2b = slide.as_is_to_be_json
+        slide.as_is_to_be_json = {
+            **a2b,
+            "as_is_points": [polish_korean_ppt_style(x) for x in (a2b.get("as_is_points") or []) if clean_slide_text(x)],
+            "key_issues": [polish_korean_ppt_style(x) for x in (a2b.get("key_issues") or []) if clean_slide_text(x)],
+            "to_be_directions": [polish_korean_ppt_style(x) for x in (a2b.get("to_be_directions") or []) if clean_slide_text(x)],
+        }
     return slide
 
 
@@ -310,14 +445,14 @@ def _sns_cards_for_posts(
     return [
         {
             "asset_type": "SNS_TOP5_CARD",
-            "title": f"TOP {p.rank_order} | {p.brand_label} · {p.platform}",
+            "title": f"TOP {p.rank_order} | {p.brand_label}",
             "local_path": (
                 asset_by_id[p.media_asset_id].local_path
                 if p.media_asset_id in asset_by_id
                 else None
             ),
             "caption": format_post_metrics_caption(p),
-            "annotation_text": smart_truncate(p.caption, 78),
+            "annotation_text": smart_truncate(p.caption, 48),
             "metadata": {
                 "is_collab": p.is_creator_collab,
                 "post_url": p.post_url,
@@ -338,8 +473,8 @@ def _sns_bullets_for_posts(
     if not posts:
         return [
             {
-                "claim": empty_claim,
-                "evidence_quote": "확인 못 함 (공식 계정 URL 또는 기간 내 게시물 부족)",
+                "claim": polish_korean_ppt_style(empty_claim),
+                "evidence_quote": None,
                 "source_name": platform_label,
                 "source_url": None,
                 "fact_id": None,
@@ -347,8 +482,8 @@ def _sns_bullets_for_posts(
         ]
     return [
         {
-            "claim": f"[TOP {p.rank_order}] {smart_truncate(p.caption, 90)}",
-            "evidence_quote": format_post_metrics_caption(p),
+            "claim": f"TOP {p.rank_order} ({format_post_metrics_caption(p)}): {smart_truncate(p.caption, 56)}",
+            "evidence_quote": None,
             "source_name": f"{p.brand_label} {p.platform}",
             "source_url": p.post_url,
             "fact_id": None,
@@ -448,8 +583,8 @@ def build_own_section_slides(
                 "headers": ["진단 구분", "확인된 핵심 지표", "출처/근거"],
                 "rows": [
                     ["검색 점유율(SoS)", f"{own_share:.1f}% (후반기 {own_growth:+.1f}%)", "네이버 데이터랩"],
-                    ["공식 채널 TOP 1", format_post_metrics_caption(own_sns[0]) if own_sns else "확인 못 함", own_sns[0].platform if own_sns else "-"],
-                    ["주력 제품 포지션", f"{project.brand_name} {project.product_name}", "리서치 원문 구조화"],
+                    ["공식 채널 TOP 1", format_post_metrics_caption(own_sns[0]) if own_sns else "-", own_sns[0].platform if own_sns else "-"],
+                    ["주력 제품 포지션", f"{project.brand_name} {project.product_name}", "리서치 요약"],
                 ],
             },
             bullets_json=facts_to_bullets(own_facts, fallback_claim=f"{project.brand_name} 실적 및 브랜드 포지셔닝 요약"),
@@ -495,7 +630,7 @@ def build_own_section_slides(
             table_json={
                 "headers": ["라인업/규격", "소재·특징", "공식가 / 실판매가(할인)", "판매 채널"],
                 "rows": [
-                    [f"{project.product_name} 대표 규격", "공식 판매 상품 스펙 기준", "확인 못 함", "공식몰·이커머스"],
+                    [f"{project.product_name} 대표 규격", "공식 판매 상품 스펙 기준", "-", "공식몰·이커머스"],
                 ],
             },
             visual_assets_json=[
@@ -529,7 +664,7 @@ def build_own_section_slides(
             ]
         )
     if not account_rows:
-        account_rows.append(["공식 SNS", "계정 URL 미등록 또는 미수집", "확인 못 함", "0건", "수집 설정 확인 필요"])
+        account_rows.append(["공식 SNS", "계정 URL 미등록", "-", "0건", "수집 설정 필요"])
 
     slides.append(
         SlideDraft(
@@ -568,20 +703,15 @@ def build_own_section_slides(
             slide_order=order,
             slide_type="OWN_INSTAGRAM_TOP5",
             title="1-5. 자사 분석 — 공식 인스타그램 기간 내 인기 게시물 TOP 5",
-            headcopy=f"조사 기간({project.period_start}~{project.period_end}) 내 자사 인스타그램 고반응 콘텐츠 TOP 5 성과 및 소구점",
-            kpi_cards_json=[
-                {
-                    "label": f"IG TOP {p.rank_order}",
-                    "value": f"좋아요 {p.likes:,}",
-                    "delta": f"댓글 {p.comments:,}" + (f" · 조회 {p.views:,}" if p.views > 0 else ""),
-                    "basis": p.published_at.strftime("%Y-%m-%d"),
-                }
-                for p in ig_posts[:4]
-            ]
-            or [{"label": "Instagram TOP 5", "value": "수집 0건", "delta": "계정/기간 확인", "basis": "INSTAGRAM"}],
+            headcopy=(
+                f"자사 인스타그램 최고 반응 {format_post_metrics_caption(ig_posts[0])} 달성 — 고성과 포맷·소구점 분석"
+                if ig_posts
+                else f"조사 기간({project.period_start}~{project.period_end}) 내 자사 인스타그램 인기 게시물 TOP 5"
+            ),
+            kpi_cards_json=[],
             bullets_json=_sns_bullets_for_posts(
                 ig_posts,
-                empty_claim="기간 내 자사 인스타그램 게시물이 없거나 인스타그램 계정 URL이 등록되지 않았습니다.",
+                empty_claim="기간 내 자사 인스타그램 게시물 미수집 (계정 URL 및 수집 기간 점검 필요)",
                 platform_label="INSTAGRAM",
             ),
             visual_assets_json=_sns_cards_for_posts(ig_posts, asset_by_id),
@@ -599,20 +729,15 @@ def build_own_section_slides(
             slide_order=order,
             slide_type="OWN_YOUTUBE_TOP5",
             title="1-6. 자사 분석 — 공식 유튜브 기간 내 인기 영상 TOP 5",
-            headcopy=f"조사 기간({project.period_start}~{project.period_end}) 내 자사 유튜브 조회수·인게이지먼트 상위 영상 포맷 분석",
-            kpi_cards_json=[
-                {
-                    "label": f"YT TOP {p.rank_order}",
-                    "value": f"조회 {p.views:,}" if p.views > 0 else f"좋아요 {p.likes:,}",
-                    "delta": f"좋아요 {p.likes:,} / 댓글 {p.comments:,}",
-                    "basis": p.published_at.strftime("%Y-%m-%d"),
-                }
-                for p in yt_posts[:4]
-            ]
-            or [{"label": "YouTube TOP 5", "value": "수집 0건", "delta": "계정/기간 확인", "basis": "YOUTUBE"}],
+            headcopy=(
+                f"자사 유튜브 TOP 1 {format_post_metrics_caption(yt_posts[0])} 기록 — 고조회 영상 패턴 도출"
+                if yt_posts
+                else f"조사 기간({project.period_start}~{project.period_end}) 내 자사 유튜브 인기 영상 TOP 5"
+            ),
+            kpi_cards_json=[],
             bullets_json=_sns_bullets_for_posts(
                 yt_posts,
-                empty_claim="기간 내 자사 유튜브 영상이 없거나 유튜브 채널 URL이 등록되지 않았습니다.",
+                empty_claim="기간 내 자사 유튜브 영상 미수집 (채널 URL 및 수집 기간 점검 필요)",
                 platform_label="YOUTUBE",
             ),
             visual_assets_json=_sns_cards_for_posts(yt_posts, asset_by_id),
@@ -627,11 +752,11 @@ def build_own_section_slides(
             p.published_at.strftime("%Y-%m-%d"),
             smart_truncate(p.caption, 36) or "-",
             p.platform,
-            f"조회 {p.views:,}" if p.views > 0 else "-",
-            f"좋아요 {p.likes:,} / 댓글 {p.comments:,}",
+            f"조회 {_fmt_kr_num(p.views)}" if p.views > 0 else "-",
+            f"좋아요 {_fmt_kr_num(p.likes)} / 댓글 {_fmt_kr_num(p.comments)}",
         ]
         for p in collab_sns[:6]
-    ] or [["기간 내 수집", "크리에이터 협업 탐지 건 부족", "-", "확인 못 함", "-"]]
+    ] or [["기간 내 수집", "크리에이터 협업 탐지 건 부족", "-", "-", "-"]]
 
     slides.append(
         SlideDraft(
@@ -653,9 +778,20 @@ def build_own_section_slides(
 
     # 1-8. 자사 언론 보도(News/PR) 추이
     press_rows = [
-        [r[0], r[1], r[2], r[3], r[4]] for r in press_summary["sample_rows"][:6]
+        [r[0], r[1], r[2], r[3], _format_publisher_or_host(r[4])] for r in press_summary["sample_rows"][:6]
     ] or [["수집 기간", project.brand_name, "일반", "확인된 자사 언론 보도 건 없음", "-"]]
     monthly_items = press_summary["monthly_items"]
+    press_kpis = (
+        [
+            {"label": "누적 수집 보도", "value": f"{press_summary['total_articles']}건", "delta": f"{len(monthly_items)}개월 분포", "basis": "국내 언론 News/PR"},
+            *[
+                {"label": f"주제: {t['label']}", "value": f"{t['value']}건", "delta": "기사 키워드 분류", "basis": "국내 언론"}
+                for t in press_summary["topic_items"][:3]
+            ],
+        ]
+        if press_summary["total_articles"] > 0
+        else []
+    )
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -666,16 +802,12 @@ def build_own_section_slides(
             headcopy=(
                 f"{project.brand_name} 관련 국내 언론 보도 {press_summary['total_articles']}건 기준 "
                 "시기별 PR 스파이크와 주요 커뮤니케이션 주제 분석"
+                if press_summary["total_articles"] > 0
+                else f"조사 기간({project.period_start}~{project.period_end}) 내 {project.brand_name} 국내 언론 보도 동향 점검"
             ),
-            kpi_cards_json=[
-                {"label": "누적 수집 보도", "value": f"{press_summary['total_articles']}건", "delta": f"{len(monthly_items)}개월 분포", "basis": "국내 언론 News/PR"},
-                *[
-                    {"label": f"주제: {t['label']}", "value": f"{t['value']}건", "delta": "기사 키워드 분류", "basis": "PressMetrics"}
-                    for t in press_summary["topic_items"][:3]
-                ],
-            ],
+            kpi_cards_json=press_kpis,
             table_json={
-                "headers": ["보도일", "브랜드", "주제 분류", "기사 제목", "출처 URL"],
+                "headers": ["보도일", "브랜드", "주제 분류", "기사 제목", "매체"],
                 "rows": press_rows,
             },
             visual_assets_json=(
@@ -724,8 +856,7 @@ def build_market_section_slides(
                 "2-3~2-4: 유통 채널 전환 신호·규제 체크 및 국내 플레이어 포지션",
             ],
             kpi_chips=[
-                {"label": "분석 트랙", "value": track_name, "delta": project.industry_category[:18], "basis": "조사 프레임"},
-                {"label": "시장 확보 팩트", "value": f"{len(market_facts)}건", "delta": "Perplexity+통계", "basis": "검증 원천"},
+                {"label": "시장 확보 팩트", "value": f"{len(market_facts)}건", "delta": project.industry_category[:18], "basis": "산업 리서치"},
                 {"label": "비교 검색 시리즈", "value": f"{len(search_dl)}종", "delta": "주간 시계열", "basis": "네이버 데이터랩"},
             ],
             footnote=f"PART 2 범위: {project.industry_category} 거시 환경 및 카테고리 신호",
@@ -742,13 +873,10 @@ def build_market_section_slides(
             slide_type="MARKET_OVERVIEW",
             title="2-1. 시장 분석 — 글로벌·국내 시장 규모 및 거시 성장 지표",
             headcopy=f"{project.industry_category}({project.product_name}) 시장의 외형 성장과 실수요 간 괴리 및 핵심 성장 동인 진단",
-            kpi_cards_json=[
-                {"label": "분석 트랙", "value": track_name, "delta": project.industry_category, "basis": "산업군 특성 분기"},
-                {"label": "시장 확보 자료", "value": f"{len(market_facts)}건", "delta": "출처 URL 연결", "basis": "Perplexity 거시 리서치"},
-            ],
+            kpi_cards_json=[],
             table_json={
                 "headers": ["시장 지표/기관", "규모/수치", "비고/기준연도"],
-                "rows": [["글로벌·국내 시장 규모", "확인 못 함 (원문 수치 구조화)", "확인 못 함"]],
+                "rows": [["글로벌·국내 시장 규모", "-", "-"]],
             },
             visual_assets_json=[
                 {
@@ -811,7 +939,7 @@ def build_market_section_slides(
             headcopy=f"{project.product_name} 카테고리 내 객단가·온라인 전환 신호 및 표시·광고/품질 규제 체크포인트",
             table_json={
                 "headers": ["카테고리 신호/이슈", "구체적 시장 변화 및 수치", "시사점"],
-                "rows": [["유통·가격 신호", "확인 못 함 (원문 구조화 필요)", "확인 못 함"]],
+                "rows": [["유통·가격 신호", "-", "-"]],
             },
             bullets_json=facts_to_bullets(market_facts[1:] or market_facts, fallback_claim="유통 채널 변화 및 규제 이슈 요약"),
             footnote="출처: Perplexity 산업 동향 및 규제 리서치",
@@ -821,9 +949,9 @@ def build_market_section_slides(
 
     # 2-4. 국내 플레이어 지형
     player_rows = [
-        ["자사 (주력)", project.brand_name, f"{project.product_name} 중심", "확인 못 함", "공식몰·유통"],
+        ["자사 (주력)", project.brand_name, f"{project.product_name} 중심", "-", "공식몰·유통"],
     ] + [
-        ["경쟁군", c.brand_name, c.product_name, "확인 못 함", "자사몰·온라인"]
+        ["경쟁군", c.brand_name, c.product_name, "-", "자사몰·온라인"]
         for c in project.competitors
     ]
     slides.append(
@@ -987,9 +1115,9 @@ def build_competitor_section_slides(
                     else f"{comp.brand_name} '{comp.product_name}'의 제품 차별점·가격·SNS/PR 활동 전수 진단"
                 ),
                 kpi_cards_json=[
-                    {"label": "검색 점유율(SoS)", "value": f"{c_dl.share_of_search_pct:.1f}%" if c_dl else "확인 못 함", "delta": f"{c_dl.growth_rate_pct:+.1f}%" if c_dl else "-", "basis": "데이터랩"},
+                    {"label": "검색 점유율(SoS)", "value": f"{c_dl.share_of_search_pct:.1f}%" if c_dl else "-", "delta": f"{c_dl.growth_rate_pct:+.1f}%" if c_dl else "-", "basis": "데이터랩"},
                     {"label": "언론 보도 기사", "value": f"{c_press}건", "delta": "News/PR", "basis": comp.brand_name},
-                    {"label": "SNS TOP 게시물", "value": f"{len(c_posts)}건", "delta": f"좋아요 {c_posts[0].likes:,}" if c_posts else "수집 없음", "basis": c_posts[0].platform if c_posts else "SNS"},
+                    {"label": "SNS TOP 게시물", "value": f"{len(c_posts)}건", "delta": f"좋아요 {_fmt_kr_num(c_posts[0].likes)}" if c_posts else "수집 없음", "basis": c_posts[0].platform if c_posts else "SNS"},
                 ],
                 table_json={
                     "headers": ["비교 항목", f"{comp.brand_name} 현황", f"자사({project.brand_name}) 대비 시사점"],
@@ -1014,18 +1142,10 @@ def build_competitor_section_slides(
             slide_type="COMPETITOR_SNS_TOP5",
             title="3-4. 경쟁사 분석 — 경쟁사 공식 SNS 인기 게시물 TOP 5",
             headcopy="경쟁사 공식 채널 고성과 콘텐츠 포맷과 크리에이터 협업 반응 패턴 비교",
-            kpi_cards_json=[
-                {
-                    "label": f"{p.brand_label} TOP {p.rank_order}",
-                    "value": f"조회 {p.views:,}" if p.views > 0 else f"좋아요 {p.likes:,}",
-                    "delta": f"좋아요 {p.likes:,} / 댓글 {p.comments:,}",
-                    "basis": p.platform,
-                }
-                for p in comp_sns[:4]
-            ],
+            kpi_cards_json=[],
             bullets_json=_sns_bullets_for_posts(
                 comp_sns,
-                empty_claim="등록된 경쟁사 SNS 계정이 없거나 기간 내 게시물이 확인되지 않았습니다.",
+                empty_claim="등록된 경쟁사 SNS 계정 미수집 또는 기간 내 게시물 없음",
                 platform_label="ScrapeCreators",
             ),
             visual_assets_json=_sns_cards_for_posts(comp_sns, asset_by_id),
@@ -1045,9 +1165,9 @@ def build_competitor_section_slides(
             title="3-5. 경쟁사 분석 — 자사·경쟁사 언론 보도(News/PR) 비교",
             headcopy=f"국내 뉴스 수집 결과 기준 {project.brand_name} vs 경쟁 브랜드 보도 비중과 핵심 PR 이슈 대조",
             table_json={
-                "headers": ["보도일", "브랜드", "주제 분류", "주요 보도 헤드라인", "출처 URL"],
+                "headers": ["보도일", "브랜드", "주제 분류", "주요 보도 헤드라인", "매체"],
                 "rows": [
-                    [r[0], r[1], r[2], r[3], r[4]] for r in press_summary["sample_rows"][:6]
+                    [r[0], r[1], r[2], r[3], _format_publisher_or_host(r[4])] for r in press_summary["sample_rows"][:6]
                 ]
                 or [["-", "수집 뉴스 없음", "-", "추가 뉴스 검색 필요", "-"]],
             },
@@ -1563,15 +1683,15 @@ def build_section5_slides(
                 section_code=SectionCode.SUMMARY_CONCLUSION.value,
                 slide_order=order,
                 slide_type="DATA_GAP",
-                title="5-4. 데이터 공백 및 추가 확인 과제 (Hallucination-Zero 기준)",
-                headcopy="수집 범위·공개 자료 한계로 확인하지 못한 항목은 임의 생성 없이 공백 사유와 후속 보완 경로를 명시함",
+                title="5-4. 데이터 공백 및 추가 확인 과제",
+                headcopy="수집 범위·공개 자료 한계로 미확보된 항목은 임의 추정 없이 공백 사유와 후속 보완 과제 분리",
                 table_json={
-                    "headers": ["확인 불가(공백) 항목", "미수집 사유", "보완 방법 및 다음 과제"],
+                    "headers": ["미확인(공백) 항목", "미수집 사유", "보완 방법 및 다음 과제"],
                     "rows": gap_rows[:5],
                 },
                 bullets_json=[
                     {
-                        "claim": "미확인 수치 배제: API·공개 리서치에서 검증되지 않은 점유율·캠페인 매출 등은 '확인 못 함'으로 투명 표기함",
+                        "claim": "공개 자료로 확인되지 않은 점유율·실매출 등은 임의 추정 없이 추가 조사 과제로 분리",
                         "evidence_quote": None,
                         "source_name": "팩트북 신뢰성 기준",
                         "source_url": None,

@@ -5,6 +5,7 @@ from app.models.factbook import FactItem, SlideDraft
 from app.models.project import Project
 from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.deck_sections import (
+    _fmt_kr_num,
     attach_verified_source_urls,
     build_competitor_section_slides,
     build_consumer_section_slides,
@@ -14,6 +15,7 @@ from app.services.deck_sections import (
     clean_slide_text,
     facts_to_bullets,
     format_post_metrics_caption,
+    polish_korean_ppt_style,
     recompute_index_slide,
     sanitize_slide_draft,
     smart_truncate,
@@ -26,6 +28,7 @@ __all__ = [
     "clean_slide_text",
     "facts_to_bullets",
     "format_post_metrics_caption",
+    "polish_korean_ppt_style",
     "recompute_index_slide",
     "sanitize_slide_draft",
     "smart_truncate",
@@ -70,11 +73,6 @@ def build_deterministic_deck(
         ", ".join(f"{c.brand_name} {c.product_name}".strip() for c in project.competitors)
         or "주요 경쟁군"
     )
-    track_label = (
-        "리뷰·실사용 후기 중심(Track A)"
-        if project.analysis_track == "REVIEW_CENTRIC"
-        else "시장·검색 지표 중심(Track B)"
-    )
     dl_note = (
         own_dl[0].methodology_note
         if own_dl
@@ -92,30 +90,30 @@ def build_deterministic_deck(
             slide_order=order,
             slide_type="COVER",
             title=project.name[:90],
-            headcopy=f"단일 분석 타겟: {project.brand_name} — {project.product_name}",
+            headcopy=f"{project.brand_name} {project.product_name} 시장·경쟁·소비자 팩트북",
             kpi_cards_json=[
                 {
-                    "label": "단일 분석 타겟",
+                    "label": "분석 대상",
                     "value": f"{project.brand_name} · {project.product_name}",
                     "delta": project.industry_category,
-                    "basis": "Single-Brand Scope",
+                    "basis": None,
                 },
                 {
-                    "label": "수집·분석 기간",
+                    "label": "조사 기간",
                     "value": f"{project.period_start} ~ {project.period_end}",
                     "delta": f"경쟁 {len(project.competitors)}종",
-                    "basis": "정량 시계열 · 실증 원천",
+                    "basis": None,
                 },
                 {
-                    "label": "분석 트랙",
-                    "value": "Track A (후기·실사용)" if project.analysis_track == "REVIEW_CENTRIC" else "Track B (시장·검색)",
-                    "delta": track_label,
-                    "basis": "Division 4 Factbook",
+                    "label": "주요 경쟁사",
+                    "value": comp_names[:30],
+                    "delta": project.industry_category,
+                    "basis": None,
                 },
             ],
             table_json=None,
             bullets_json=[],
-            footnote=f"DIVISION 4 · FACTBOOK REPORT | {project.industry_category}",
+            footnote=f"PTKOREA DIVISION 4 · FACTBOOK | {project.industry_category}",
         )
     )
     order += 1
@@ -137,57 +135,89 @@ def build_deterministic_deck(
     )
     order += 1
 
-    # ── 0. OVERVIEW ──────────────────────────────────────────────────────────
+    # ── 0. EXECUTIVE SUMMARY ────────────────────────────────────────────────
+    exec_kpis: list[dict[str, Any]] = []
+    if own_dl:
+        exec_kpis.append(
+            {
+                "label": "자사 검색 점유율(SoS)",
+                "value": f"{own_dl[0].share_of_search_pct:.1f}%",
+                "delta": f"전기 대비 {own_dl[0].growth_rate_pct:+.1f}%",
+                "basis": "경쟁군 대비",
+            }
+        )
+    if own_sns:
+        top_post = own_sns[0]
+        exec_kpis.append(
+            {
+                "label": "대표 SNS 최고 반응",
+                "value": f"조회 {_fmt_kr_num(top_post.views)}" if top_post.views > 0 else f"좋아요 {_fmt_kr_num(top_post.likes)}",
+                "delta": top_post.platform,
+                "basis": "기간 내 TOP 1",
+            }
+        )
+    labeled_consumer = [
+        f for f in facts_by_sec.get(SectionCode.CONSUMER.value, []) if f.category_tag in {"POSITIVE", "NEGATIVE"}
+    ]
+    if len(labeled_consumer) >= 3:
+        pos_c = sum(1 for f in labeled_consumer if f.category_tag == "POSITIVE")
+        exec_kpis.append(
+            {
+                "label": "소비자 긍정 VOC 비중",
+                "value": f"{(pos_c / len(labeled_consumer)) * 100:.0f}%",
+                "delta": f"표본 {len(labeled_consumer)}건",
+                "basis": "커뮤니티·블로그",
+            }
+        )
+
+    def _sec_one_liner(sec_code: str, fallback: str) -> str:
+        sec_f = facts_by_sec.get(sec_code, [])
+        if sec_f:
+            return smart_truncate(polish_korean_ppt_style(sec_f[0].claim_text), 70)
+        return fallback
+
     slides.append(
         SlideDraft(
             project_id=project.id,
             section_code=SectionCode.OVERVIEW.value,
             slide_order=order,
             slide_type="OVERVIEW",
-            title="0. 분석 개요 및 단일 브랜드·제품 조사 프레임",
-            headcopy=(
-                f"브랜드 '{project.brand_name}' · 단일 제품 '{project.product_name}'을 기준점으로 "
-                f"{project.period_start}~{project.period_end} 기간의 시장·자사·경쟁·소비자 실증 팩트북 구성"
-            ),
-            kpi_cards_json=[
-                {"label": "단일 분석 타겟", "value": f"{project.brand_name} {project.product_name}", "delta": project.industry_category, "basis": track_label},
-                {"label": "비교 경쟁 세트", "value": f"{len(project.competitors)}개 제품", "delta": comp_names[:34], "basis": "1:1 동일 카테고리 매칭"},
-                {"label": "수집·검증 원천", "value": f"{len(sources)}건", "delta": f"추출 팩트 {len(facts)}건", "basis": "리서치·SNS·뉴스·VOC"},
-                {"label": "정량 시계열·SNS", "value": f"DL {len(search_dl)}종 / SNS {len(sns_posts)}건", "delta": f"협업 {len(collab_sns)}건 포함", "basis": "네이버 데이터랩 · ScrapeCreators"},
-            ],
+            title="0. Executive Summary",
+            headcopy=f"{project.brand_name} {project.product_name} 핵심 현황 및 전략 인사이트 요약",
+            kpi_cards_json=exec_kpis,
             table_json={
-                "headers": ["조사 구분", "설정 기준값", "수집 채널 및 검증 방식"],
+                "headers": ["핵심 영역", "주요 현황 및 인사이트"],
                 "rows": [
-                    ["대상 브랜드·제품", f"{project.brand_name} / {project.product_name}", "단일 브랜드·단일 주력 제품 원칙 적용"],
-                    ["조사 기간", f"{project.period_start} ~ {project.period_end}", "전 기간 정량 추이 + 기간 내 SNS 필터링"],
-                    ["경쟁 세트", comp_names[:42], "네이버 데이터랩 SoS 및 1:1 심층·6분류 비교"],
-                    ["수집 소스", f"리서치·SNS·커뮤니티·언론 {len(sources)}건", "확인 불가 수치는 미확인(확인 못 함) 처리"],
+                    ["1. 자사", _sec_one_liner(SectionCode.OWN.value, f"{project.brand_name} {project.product_name} 검색·SNS 반응 점검")],
+                    ["2. 시장", _sec_one_liner(SectionCode.MARKET.value, f"{project.industry_category} 수요 흐름 및 유통 환경 변화")],
+                    ["3. 경쟁", _sec_one_liner(SectionCode.COMPETITOR.value, f"주요 경쟁사({comp_names[:24]}) 대비 차별점 비교")],
+                    ["4. 소비자", _sec_one_liner(SectionCode.CONSUMER.value, "실사용자 핵심 구매 기준(KBF) 및 이탈 요인 파악")],
                 ],
             },
             bullets_json=[
                 {
-                    "claim": f"단일 브랜드·제품 원칙: {project.brand_name} '{project.product_name}' 기준으로 검색·SNS·VOC·뉴스 모수를 고정해 노이즈를 차단함",
+                    "claim": f"{project.brand_name} {project.product_name} 중심의 자사·경쟁 핵심 격차 식별 및 차별화 포인트 도출",
                     "evidence_quote": None,
-                    "source_name": "조사 설계 기준",
+                    "source_name": None,
                     "source_url": None,
                     "fact_id": None,
                 },
                 {
-                    "claim": f"트랙 분기: {track_label} 가중치를 적용해 시장 지표와 소비자 실사용 발화를 균형 있게 구조화함",
+                    "claim": "검색 데이터·SNS 고반응 포맷·소비자 VOC 교차 검증을 통한 실효성 높은 캠페인 방향 제언",
                     "evidence_quote": None,
-                    "source_name": "조사 계획 설정",
+                    "source_name": None,
                     "source_url": None,
                     "fact_id": None,
                 },
                 {
-                    "claim": "투명성 원칙: 공개·API 데이터로 확인되지 않은 수치는 추측하지 않고 마지막 데이터 공백 장표에 별도 기록함",
+                    "claim": "확인 가능한 정량 수치와 미확보 영역을 명확히 분리하여 제안 전략의 근거 신뢰성 확보",
                     "evidence_quote": None,
-                    "source_name": "Division 4 QC 규칙",
+                    "source_name": None,
                     "source_url": None,
                     "fact_id": None,
                 },
             ],
-            footnote=f"출처: 프로젝트 설정 및 다중 API 수집 결과 | 기간: {project.period_start}~{project.period_end}",
+            footnote=f"조사 범위: {project.brand_name} {project.product_name} | 주요 경쟁사: {comp_names[:42]} | 기간: {project.period_start}~{project.period_end}",
         )
     )
     order += 1
