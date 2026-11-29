@@ -196,17 +196,17 @@ class SlideBuilder:
         is_table_only_with_bullets = (
             has_table and not has_visual and not is_sns_top5 and not is_asis_tobe and bool(bullets)
         )
-        body_top = 1.34
+        body_top = 1.26
         if kpis and not is_sns_top5:
-            self._draw_kpi_strip(slide, kpis, top=1.30, height=0.80)
-            body_top = 2.24
+            self._draw_kpi_strip(slide, kpis, top=1.24, height=0.86)
+            body_top = 2.22
 
         show_insight_strip = bool(bullets) and has_visual and not is_sns_top5 and not is_table_only_with_bullets
-        body_bottom = 5.66 if show_insight_strip else 6.80
+        body_bottom = 5.44 if show_insight_strip else 6.84
         body_height = max(2.2, body_bottom - body_top)
 
         if is_sns_top5:
-            insight_h = 1.26 if bullets else 0.0
+            insight_h = 1.32 if bullets else 0.0
             if bullets:
                 self._draw_top_insight_band(slide, bullets, top=body_top, height=insight_h)
             grid_top = body_top + (insight_h + 0.16 if bullets else 0.0)
@@ -214,11 +214,11 @@ class SlideBuilder:
                 slide,
                 visual_assets=list(draft.visual_assets_json),
                 top=grid_top,
-                height=max(2.6, 6.78 - grid_top),
+                height=max(2.6, 6.82 - grid_top),
                 icon_dir=None,
             )
         elif is_asis_tobe:
-            self._draw_asis_tobe(slide, draft.as_is_to_be_json or {}, top=body_top, height=6.80 - body_top)
+            self._draw_asis_tobe(slide, draft.as_is_to_be_json or {}, top=body_top, height=6.84 - body_top)
         elif is_table_only_with_bullets and draft.table_json:
             self._draw_table(
                 slide,
@@ -241,11 +241,11 @@ class SlideBuilder:
             )
         else:
             self._draw_bullets_panel(
-                slide, bullets, left=0.55, top=body_top, width=12.23, height=6.80 - body_top
+                slide, bullets, left=0.55, top=body_top, width=12.23, height=6.84 - body_top
             )
 
         if show_insight_strip and not is_asis_tobe:
-            self._draw_bottom_insight_strip(slide, bullets, top=5.76, height=1.06)
+            self._draw_bottom_insight_strip(slide, bullets, top=5.54, height=1.30)
 
         self._draw_footnote(slide, draft.footnote or "")
 
@@ -447,7 +447,7 @@ class SlideBuilder:
 
         badge_text = "00. INDEX" if draft.slide_type == "INDEX" else SECTION_BADGE_LABELS.get(draft.section_code, draft.section_code)
         title_txt = clean_slide_text(draft.title)[:72]
-        crumb_box = slide.shapes.add_textbox(Inches(0.55), Inches(0.16), Inches(11.15), Inches(0.28))
+        crumb_box = slide.shapes.add_textbox(Inches(0.55), Inches(0.13), Inches(11.15), Inches(0.26))
         ctf = crumb_box.text_frame
         ctf.word_wrap = False
         ctf.margin_left = Inches(0.0)
@@ -468,7 +468,7 @@ class SlideBuilder:
         r2.font.bold = False
         r2.font.color.rgb = COLOR_TEXT_MUTED
 
-        num_box = slide.shapes.add_textbox(Inches(11.75), Inches(0.16), Inches(1.03), Inches(0.28))
+        num_box = slide.shapes.add_textbox(Inches(11.75), Inches(0.13), Inches(1.03), Inches(0.26))
         ntf = num_box.text_frame
         ntf.margin_right = Inches(0.0)
         ntf.margin_top = Inches(0.0)
@@ -481,7 +481,7 @@ class SlideBuilder:
 
     def _draw_headcopy(self, slide: Slide, headcopy: str) -> None:
         cleaned = smart_truncate(polish_korean_ppt_style(headcopy), 130)
-        tb = slide.shapes.add_textbox(Inches(0.55), Inches(0.45), Inches(12.23), Inches(0.68))
+        tb = slide.shapes.add_textbox(Inches(0.55), Inches(0.38), Inches(12.23), Inches(0.72))
         tf = tb.text_frame
         tf.word_wrap = True
         tf.margin_left = Inches(0.0)
@@ -491,11 +491,11 @@ class SlideBuilder:
         p = tf.paragraphs[0]
         p.text = cleaned
         p.font.name = FONT_FAMILY
-        p.font.size = TYPO_ACTION_TITLE if len(cleaned) <= 52 else TYPO_ACTION_TITLE_LONG
+        p.font.size = TYPO_ACTION_TITLE if len(cleaned) <= 44 else TYPO_ACTION_TITLE_LONG
         p.font.bold = True
         p.font.color.rgb = COLOR_TEXT_MAIN
 
-        divider = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(1.18), Inches(12.23), Inches(0.012))
+        divider = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(1.14), Inches(12.23), Inches(0.012))
         divider.fill.solid()
         divider.fill.fore_color.rgb = COLOR_BORDER
         divider.line.fill.background()
@@ -533,7 +533,7 @@ class SlideBuilder:
             p2.space_before = Pt(2)
             p2.text = str(kpi.get("value") or "-")[:22]
             p2.font.name = FONT_FAMILY
-            p2.font.size = Pt(17)
+            p2.font.size = TYPO_KPI_VALUE
             p2.font.bold = True
             p2.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
 
@@ -541,10 +541,10 @@ class SlideBuilder:
             sub = " · ".join(s for s in sub_parts if s)
             if sub:
                 p3 = tf.add_paragraph()
-                p3.space_before = Pt(1)
+                p3.space_before = Pt(2)
                 p3.text = sub[:34]
                 p3.font.name = FONT_FAMILY
-                p3.font.size = TYPO_FOOTNOTE
+                p3.font.size = Pt(10)
                 p3.font.color.rgb = COLOR_TEXT_SUB
 
     def _draw_visual_and_table_body(
@@ -736,17 +736,22 @@ class SlideBuilder:
         for c_idx, col_w in enumerate(col_widths):
             tbl.columns[c_idx].width = Inches(col_w)
 
-        hdr_sz = TYPO_TABLE_HEADER
-        cell_sz = TYPO_TABLE_CELL if len(rows) <= 5 and n_cols <= 4 else TYPO_FOOTNOTE
+        hdr_sz = Pt(12) if len(rows) <= 4 and n_cols <= 4 else TYPO_TABLE_HEADER
+        if len(rows) <= 4 and n_cols <= 4:
+            cell_sz = Pt(12.5)
+        elif len(rows) <= 6 and n_cols <= 4:
+            cell_sz = TYPO_TABLE_CELL
+        else:
+            cell_sz = Pt(10)
         max_cell_chars = 78 if n_cols <= 3 else (52 if n_cols == 4 else 40)
 
         for c_idx, h in enumerate(headers):
             cell = tbl.cell(0, c_idx)
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-            cell.margin_left = Inches(0.08)
-            cell.margin_right = Inches(0.08)
-            cell.margin_top = Inches(0.05)
-            cell.margin_bottom = Inches(0.05)
+            cell.margin_left = Inches(0.10)
+            cell.margin_right = Inches(0.10)
+            cell.margin_top = Inches(0.07)
+            cell.margin_bottom = Inches(0.07)
             cell.fill.solid()
             cell.fill.fore_color.rgb = COLOR_BLACK if allow_hyperlinks else COLOR_SURFACE
             p = cell.text_frame.paragraphs[0]
@@ -761,10 +766,10 @@ class SlideBuilder:
                 raw_val = str(row[c_idx]).strip() if c_idx < len(row) else "-"
                 cell = tbl.cell(r_idx, c_idx)
                 cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-                cell.margin_left = Inches(0.08)
-                cell.margin_right = Inches(0.08)
-                cell.margin_top = Inches(0.05)
-                cell.margin_bottom = Inches(0.05)
+                cell.margin_left = Inches(0.10)
+                cell.margin_right = Inches(0.10)
+                cell.margin_top = Inches(0.07)
+                cell.margin_bottom = Inches(0.07)
                 cell.fill.solid()
                 cell.fill.fore_color.rgb = COLOR_WHITE if r_idx % 2 == 1 else COLOR_SURFACE
                 p = cell.text_frame.paragraphs[0]
@@ -820,14 +825,18 @@ class SlideBuilder:
         items = bullets[:4]
         if not items:
             return
-        list_top = top + 0.34
-        row_h = max(0.70, (height - 0.36) / len(items))
+        is_full_width = width >= 8.0
+        claim_sz = Pt(13.5) if is_full_width else TYPO_BODY
+        quote_sz = Pt(10.5) if is_full_width else Pt(10)
+        list_top = top + 0.36
+        row_h = max(0.75, (height - 0.38) / len(items))
         for idx, b in enumerate(items):
             ry = list_top + idx * row_h
             claim_txt = smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 120)
             tb = slide.shapes.add_textbox(Inches(left), Inches(ry), Inches(width), Inches(row_h - 0.06))
             tf = tb.text_frame
             tf.word_wrap = True
+            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
             tf.margin_left = Inches(0.0)
             tf.margin_right = Inches(0.04)
             tf.margin_top = Inches(0.02)
@@ -836,24 +845,24 @@ class SlideBuilder:
             r_num = p.add_run()
             r_num.text = f"{idx + 1:02d}  "
             r_num.font.name = FONT_FAMILY
-            r_num.font.size = TYPO_LABEL
+            r_num.font.size = Pt(12) if is_full_width else TYPO_LABEL
             r_num.font.bold = True
             r_num.font.color.rgb = COLOR_ORANGE
 
             r_claim = p.add_run()
             r_claim.text = claim_txt
             r_claim.font.name = FONT_FAMILY
-            r_claim.font.size = TYPO_BODY
+            r_claim.font.size = claim_sz
             r_claim.font.bold = True
             r_claim.font.color.rgb = COLOR_TEXT_MAIN
 
             quote = smart_truncate(clean_slide_text(str(b.get("evidence_quote") or "")), 72)
             if quote and quote not in claim_txt:
                 qp = tf.add_paragraph()
-                qp.space_before = Pt(3)
+                qp.space_before = Pt(4)
                 qp.text = quote
                 qp.font.name = FONT_FAMILY
-                qp.font.size = TYPO_FOOTNOTE
+                qp.font.size = quote_sz
                 qp.font.color.rgb = COLOR_TEXT_SUB
 
             if idx < len(items) - 1:
@@ -884,7 +893,7 @@ class SlideBuilder:
             bar.fill.fore_color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BLACK
             bar.line.fill.background()
 
-            box = slide.shapes.add_textbox(Inches(cx), Inches(top + 0.06), Inches(col_w), Inches(height - 0.08))
+            box = slide.shapes.add_textbox(Inches(cx), Inches(top + 0.08), Inches(col_w), Inches(height - 0.08))
             tf = box.text_frame
             tf.word_wrap = True
             tf.margin_left = Inches(0.0)
@@ -894,14 +903,14 @@ class SlideBuilder:
             r_num = p.add_run()
             r_num.text = f"{idx + 1:02d}  "
             r_num.font.name = FONT_FAMILY
-            r_num.font.size = TYPO_LABEL
+            r_num.font.size = Pt(11)
             r_num.font.bold = True
             r_num.font.color.rgb = COLOR_ORANGE
 
             r_txt = p.add_run()
             r_txt.text = smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 84)
             r_txt.font.name = FONT_FAMILY
-            r_txt.font.size = TYPO_TABLE_CELL
+            r_txt.font.size = Pt(11.5)
             r_txt.font.bold = True
             r_txt.font.color.rgb = COLOR_TEXT_MAIN
 
@@ -917,7 +926,7 @@ class SlideBuilder:
         top_line.fill.fore_color.rgb = COLOR_BORDER
         top_line.line.fill.background()
 
-        lbl_box = slide.shapes.add_textbox(Inches(0.55), Inches(top + 0.08), Inches(0.88), Inches(height - 0.12))
+        lbl_box = slide.shapes.add_textbox(Inches(0.55), Inches(top + 0.10), Inches(0.92), Inches(height - 0.14))
         ltf = lbl_box.text_frame
         ltf.word_wrap = True
         ltf.margin_left = Inches(0.0)
@@ -929,14 +938,14 @@ class SlideBuilder:
         lp.font.bold = True
         lp.font.color.rgb = COLOR_ORANGE
 
-        col_start = 1.52
-        col_total = 11.26
-        col_gap = 0.22
+        col_start = 1.56
+        col_total = 11.22
+        col_gap = 0.24
         col_w = (col_total - col_gap * 2) / 3.0
 
         for idx, b in enumerate(items):
             cx = col_start + idx * (col_w + col_gap)
-            box = slide.shapes.add_textbox(Inches(cx), Inches(top + 0.06), Inches(col_w), Inches(height - 0.10))
+            box = slide.shapes.add_textbox(Inches(cx), Inches(top + 0.08), Inches(col_w), Inches(height - 0.12))
             tf = box.text_frame
             tf.word_wrap = True
             tf.margin_left = Inches(0.0)
@@ -945,14 +954,14 @@ class SlideBuilder:
             claim = smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 92)
             p.text = f"{idx + 1}. {claim}"
             p.font.name = FONT_FAMILY
-            p.font.size = TYPO_FOOTNOTE
+            p.font.size = Pt(10.5)
             p.font.bold = True
             p.font.color.rgb = COLOR_TEXT_MAIN
 
             quote = smart_truncate(clean_slide_text(str(b.get("evidence_quote") or "")), 44)
             if quote and quote not in claim:
                 qp = tf.add_paragraph()
-                qp.space_before = Pt(2)
+                qp.space_before = Pt(3)
                 qp.text = quote
                 qp.font.name = FONT_FAMILY
                 qp.font.size = TYPO_FOOTNOTE
@@ -977,28 +986,28 @@ class SlideBuilder:
             bar.fill.fore_color.rgb = accent_color
             bar.line.fill.background()
 
-            hdr_tb = slide.shapes.add_textbox(Inches(left), Inches(top + 0.12), Inches(col_w), Inches(0.32))
+            hdr_tb = slide.shapes.add_textbox(Inches(left), Inches(top + 0.12), Inches(col_w), Inches(0.36))
             htf = hdr_tb.text_frame
             htf.margin_left = Inches(0.0)
             htf.margin_top = Inches(0.0)
             hp = htf.paragraphs[0]
             hp.text = col_title
             hp.font.name = FONT_FAMILY
-            hp.font.size = TYPO_PANEL_TITLE
+            hp.font.size = Pt(14)
             hp.font.bold = True
             hp.font.color.rgb = accent_color if idx == 1 else COLOR_TEXT_MAIN
 
-            tb = slide.shapes.add_textbox(Inches(left), Inches(top + 0.52), Inches(col_w), Inches(height - 0.62))
+            tb = slide.shapes.add_textbox(Inches(left), Inches(top + 0.58), Inches(col_w), Inches(height - 0.68))
             tf = tb.text_frame
             tf.word_wrap = True
             tf.margin_left = Inches(0.0)
             tf.margin_top = Inches(0.0)
             for j, text in enumerate(items[:3]):
                 p = tf.paragraphs[0] if j == 0 else tf.add_paragraph()
-                p.space_before = Pt(0 if j == 0 else 12)
+                p.space_before = Pt(0 if j == 0 else 16)
                 p.text = f"{j+1}. {smart_truncate(polish_korean_ppt_style(str(text)), 110)}"
                 p.font.name = FONT_FAMILY
-                p.font.size = TYPO_BODY
+                p.font.size = Pt(13)
                 p.font.bold = idx == 2
                 p.font.color.rgb = COLOR_TEXT_MAIN
 

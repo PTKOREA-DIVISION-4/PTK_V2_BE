@@ -106,7 +106,7 @@ def render_sns_top5_grid(
             Inches(left),
             Inches(top + 0.06),
             Inches(card_w),
-            Inches(0.24),
+            Inches(0.28),
         )
         rtf = rank_tb.text_frame
         rtf.word_wrap = False
@@ -115,12 +115,12 @@ def render_sns_top5_grid(
         rp = rtf.paragraphs[0]
         rp.text = smart_truncate(rank_title, 22)
         rp.font.name = FONT_FAMILY
-        rp.font.size = TYPO_LABEL
+        rp.font.size = Pt(11)
         rp.font.bold = True
         rp.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
 
-        img_top = top + 0.34
-        img_h = max(1.30, height * 0.54)
+        img_top = top + 0.36
+        img_h = max(1.65, height * 0.62)
         placed = False
         lp = card.get("local_path")
         if lp:
@@ -153,7 +153,7 @@ def render_sns_top5_grid(
             pp.font.color.rgb = COLOR_TEXT_MUTED
 
         cap_top = img_top + img_h + 0.08
-        cap_h = max(0.55, (top + height) - cap_top - 0.02)
+        cap_h = max(0.60, (top + height) - cap_top - 0.02)
         cap_box = slide.shapes.add_textbox(
             Inches(left),
             Inches(cap_top),
@@ -168,7 +168,7 @@ def render_sns_top5_grid(
         cp1 = ctf.paragraphs[0]
         cp1.text = smart_truncate(str(card.get("caption") or ""), 38)
         cp1.font.name = FONT_FAMILY
-        cp1.font.size = TYPO_FOOTNOTE
+        cp1.font.size = Pt(10.5)
         cp1.font.bold = True
         cp1.font.color.rgb = COLOR_TEXT_MAIN
 
@@ -178,5 +178,5 @@ def render_sns_top5_grid(
             cp2.space_before = Pt(3)
             cp2.text = smart_truncate(ann, 44)
             cp2.font.name = FONT_FAMILY
-            cp2.font.size = TYPO_FOOTNOTE
+            cp2.font.size = Pt(10)
             cp2.font.color.rgb = COLOR_TEXT_SUB
