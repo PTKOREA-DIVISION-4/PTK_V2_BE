@@ -265,7 +265,7 @@ def evaluate(pid: str, pptx_path: Path, api_base: str = API) -> dict:
         s7 -= 1.5
         deductions.append("[Visual] COMPETITOR_MATRIX SoS chart misses Shopping Insight comparison (-1.5)")
     has_v2_visual = any(
-        (v.get("asset_type") in {"PRICE_DISCOUNT_BAR", "PRESS_MONTHLY_BAR", "PRESS_BRAND_BAR", "MARKETING_HEATMAP"})
+        (v.get("asset_type") in {"PRICE_DISCOUNT_BAR", "PRESS_MONTHLY_BAR", "PRESS_BRAND_BAR", "PRESS_BRAND_TOPIC_STACKED", "MARKETING_HEATMAP"})
         for s in slides
         for v in s.get("visual_assets", [])
     )

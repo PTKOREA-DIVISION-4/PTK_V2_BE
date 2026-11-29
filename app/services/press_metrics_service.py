@@ -162,6 +162,8 @@ class PressMetricsService:
         monthly: Counter[str] = Counter()
         topics: Counter[str] = Counter()
         by_brand: Counter[str] = Counter({b: 0 for b in brand_names if b})
+        brand_topic: dict[str, Counter[str]] = {b: Counter() for b in brand_names if b}
+        headline_by_brand: dict[str, list[str]] = {}
 
         for item in press_items:
             meta = getattr(item, "metadata_json", None) or {}
@@ -189,13 +191,20 @@ class PressMetricsService:
             topics[topic] += 1
 
             b_name = str(meta.get("brand_name") or "").strip()
-            if b_name and b_name in by_brand:
-                by_brand[b_name] += 1
-            else:
-                for b in brand_names:
-                    if b and b in blob:
-                        by_brand[b] += 1
-                        break
+            resolved_brand: str | None = b_name if b_name and b_name in by_brand else None
+            if resolved_brand is None:
+                resolved_brand = next((b for b in brand_names if b and b in blob), None)
+            if resolved_brand is not None:
+                by_brand[resolved_brand] += 1
+                brand_topic[resolved_brand][topic] += 1
+                if resolved_brand not in headline_by_brand:
+                    headline_by_brand[resolved_brand] = [
+                        str(meta.get("published_date_raw") or "-")[:12],
+                        resolved_brand,
+                        topic,
+                        title[:60],
+                        str(getattr(item, "source_url", "") or ""),
+                    ]
 
         sorted_months = sorted(monthly.items(), key=lambda x: x[0])
         sorted_topics = sorted(topics.items(), key=lambda x: (-x[1], x[0]))
@@ -214,6 +223,16 @@ class PressMetricsService:
             ]
             for it in press_items[:8]
         ]
+        topic_order = [t for t, _ in sorted_topics]
+        brand_topic_matrix = {
+            "brands": [b for b in brand_names if b],
+            "topics": topic_order,
+            "rows": [
+                {"brand": b, "counts": [brand_topic[b].get(t, 0) for t in topic_order], "is_own": idx == 0}
+                for idx, b in enumerate(b for b in brand_names if b)
+            ],
+        }
+        brand_headline_rows = [headline_by_brand[b] for b in brand_names if b in headline_by_brand]
         clustering = cluster_press_releases(press_items)
         return {
             "total_articles": len(press_items),
@@ -221,6 +240,8 @@ class PressMetricsService:
             "topic_items": [{"label": t, "value": c, "highlight": i == 0} for i, (t, c) in enumerate(sorted_topics)],
             "brand_items": brand_items,
             "sample_rows": sample_rows,
+            "brand_topic_matrix": brand_topic_matrix,
+            "brand_headline_rows": brand_headline_rows,
             "unique_issue_count": clustering["unique_issue_count"],
             "syndicated_article_count": clustering["syndicated_article_count"],
             "pr_release_ratio_pct": clustering["pr_release_ratio_pct"],

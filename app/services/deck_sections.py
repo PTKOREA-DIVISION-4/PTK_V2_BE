@@ -229,6 +229,37 @@ def facts_to_bullets(
     return bullets
 
 
+# 장표 유형별 본문 구성 규칙 (#39).
+# 같은 숫자를 KPI·표·차트에 반복하지 않도록, 아래 유형은 LLM 응답이 표·KPI 를 돌려줘도 최종 장표에서 뺀다.
+TABLE_FREE_SLIDE_TYPES: frozenset[str] = frozenset(
+    {
+        "OWN_PROFILE",  # KPI 카드와 같은 수치를 반복
+        "OWN_CREATOR_COLLABS",  # 썸네일 카드로 대체
+        "MARKET_DEMAND_TREND",  # 3-1 과 같은 SoS·증감 표 → 차트 피크 주석으로 대체
+        "COMPETITOR_MATRIX",  # SoS 를 KPI·표·차트로 3번 반복
+        "COMPETITOR_MARKETING_6",  # 히트맵과 중복 (셀 근거는 히트맵 메타데이터로 이동)
+        "COMPETITOR_MARKETING_DETAIL",  # 케이스 보드가 같은 내용을 보여줌
+        "CONSUMER_VOC",  # 채널 비중은 막대 차트로 대체
+        "CONSUMER_TRENDS_SOCIAL",  # 해시태그 3갈래 비주얼과 중복
+    }
+)
+KPI_FREE_SLIDE_TYPES: frozenset[str] = frozenset(
+    {
+        "COMPETITOR_MATRIX",
+        "CONSUMER_VOC",
+    }
+)
+
+
+def apply_slide_layout_policy(slide: SlideDraft) -> SlideDraft:
+    """Strip tables/KPIs that duplicate the slide's chart or cards (see TABLE_FREE_SLIDE_TYPES)."""
+    if slide.slide_type in TABLE_FREE_SLIDE_TYPES:
+        slide.table_json = None
+    if slide.slide_type in KPI_FREE_SLIDE_TYPES:
+        slide.kpi_cards_json = []
+    return slide
+
+
 def _clean_and_localize(text: str | None, *, convert_endings: bool = True) -> str:
     s = polish_korean_ppt_style(text, convert_endings=convert_endings)
     s = localize_system_tokens(s)
@@ -237,6 +268,7 @@ def _clean_and_localize(text: str | None, *, convert_endings: bool = True) -> st
 
 def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
     """Apply clean_slide_text, localization, precision normalization, and empty-KPI/column hygiene."""
+    apply_slide_layout_policy(slide)
     slide.title = smart_truncate(_clean_and_localize(slide.title, convert_endings=False), 120)
     slide.headcopy = _clean_and_localize(slide.headcopy)[:220]
     slide.footnote = (
@@ -611,43 +643,6 @@ def _with_bridge_bullet(
     return out
 
 
-def _build_screen_annotated_asset(
-    *,
-    title: str,
-    channel_type: str,
-    source_url: str | None,
-    screen_title: str,
-    published_at: str,
-    screen_snippet: str,
-    metrics_badges: list[str],
-    annotations: list[dict[str, Any]],
-    local_path: str | None = None,
-    reading_guide: str | None = None,
-) -> dict[str, Any]:
-    domain = _format_publisher_or_host(source_url or "") if source_url else "수집 원문"
-    if not domain or domain == "-":
-        domain = "수집 원문"
-    meta: dict[str, Any] = {
-        "channel_type": channel_type,
-        "domain": domain,
-        "source_url": source_url,
-        "screen_title": smart_truncate(clean_slide_text(screen_title), 72),
-        "published_at": str(published_at or "-")[:16],
-        "screen_snippet": smart_truncate(clean_slide_text(screen_snippet), 150),
-        "metrics_badges": [clean_slide_text(b)[:28] for b in metrics_badges if clean_slide_text(b)][:3],
-        "annotations": annotations[:3],
-    }
-    if reading_guide:
-        meta["reading_guide"] = reading_guide
-    return {
-        "asset_type": "SCREEN_ANNOTATED",
-        "title": title,
-        "local_path": local_path,
-        "caption": f"실제 수집 원문 화면 근거 ({domain})",
-        "metadata": meta,
-    }
-
-
 def _build_case_study_board_asset(
     *,
     title: str,
@@ -663,8 +658,8 @@ def _build_case_study_board_asset(
         "caption": "상단 실행 컷 · 좌측 핵심 성과 및 방식 · 우측 소비자 반응",
         "metadata": {
             "frames": frames[:3],
-            "hero_metric_value": clean_slide_text(hero_metric_value)[:24] or "핵심 전술",
-            "hero_metric_label": clean_slide_text(hero_metric_label)[:36] or "실행 성과",
+            "hero_metric_value": clean_slide_text(hero_metric_value)[:24],
+            "hero_metric_label": clean_slide_text(hero_metric_label)[:36],
             "execution_points": [smart_truncate(polish_korean_ppt_style(x), 74) for x in execution_points[:3] if clean_slide_text(x)],
             "voc_bubbles": voc_bubbles[:3],
         },
@@ -741,16 +736,8 @@ def build_own_section_slides(
                 {"label": "경쟁군 검색 점유율(SoS)", "value": f"{own_share:.1f}%", "delta": f"전기 대비 {own_growth:+.1f}%", "basis": "네이버 데이터랩 합산"},
                 {"label": "공식 SNS TOP 콘텐츠", "value": f"{len(own_sns)}건", "delta": f"최고 반응 {int(own_sns[0].engagement_score):,}" if own_sns else "수집 없음", "basis": "기간 내 게시물 기준"},
                 {"label": "크리에이터 협업", "value": f"{len(collab_sns)}건", "delta": "유튜브/인스타 탐지", "basis": "협찬·공동작성 태그"},
-                {"label": "언론 보도·검증 팩트", "value": f"{len(own_facts)}건", "delta": f"보도 {press_summary['total_articles']}건", "basis": "Perplexity·뉴스 수집"},
             ],
-            table_json={
-                "headers": ["진단 영역", "핵심 지표·현황", "전략적 의미"],
-                "rows": [
-                    ["검색 점유율(SoS)", f"{own_share:.1f}% (후반기 {own_growth:+.1f}%)", "카테고리 내 브랜드 탐색 우위 점검"],
-                    ["공식 채널 TOP 1", format_post_metrics_caption(own_sns[0]) if own_sns else "-", f"{own_sns[0].platform} 고반응 포맷" if own_sns else "-"],
-                    ["주력 제품 포지션", f"{project.brand_name} {project.product_name}", "핵심 주력 라인업 기준"],
-                ],
-            },
+            table_json=None,
             bullets_json=_with_bridge_bullet(
                 facts_to_bullets(own_facts, fallback_claim=f"{project.brand_name} 실적 및 브랜드 포지셔닝 요약"),
                 "OWN_PROFILE",
@@ -826,20 +813,20 @@ def build_own_section_slides(
     order += 1
 
     # 1-4. Owned SNS 채널 현황
+    # 1-4는 자사 장표이므로 자사 계정만 카드로 보여준다 (경쟁사 채널은 3-4에서 비교).
     account_rows: list[list[str]] = []
     for psrc in profile_sources:
         meta = psrc.metadata_json or {}
+        if meta.get("owner_type") != "OWN":
+            continue
+        followers = int(meta.get("followers") or 0)
         account_rows.append(
             [
                 str(meta.get("platform") or psrc.channel),
                 f"@{psrc.author or '-'}",
-                f"{int(meta.get('followers', 0)):,}명",
-                f"TOP {int(meta.get('top_period_posts', 0))}건",
-                f"{'자사' if meta.get('owner_type') == 'OWN' else '경쟁사'} ({meta.get('brand_label', '')})",
+                f"{followers:,}명" if followers > 0 else "확인 못 함",
             ]
         )
-    if not account_rows:
-        account_rows.append(["공식 SNS", "계정 URL 미등록", "-", "0건", "수집 설정 필요"])
 
     slides.append(
         SlideDraft(
@@ -848,22 +835,17 @@ def build_own_section_slides(
             slide_order=order,
             slide_type="OWN_CHANNELS",
             title="1-4. 자사 분석 — Owned SNS 채널 현황 및 운영 규모",
-            headcopy=f"등록된 공식 SNS 채널({len(account_rows)}개) 팔로워·구독자 모수 및 기간 내 유효 반응 밀도 비교",
-            table_json={
-                "headers": ["플랫폼", "계정 핸들", "팔로워/구독자", "기간 내 TOP", "소유 구분"],
-                "rows": account_rows[:6],
-            },
-            bullets_json=[
-                {
-                    "claim": smart_truncate(psrc.content, 130),
-                    "evidence_quote": psrc.evidence_quote,
-                    "source_name": f"{psrc.channel}",
-                    "source_url": psrc.source_url,
-                    "fact_id": None,
-                }
-                for psrc in profile_sources[:3]
-            ]
-            or facts_to_bullets(own_facts, fallback_claim="등록 SNS 채널 URL 기준 공식 계정 규모 점검"),
+            headcopy=(
+                f"자사 공식 SNS 채널 {len(account_rows)}개의 팔로워·구독자 모수와 운영 규모 점검"
+                if account_rows
+                else "자사 공식 SNS 계정 URL 미등록으로 채널 규모 확인 못 함"
+            ),
+            table_json=(
+                {"headers": ["플랫폼", "계정 핸들", "팔로워/구독자"], "rows": account_rows[:6]}
+                if account_rows
+                else None
+            ),
+            bullets_json=facts_to_bullets(own_facts, fallback_claim="등록 SNS 채널 URL 기준 공식 계정 규모 점검"),
             footnote="출처: ScrapeCreators 공식 SNS 프로필·게시물 수집 결과",
         )
     )
@@ -955,51 +937,11 @@ def build_own_section_slides(
     )
     order += 1
 
-    # 1-7. 크리에이터 협업 & 캠페인
-    collab_rows = [
-        [
-            p.published_at.strftime("%Y-%m-%d"),
-            smart_truncate(p.caption, 36) or "-",
-            p.platform,
-            f"조회 {_fmt_kr_num(p.views)}" if p.views > 0 else "-",
-            f"좋아요 {_fmt_kr_num(p.likes)} / 댓글 {_fmt_kr_num(p.comments)}",
-        ]
-        for p in collab_sns[:6]
-    ] or [["기간 내 수집", "크리에이터 협업 탐지 건 부족", "-", "-", "-"]]
-
-    top_collab = collab_sns[0] if collab_sns else (own_sns[0] if own_sns else None)
-    c_path = (
-        asset_by_id[top_collab.media_asset_id].local_path
-        if top_collab is not None and top_collab.media_asset_id in asset_by_id
-        else None
-    )
-    collab_visuals: list[dict[str, Any]] = []
-    if top_collab is not None and bool(c_path):
-        c_views = max(0, int(top_collab.views or 0))
-        c_likes = max(0, int(top_collab.likes or 0))
-        c_comments = max(0, int(top_collab.comments or 0))
-        er_txt = f"ER {((c_likes + c_comments) / c_views) * 100:.2f}%" if c_views > 0 else "반응 집계"
-        collab_visuals.append(
-            _build_screen_annotated_asset(
-                title=f"대표 협업·고성과 콘텐츠 원문 ({top_collab.platform})",
-                channel_type=top_collab.platform.upper(),
-                source_url=top_collab.post_url,
-                screen_title=f"{top_collab.brand_label} · {top_collab.platform} 협업/시딩 대표 사례",
-                published_at=top_collab.published_at.strftime("%Y-%m-%d"),
-                screen_snippet=top_collab.caption or "협업·캠페인 원문 캡션",
-                metrics_badges=[
-                    f"조회 {_fmt_kr_num(c_views)}" if c_views > 0 else f"좋아요 {_fmt_kr_num(c_likes)}",
-                    f"좋아요 {_fmt_kr_num(c_likes)} · 댓글 {_fmt_kr_num(c_comments)}",
-                    er_txt,
-                ],
-                annotations=[
-                    {"num": 1, "zone": "visual", "label": "① 콘텐츠·포맷", "detail": smart_truncate(top_collab.caption, 60) or "실사용 중심 크리에이터 협업 포맷"},
-                    {"num": 2, "zone": "metrics", "label": "② 조회·참여율 실체", "detail": f"{er_txt} 기준 유료 노출 vs 오가닉 반응 밀도 점검"},
-                    {"num": 3, "zone": "caption", "label": "③ 본문·확산 포인트", "detail": clean_slide_text(own_facts[0].claim_text)[:60] if own_facts else "시딩 연계 검색 유입 강화 필요"},
-                ],
-                local_path=c_path,
-            )
-        )
+    # 1-7. 크리에이터 협업 & 캠페인 — 표 대신 TOP 5와 같은 썸네일 카드, 1번 카드 강조
+    collab_cards = _sns_cards_for_posts(collab_sns, asset_by_id)
+    for c_idx, card in enumerate(collab_cards):
+        card["title"] = f"협업 {c_idx + 1} | {card['metadata'].get('brand_label') or project.brand_name}"
+        card["metadata"]["is_highlight"] = c_idx == 0
 
     slides.append(
         SlideDraft(
@@ -1008,12 +950,13 @@ def build_own_section_slides(
             slide_order=order,
             slide_type="OWN_CREATOR_COLLABS",
             title="1-7. 자사 분석 — 크리에이터 협업·시딩 및 대표 캠페인 성과",
-            headcopy=f"{project.brand_name} '{project.product_name}' 관련 크리에이터 시딩·협찬 성과 및 주요 브랜딩 캠페인 흐름",
-            table_json={
-                "headers": ["게시일", "협업/캠페인 콘텐츠", "채널", "조회수", "반응 지표"],
-                "rows": collab_rows,
-            },
-            visual_assets_json=collab_visuals,
+            headcopy=(
+                f"{project.brand_name} '{project.product_name}' 크리에이터 협업 {len(collab_sns)}건의 반응 성과와 고성과 포맷"
+                if collab_sns
+                else f"조사 기간 내 {project.brand_name} 크리에이터 협업 콘텐츠 탐지 건 없음"
+            ),
+            table_json=None,
+            visual_assets_json=collab_cards,
             bullets_json=facts_to_bullets(own_facts, fallback_claim="크리에이터 협업·팝업·대표 캠페인 성과 요약"),
             footnote="출처: ScrapeCreators 협업 탐색 및 Perplexity 브랜드 캠페인 리서치",
         )
@@ -1021,22 +964,19 @@ def build_own_section_slides(
     order += 1
 
     # 1-8. 자사 언론 보도(News/PR) 추이
+    # 자사 장표라 '브랜드' 열은 모두 자사 → 뺀다.
     press_rows = [
-        [r[0], r[1], r[2], r[3], _format_publisher_or_host(r[4])] for r in press_summary["sample_rows"][:6]
-    ] or [["수집 기간", project.brand_name, "일반", "확인된 자사 언론 보도 건 없음", "-"]]
+        [r[0], r[2], r[3], _format_publisher_or_host(r[4])] for r in press_summary["sample_rows"][:6]
+    ]
     monthly_items = press_summary["monthly_items"]
     press_kpis = (
         [
             {"label": "고유 이슈(클러스터)", "value": f"{press_summary['unique_issue_count']}건", "delta": f"총 {press_summary['total_articles']}건 중 보도자료 {press_summary['pr_release_ratio_pct']:.1f}%", "basis": "유사 제목 클러스터링"},
-            {"label": "누적 수집 보도", "value": f"{press_summary['total_articles']}건", "delta": f"{len(monthly_items)}개월 분포", "basis": "국내 언론 News/PR"},
-            *[
-                {"label": f"주제: {t['label']}", "value": f"{t['value']}건", "delta": f"기획성 {press_summary['editorial_ratio_pct']:.1f}%", "basis": "국내 언론"}
-                for t in press_summary["topic_items"][:2]
-            ],
         ]
         if press_summary["total_articles"] > 0
         else []
     )
+    topic_caption = " · ".join(f"{t['label']} {t['value']}건" for t in press_summary["topic_items"][:3])
     press_guide = "제목·본문 유사도 기반 동일 보도자료 동시 송출 건을 1개 고유 이슈로 묶어 단순 기사 합산 착시 제거"
     if monthly_items:
         press_visuals = _attach_reading_guide(
@@ -1044,7 +984,7 @@ def build_own_section_slides(
                 {
                     "asset_type": "PRESS_MONTHLY_BAR",
                     "title": f"{project.brand_name} 월별 언론 보도량 추이 (건)",
-                    "caption": f"수집 {press_summary['total_articles']}건 · 고유 이슈 {press_summary['unique_issue_count']}건",
+                    "caption": f"주요 주제: {topic_caption}" if topic_caption else f"수집 {press_summary['total_articles']}건",
                     "metadata": {"unit": "건", "items": monthly_items, "press_clustering": press_summary},
                 }
             ],
@@ -1067,10 +1007,11 @@ def build_own_section_slides(
                 else f"조사 기간({project.period_start}~{project.period_end}) 내 {project.brand_name} 국내 언론 보도 동향 점검"
             ),
             kpi_cards_json=press_kpis,
-            table_json={
-                "headers": ["보도일", "브랜드", "주제 분류", "기사 제목", "매체"],
-                "rows": press_rows,
-            },
+            table_json=(
+                {"headers": ["보도일", "주제 분류", "기사 제목", "매체"], "rows": press_rows}
+                if press_rows
+                else None
+            ),
             visual_assets_json=press_visuals,
             bullets_json=facts_to_bullets(own_facts, fallback_claim="언론 보도 집중 시기와 핵심 브랜드 PR 메시지 요약"),
             footnote="출처: Apify 국내 뉴스 검색 수집 결과 및 PressMetricsService 정량 집계",
@@ -1126,16 +1067,11 @@ def build_market_section_slides(
             kpi_cards_json=[],
             table_json={
                 "headers": ["시장 지표/기관", "규모/수치", "비고/기준연도"],
-                "rows": [["글로벌·국내 시장 규모", "-", "-"]],
+                "rows": [["글로벌·국내 시장 규모", "확인 못 함", "-"]],
             },
-            visual_assets_json=[
-                {
-                    "asset_type": "HORIZONTAL_BAR_CHART",
-                    "title": f"{project.industry_category} 주요 시장 규모 지표",
-                    "caption": "리서치 출처별 확인 수치",
-                    "metadata": {"unit": "", "items": []},
-                }
-            ],
+            # 시장 규모는 단위·기준이 다른 수치가 섞이기 쉬워 막대 차트를 기본으로 두지 않는다.
+            # LLM 이 같은 단위의 연도별 시계열을 줄 때만 _apply_synthesis 에서 MARKET_SIZE_SERIES 를 붙인다.
+            visual_assets_json=[],
             bullets_json=facts_to_bullets(market_facts, fallback_claim=f"{project.industry_category} 시장 규모 및 성장률"),
             footnote="출처: Perplexity 거시 리서치 인용 보고서 및 통계 자료",
         )
@@ -1144,15 +1080,11 @@ def build_market_section_slides(
 
     # 2-2. 시즌별 검색 관심도 및 거시 수요 흐름
     decoupling = DataLabMetricsService.detect_macro_own_decoupling(search_dl)
-    dl_summary_rows = [
-        [
-            d.group_label,
-            "자사" if d.owner_type == "OWN" else "경쟁",
-            f"{d.growth_rate_pct:+.1f}%",
-            f"{d.peak_date or '-'} ({d.peak_value:.0f})",
-        ]
+    dl_peaks = [
+        {"label": d.group_label, "date": d.peak_date, "value": round(float(d.peak_value or 0.0), 1)}
         for d in search_dl[:5]
-    ] or [[f"{project.brand_name} {project.product_name}", "자사", "-", "-"]]
+        if d.peak_date
+    ]
 
     base_2_2_hc = (
         f"조사 기간({project.period_start}~{project.period_end}) 카테고리 검색 지수 파동과 성수기·이슈성 수요 피크 분석"
@@ -1169,17 +1101,14 @@ def build_market_section_slides(
                 if decoupling.get("is_decoupled")
                 else base_2_2_hc
             ),
-            table_json={
-                "headers": ["검색 키워드 그룹", "구분", "전후반기 증감", "피크 시점(지수)"],
-                "rows": dl_summary_rows,
-            },
+            table_json=None,
             visual_assets_json=_attach_reading_guide(
                 [
                     {
                         "asset_type": "DATALAB_TREND_CHART",
                         "title": f"{project.product_name} 카테고리 주간 검색 관심도 흐름",
                         "caption": dl_note,
-                        "metadata": {"decoupling": decoupling},
+                        "metadata": {"decoupling": decoupling, "peaks": dl_peaks},
                     }
                 ],
                 "최댓값=100 상대지수 기준; 카테고리 평균 대비 자사 성장률 격차(±12%p 이상·역방향)를 디커플링으로 판별",
@@ -1210,10 +1139,11 @@ def build_market_section_slides(
     order += 1
 
     # 2-4. 국내 플레이어 지형
+    # 가격대는 3-2 로 일원화하고, 확인되지 않은 채널 값은 넣지 않는다.
     player_rows = [
-        ["자사 (주력)", project.brand_name, f"{project.product_name} 중심", "-", "공식몰·유통"],
+        ["자사 (주력)", project.brand_name, f"{project.product_name} 중심", "-"],
     ] + [
-        ["경쟁군", c.brand_name, c.product_name, "-", "자사몰·온라인"]
+        ["경쟁군", c.brand_name, c.product_name, "-"]
         for c in project.competitors
     ]
     slides.append(
@@ -1223,9 +1153,9 @@ def build_market_section_slides(
             slide_order=order,
             slide_type="MARKET_PLAYERS",
             title="2-4. 시장 분석 — 국내 플레이어 지형 및 포지션 구분",
-            headcopy=f"국내 {project.product_name} 시장 내 {project.brand_name}와 주요 경쟁 플레이어 간 유통·가격대 포지션 구조화",
+            headcopy=f"국내 {project.product_name} 시장 내 {project.brand_name}와 주요 경쟁 플레이어의 포지션·유통 구조화",
             table_json={
-                "headers": ["구분", "브랜드", "핵심 포지션 근거", "주요 가격대", "주력 채널"],
+                "headers": ["구분", "브랜드", "핵심 포지션 근거", "주력 채널"],
                 "rows": player_rows[:6],
             },
             bullets_json=_with_bridge_bullet(
@@ -1281,39 +1211,17 @@ def build_competitor_section_slides(
     )
     order += 1
 
-    # 3-1. 경쟁 매트릭스 & SoS
-    dl_rows = [
-        [
-            g.group_label,
-            "자사" if g.owner_type == "OWN" else "경쟁사",
-            f"{g.share_of_search_pct:.1f}%",
-            f"{g.growth_rate_pct:+.1f}%",
-            f"{g.peak_date or '-'} ({g.peak_value:.0f})",
-        ]
-        for g in search_dl
-    ] or [[f"{project.brand_name} {project.product_name}", "자사", "-", "-", "-"]]
-
+    # 3-1. 검색 점유율(SoS) — 같은 숫자를 KPI·표로 반복하지 않고 차트 하나로 보여준다
     slides.append(
         SlideDraft(
             project_id=project.id,
             section_code=SectionCode.COMPETITOR.value,
             slide_order=order,
             slide_type="COMPETITOR_MATRIX",
-            title="3-1. 경쟁사 분석 — 경쟁 세트 비교 매트릭스 및 검색 점유율(SoS)",
-            headcopy=f"네이버 데이터랩 기준 {project.brand_name} vs {len(project.competitors)}개 경쟁 브랜드 검색 점유율과 포지셔닝 비교",
-            kpi_cards_json=[
-                {
-                    "label": s.group_label[:18],
-                    "value": f"{s.share_of_search_pct:.1f}%",
-                    "delta": f"증감 {s.growth_rate_pct:+.1f}%",
-                    "basis": "검색 점유율(SoS)",
-                }
-                for s in search_dl[:4]
-            ],
-            table_json={
-                "headers": ["브랜드/제품", "구분", "검색 점유율(SoS)", "전기 대비", "피크(지수)"],
-                "rows": dl_rows[:6],
-            },
+            title="3-1. 경쟁사 분석 — 브랜드별 검색 점유율(SoS)·쇼핑 관심 비교",
+            headcopy=f"네이버 데이터랩 기준 {project.brand_name} vs {len(project.competitors)}개 경쟁 브랜드 검색 점유율과 쇼핑 관심 격차 비교",
+            kpi_cards_json=[],
+            table_json=None,
             visual_assets_json=[
                 {
                     "asset_type": "DATALAB_SOS_BAR",
@@ -1343,8 +1251,8 @@ def build_competitor_section_slides(
             section_code=SectionCode.COMPETITOR.value,
             slide_order=order,
             slide_type="COMPETITOR_PRICE_TREND",
-            title="3-2. 경쟁사 분석 — 검색 점유율·성장률 2x2 포지셔닝 및 가격 격차",
-            headcopy=f"자사({project.brand_name}) 대비 경쟁 브랜드별 검색 점유율·모멘텀 사분면 및 가격 포지션 비교",
+            title="3-2. 경쟁사 분석 — 검색 점유율·성장률 2x2 포지셔닝",
+            headcopy=f"자사({project.brand_name}) 대비 경쟁 브랜드별 검색 점유율·모멘텀 사분면 비교",
             visual_assets_json=_attach_reading_guide(
                 [
                     {
@@ -1354,28 +1262,20 @@ def build_competitor_section_slides(
                         "metadata": {"points": pos_points},
                     }
                 ]
-                if len(pos_points) >= 2
+                if len(pos_points) >= 3
                 else [
                     {
-                        "asset_type": "DATALAB_TREND_CHART",
-                        "title": "자사·경쟁사 주간 검색 관심도 추이",
+                        "asset_type": "DATALAB_SOS_BAR",
+                        "title": "브랜드별 검색 점유율(SoS) 비교 (%)",
                         "caption": dl_note,
                     }
                 ],
-                "X축=검색 점유율(SoS %), Y축=전후반기 검색 증감률(%)이며 가격은 주력 동급 규격 기준 비교",
+                "X축=검색 점유율(SoS %), Y축=전후반기 검색 증감률(%) · 점선은 평균 점유율과 증감 0%",
             ),
-            table_json={
-                "headers": ["브랜드/대표 모델", "가격/구분", "포지셔닝 특징"],
-                "rows": [
-                    [f"{project.brand_name} {project.product_name}", "자사", "공식가/행사가 비교 기준"],
-                    *[
-                        [f"{c.brand_name} {c.product_name}", "경쟁사", "직접 비교군"]
-                        for c in project.competitors[:4]
-                    ],
-                ],
-            },
-            bullets_json=facts_to_bullets(comp_facts, fallback_claim="가격 포지션 및 검색 시즌성 변곡점 분석"),
-            footnote=f"{dl_note} 및 경쟁사 공개 상품 가격",
+            # 가격 표는 LLM 이 실제 가격(원/만원)을 준 경우에만 _apply_synthesis 에서 채운다.
+            table_json=None,
+            bullets_json=facts_to_bullets(comp_facts, fallback_claim="검색 점유율·모멘텀 사분면별 경쟁 구도 분석"),
+            footnote=dl_note,
         )
     )
     order += 1
@@ -1386,7 +1286,6 @@ def build_competitor_section_slides(
     for c_idx, comp in enumerate(comp_targets, start=1):
         c_facts = _filter_brand_facts(facts, comp.brand_name) or comp_facts
         c_dl = next((d for d in search_dl if comp.brand_name.lower() in d.group_label.lower()), None)
-        c_posts = [p for p in sns_posts if comp.brand_name.lower() in p.brand_label.lower()][:2]
         c_press = brand_counts.get(comp.brand_name, 0)
         slides.append(
             SlideDraft(
@@ -1403,14 +1302,11 @@ def build_competitor_section_slides(
                 kpi_cards_json=[
                     {"label": "검색 점유율(SoS)", "value": f"{c_dl.share_of_search_pct:.1f}%" if c_dl else "-", "delta": f"{c_dl.growth_rate_pct:+.1f}%" if c_dl else "-", "basis": "데이터랩"},
                     {"label": "언론 보도 기사", "value": f"{c_press}건", "delta": "News/PR", "basis": comp.brand_name},
-                    {"label": "SNS TOP 게시물", "value": f"{len(c_posts)}건", "delta": f"좋아요 {_fmt_kr_num(c_posts[0].likes)}" if c_posts else "수집 없음", "basis": c_posts[0].platform if c_posts else "SNS"},
                 ],
                 table_json={
                     "headers": ["비교 항목", f"{comp.brand_name} 현황", f"자사({project.brand_name}) 대비 시사점"],
                     "rows": [
                         ["주력 모델·스펙", comp.product_name, f"{project.product_name}과 직접 소구점 대조"],
-                        ["핵심 소구 메시지", "수집 원문 기반 USP 추출", "자사 메시지 차별화 여지 점검"],
-                        ["유통·프로모션", "주요 온라인/공식몰 운영", "할인·번들 구성 경쟁력 점검"],
                     ],
                 },
                 bullets_json=facts_to_bullets(c_facts, fallback_claim=f"{comp.brand_name} {comp.product_name}의 핵심 강점·약점 및 마케팅 전술 요약"),
@@ -1442,6 +1338,12 @@ def build_competitor_section_slides(
 
     # 3-5. 자사 vs 경쟁사 언론 보도량 비교
     brand_bar_items = [b for b in press_summary["brand_items"] if int(b.get("value", 0)) > 0]
+    topic_matrix = press_summary.get("brand_topic_matrix") or {}
+    # 브랜드별 대표 헤드라인 1건씩 — 같은 브랜드 기사가 표를 다 차지하지 않게 한다.
+    headline_rows = [
+        [r[1], r[2], r[3], _format_publisher_or_host(r[4])]
+        for r in press_summary.get("brand_headline_rows") or []
+    ]
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -1450,20 +1352,23 @@ def build_competitor_section_slides(
             slide_type="COMPETITOR_PRESS",
             title="3-5. 경쟁사 분석 — 자사·경쟁사 언론 보도(News/PR) 비교",
             headcopy=f"국내 뉴스 수집 결과 기준 {project.brand_name} vs 경쟁 브랜드 보도 비중과 핵심 PR 이슈 대조",
-            table_json={
-                "headers": ["보도일", "브랜드", "주제 분류", "주요 보도 헤드라인", "매체"],
-                "rows": [
-                    [r[0], r[1], r[2], r[3], _format_publisher_or_host(r[4])] for r in press_summary["sample_rows"][:6]
-                ]
-                or [["-", "수집 뉴스 없음", "-", "추가 뉴스 검색 필요", "-"]],
-            },
+            table_json=(
+                {"headers": ["브랜드", "주제 분류", "대표 보도 헤드라인", "매체"], "rows": headline_rows}
+                if headline_rows
+                else None
+            ),
             visual_assets_json=(
                 [
                     {
-                        "asset_type": "PRESS_BRAND_BAR",
-                        "title": "브랜드별 언론 보도 기사 건수 비교 (건)",
-                        "caption": f"총 {press_summary['total_articles']}건 보도 원문 브랜드 매칭 결과",
-                        "metadata": {"unit": "건", "items": press_summary["brand_items"]},
+                        "asset_type": "PRESS_BRAND_TOPIC_STACKED",
+                        "title": "브랜드별 언론 보도량 · 주제 구성 (건)",
+                        "caption": f"총 {press_summary['total_articles']}건 보도 원문 브랜드·주제 매칭 결과",
+                        "metadata": {
+                            "unit": "건",
+                            "items": press_summary["brand_items"],
+                            "topics": topic_matrix.get("topics") or [],
+                            "rows": topic_matrix.get("rows") or [],
+                        },
                     }
                 ]
                 if brand_bar_items
@@ -1489,13 +1394,23 @@ def build_competitor_section_slides(
         scores: list[dict[str, Any]] = []
         for b in brands:
             b_srcs = _filter_brand_sources(sources, b)
-            hits = sum(
-                1
+            matched = [
+                s
                 for s in b_srcs
                 if any(kw in f"{s.title or ''} {s.content or ''}".lower() for kw in kws)
-            )
-            score = min(5, max(1, 1 + hits)) if b_srcs else 1
-            scores.append({"brand": b, "score": score})
+            ]
+            score = min(5, max(1, 1 + len(matched))) if b_srcs else 1
+            cell: dict[str, Any] = {"brand": b, "score": score, "evidence_count": len(matched)}
+            if matched:
+                cell["evidence"] = [
+                    {
+                        "title": smart_truncate(clean_slide_text(m.title or m.evidence_quote), 80),
+                        "channel": m.channel,
+                        "source_url": m.source_url,
+                    }
+                    for m in matched[:3]
+                ]
+            scores.append(cell)
         heatmap_rows.append({"axis": axis_name, "scores": scores})
 
     comp_cols = [project.brand_name] + [c.brand_name for c in project.competitors[:3]]
@@ -1507,13 +1422,7 @@ def build_competitor_section_slides(
             slide_type="COMPETITOR_MARKETING_6",
             title="3-6. 경쟁사 분석 — 브랜드별 마케팅 활동 6분류 강도 히트맵",
             headcopy="디지털 캠페인·이벤트·SNS·인플루언서·바이럴·PR 6개 축 기준 브랜드별 활동 집중도 비교",
-            table_json={
-                "headers": ["활동 분류", *comp_cols],
-                "rows": [
-                    [axis_name] + ["수집 원문 기반 정리" for _ in comp_cols]
-                    for axis_name, _ in axes
-                ],
-            },
+            table_json=None,
             visual_assets_json=_attach_reading_guide(
                 [
                     {
@@ -1523,7 +1432,7 @@ def build_competitor_section_slides(
                         "metadata": {"brands": comp_cols, "rows": heatmap_rows},
                     }
                 ],
-                "1~5점 강도는 수집 근거 빈도 기반이며, 1개 활동이 여러 분류에 걸치면 주 분류 1개에 우선 집계",
+                "1~5점 강도는 수집 근거 빈도 기반이며 칸별 근거 원문은 웹 장표에서 확인",
             ),
             bullets_json=_with_bridge_bullet(
                 facts_to_bullets(comp_facts, fallback_claim="6분류 활동 축별 자사 공백 및 경쟁사 강점 영역"),
@@ -1535,9 +1444,12 @@ def build_competitor_section_slides(
     order += 1
 
     # 3-7. 6분류 대표 실행 상세 (CASE STUDY BOARD)
+    # 실제 수집 이미지가 있는 경쟁사 게시물만 프레임으로 쓰고, 고정 일반론·가짜 컷은 넣지 않는다.
     comp_frames: list[dict[str, Any]] = []
-    for cp in comp_sns[:3]:
+    for cp in comp_sns:
         c_lp = asset_by_id[cp.media_asset_id].local_path if cp.media_asset_id in asset_by_id else None
+        if not c_lp:
+            continue
         comp_frames.append(
             {
                 "tag": f"{cp.brand_label} · {cp.platform}",
@@ -1547,38 +1459,9 @@ def build_competitor_section_slides(
                 "is_fallback": False,
             }
         )
-    fallback_comp_titles = [
-        ("캠페인 컷 01", "디지털 브랜드 캠페인", "핵심 메시지·모델 기용 전개"),
-        ("캠페인 컷 02", "크리에이터·숏폼 시딩", "실사용 장면 기반 바이럴 확산"),
-        ("캠페인 컷 03", "기획전·오프라인 팝업", "구매 전환 트리거 및 체험 접점"),
-    ]
-    while len(comp_frames) < 3:
-        tag, t_title, cap = fallback_comp_titles[len(comp_frames)]
-        f_idx = len(comp_frames)
-        if f_idx < len(comp_facts):
-            t_title = smart_truncate(polish_korean_ppt_style(comp_facts[f_idx].claim_text), 40)
-        comp_frames.append(
-            {
-                "tag": tag,
-                "title": t_title,
-                "caption": cap,
-                "local_path": None,
-                "is_fallback": True,
-            }
-        )
+        if len(comp_frames) >= 3:
+            break
 
-    hero_comp_val = (
-        f"조회 {_fmt_kr_num(comp_sns[0].views)}"
-        if comp_sns and comp_sns[0].views > 0
-        else f"좋아요 {_fmt_kr_num(comp_sns[0].likes)}"
-        if comp_sns
-        else f"경쟁 {len(project.competitors[:3])}사 비교"
-    )
-    hero_comp_lbl = (
-        f"{comp_sns[0].brand_label} TOP 1 ({comp_sns[0].platform})"
-        if comp_sns
-        else "마케팅 6분류 핵심 성과"
-    )
     comp_voc_pool = [
         s
         for s in sources
@@ -1592,21 +1475,18 @@ def build_competitor_section_slides(
             "tone": "positive" if s.sentiment == "POSITIVE" else "neutral",
         }
         for s in comp_voc_pool[:3]
-    ] or [
-        {"source": "경쟁 사례 요약", "quote": smart_truncate(polish_korean_ppt_style(f.claim_text), 68), "tone": "positive"}
-        for f in comp_facts[:2]
-    ] or [{"source": "소비자 반응", "quote": "경쟁사 캠페인 체감 반응 및 후기 신뢰 포인트 점검", "tone": "neutral"}]
+    ]
 
     comp_case_asset = _build_case_study_board_asset(
         title="경쟁사 대표 캠페인·마케팅 전술 케이스 보드",
         frames=comp_frames,
-        hero_metric_value=hero_comp_val,
-        hero_metric_label=hero_comp_lbl,
-        execution_points=[
-            "디지털 캠페인: 주요 시즌 브랜드 필름 및 핵심 USP 집중 소구",
-            "인플루언서 협업: 사용 장면 중심 릴스·유튜브 숏폼 시리즈 시딩",
-            "기획전·바이럴: 실후기 확산 장치 결합 구매 전환 유도",
-        ],
+        hero_metric_value=(
+            (f"조회 {_fmt_kr_num(comp_sns[0].views)}" if comp_sns[0].views > 0 else f"좋아요 {_fmt_kr_num(comp_sns[0].likes)}")
+            if comp_sns
+            else ""
+        ),
+        hero_metric_label=f"{comp_sns[0].brand_label} TOP 1 ({comp_sns[0].platform})" if comp_sns else "",
+        execution_points=[],
         voc_bubbles=comp_voc_bubbles,
     )
 
@@ -1618,14 +1498,7 @@ def build_competitor_section_slides(
             slide_type="COMPETITOR_MARKETING_DETAIL",
             title="3-7. 경쟁사 분석 — 마케팅 6분류별 대표 전술 및 크리에이티브 실행",
             headcopy="경쟁사별 고효율 캠페인·인플루언서 시딩·이벤트 전술의 구체적 실행 방식 및 벤치마크 포인트",
-            table_json={
-                "headers": ["마케팅 축", "경쟁사 대표 실행 사례", "자사 전략 시사점"],
-                "rows": [
-                    ["디지털 캠페인·영상", "주요 시즌 브랜드 캠페인 사례", "핵심 메시지 선명도 강화"],
-                    ["인플루언서·소셜 포맷", "사용 장면 중심 릴스·유튜브 협업", "타겟 접점 크리에이터 확장"],
-                    ["이벤트·커뮤니티 바이럴", "기획전·실후기 확산 장치", "구매 전환 트리거 설계"],
-                ],
-            },
+            table_json=None,
             visual_assets_json=[comp_case_asset],
             bullets_json=facts_to_bullets(comp_facts[1:] or comp_facts, fallback_claim="경쟁사 주요 마케팅 실행 사례별 성과 포인트 분석"),
             footnote="출처: Perplexity 마케팅 전술 리서치 및 SNS·언론 수집 원문",
@@ -1644,7 +1517,7 @@ def build_consumer_section_slides(
     own_sns: list[SnsTopPost] | None = None,
     comp_sns: list[SnsTopPost] | None = None,
 ) -> tuple[list[SlideDraft], int]:
-    """Build Part 4 (Consumer & Trends & Cross-Industry Benchmarks): divider + 7 detailed slides."""
+    """Build Part 4 (Consumer & Trends & Cross-Industry Benchmarks): divider + 6 detailed slides."""
     slides: list[SlideDraft] = []
     order = start_order
     consumer_facts = facts_by_sec.get(SectionCode.CONSUMER.value, [])
@@ -1666,7 +1539,7 @@ def build_consumer_section_slides(
             slide_topics=[
                 "4-1~4-3: 타깃 페르소나, VOC 감성·채널 비중 및 실발화 원문 대조",
                 "4-4~4-5: 자사·경쟁 인식 비교 및 소셜·콘텐츠 소비 트렌드",
-                "4-6~4-7: 타 업종 선도 사례 벤치마크 및 자사 실행 이식 방향",
+                "4-6: 타 업종 선도 사례 벤치마크 및 자사 적용 방향",
             ],
             kpi_chips=[
                 {"label": "분석 VOC 원문", "value": f"{len(consumer_sources)}건", "delta": f"긍정 {pos_cnt} / 우려 {neg_cnt}", "basis": "블로그·카페·커뮤니티"},
@@ -1687,13 +1560,8 @@ def build_consumer_section_slides(
             slide_type="CONSUMER_TARGET",
             title="4-1. 소비자 분석 — 사용 장면(Usage Scenario)별 제약 및 기능 득실",
             headcopy=f"{project.product_name} 실사용 장면별 물리·규정 제약 조건과 기능 선택의 득실(Trade-off) 구조화",
-            table_json={
-                "headers": ["사용 장면(Usage Scenario)", "물리·환경 제약", "기능 득(Gain)", "기능 실(Trade-off)"],
-                "rows": [
-                    ["고빈도 실사용·핵심 목적", "규격·무게·용량·보관 제약 기준", "핵심 성능·휴대성·사용 편의 확보", "부가 수납·용량 감소 또는 가격 부담"],
-                    ["비교 탐색·대안 검토", "예산·내구·보증·AS 기준 비교", "합리적 가격 대비 검증 후기 신뢰", "최상위 라인업 대비 소재·옵션 제약"],
-                ],
-            },
+            # 장면별 득·실 카드는 LLM 이 실제 근거로 채운 경우에만 그린다 (고정 일반론 금지).
+            table_json=None,
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="사용 상황별 제약 조건 및 기능 득실(Trade-off) 차이"),
             footnote="출처: Perplexity 소비자 타깃 리서치 및 수집 커뮤니티 VOC 종합",
         )
@@ -1701,10 +1569,10 @@ def build_consumer_section_slides(
     order += 1
 
     # 4-2. VOC 감성 & 출처 분포
-    ch_rows = [
-        [ch, f"{cnt}건", f"{(cnt / max(1, len(consumer_sources))) * 100:.1f}%"]
+    channel_items = [
+        {"label": localize_system_tokens(ch) or "기타", "value": cnt, "share_pct": round((cnt / max(1, len(consumer_sources))) * 100, 1)}
         for ch, cnt in channel_counts.most_common(6)
-    ] or [["수집 원문", "0건", "0%"]]
+    ]
 
     slides.append(
         SlideDraft(
@@ -1714,16 +1582,13 @@ def build_consumer_section_slides(
             slide_type="CONSUMER_VOC",
             title="4-2. 소비자 분석 — 커뮤니티·블로그·카페 VOC 감성 및 출처 분포",
             headcopy=f"실수집 VOC {len(consumer_sources)}건 기준 긍정({pos_cnt}건)·아쉬움/고민({neg_cnt}건)·중립({neu_cnt}건) 분포와 채널 비중",
-            kpi_cards_json=[
-                {"label": "분석 VOC 표본", "value": f"{len(consumer_sources)}건", "delta": f"긍정 {pos_cnt} / 우려·복합 {neg_cnt}", "basis": "Apify 커뮤니티·블로그·카페"},
-                {"label": "긍정 vs 우려 비율", "value": f"{(pos_cnt / max(1, len(consumer_sources))) * 100:.1f}%", "delta": f"우려·복합 {(neg_cnt / max(1, len(consumer_sources))) * 100:.1f}%", "basis": "문맥 감성 분류"},
-            ],
-            table_json={"headers": ["수집 채널", "수집 건수", "비중"], "rows": ch_rows},
+            kpi_cards_json=[],
+            table_json=None,
             visual_assets_json=[
                 {
                     "asset_type": "CONSUMER_KBF_CHART",
-                    "title": "수집 VOC 감성 분포 (긍정/아쉬움·복합/중립)",
-                    "metadata": {"positive": pos_cnt, "negative": neg_cnt, "neutral": neu_cnt},
+                    "title": "수집 VOC 감성 분포 및 채널별 수집 건수",
+                    "metadata": {"positive": pos_cnt, "negative": neg_cnt, "neutral": neu_cnt, "channels": channel_items},
                     "caption": f"수집 원문 {len(consumer_sources)}건 감성 분류 (부정 {neg_strict} + 복합우려 {mixed_cnt})",
                 }
             ],
@@ -1742,11 +1607,12 @@ def build_consumer_section_slides(
     voice_rows: list[list[str]] = []
     voc_evidence_items: list[dict[str, Any]] = []
     for i in range(max(len(pos_quotes), len(neg_quotes), 1)):
-        pq = smart_truncate(pos_quotes[i].evidence_quote or pos_quotes[i].title, 110) if i < len(pos_quotes) else "추가 긍정 원문 확인 필요"
-        nq = smart_truncate(neg_quotes[i].evidence_quote or neg_quotes[i].title, 110) if i < len(neg_quotes) else "부정/이탈 원문 보완 수집 필요"
-        src_p = pos_quotes[i].channel if i < len(pos_quotes) else "-"
-        src_n = neg_quotes[i].channel if i < len(neg_quotes) else "-"
-        voice_rows.append([f"[{src_p}] {pq}", f"[{src_n}] {nq}"])
+        pq = smart_truncate(pos_quotes[i].evidence_quote or pos_quotes[i].title, 110) if i < len(pos_quotes) else ""
+        nq = smart_truncate(neg_quotes[i].evidence_quote or neg_quotes[i].title, 110) if i < len(neg_quotes) else ""
+        p_cell = f"[{pos_quotes[i].channel}] {pq}" if pq else ""
+        n_cell = f"[{neg_quotes[i].channel}] {nq}" if nq else ""
+        if p_cell or n_cell:
+            voice_rows.append([p_cell, n_cell])
         if i < len(pos_quotes):
             ps = pos_quotes[i]
             voc_evidence_items.append(
@@ -1782,7 +1648,11 @@ def build_consumer_section_slides(
             slide_type="CONSUMER_VOC_VOICES",
             title="4-3. 소비자 분석 — 실발화 원문: 선택 이유 vs 불만·이탈 요인",
             headcopy="커뮤니티·블로그·리뷰 실사용 원문에서 검증된 핵심 추천 근거와 이탈·불만 트리거 대조",
-            table_json={"headers": ["믿고 사는 이유 (긍정 KBF 발화)", "이탈·고민 요인 (부정/허들 발화)"], "rows": voice_rows[:4]},
+            table_json=(
+                {"headers": ["믿고 사는 이유 (긍정 KBF 발화)", "이탈·고민 요인 (부정/허들 발화)"], "rows": voice_rows[:4]}
+                if voice_rows
+                else None
+            ),
             visual_assets_json=(
                 [
                     {
@@ -1816,6 +1686,8 @@ def build_consumer_section_slides(
                 "neutral": b_neu,
                 "negative": b_neg,
                 "is_own": b_idx == 0,
+                "sample_size": len(b_srcs),
+                "low_sample": 0 < len(b_srcs) < 5,
             }
         )
         pos_sample = next((s for s in b_srcs if s.sentiment == "POSITIVE"), None)
@@ -1823,9 +1695,9 @@ def build_consumer_section_slides(
         comp_brand_rows.append(
             [
                 b,
-                smart_truncate(pos_sample.evidence_quote or pos_sample.title, 48) if pos_sample else "긍정/실사용 키워드 요약",
-                smart_truncate(neg_sample.evidence_quote or neg_sample.title, 48) if neg_sample else "가격·이탈 우려 키워드",
-                f"VOC {len(b_srcs)}건 (긍정 {b_pos} / 우려 {b_neg})",
+                smart_truncate(pos_sample.evidence_quote or pos_sample.title, 48) if pos_sample else "-",
+                smart_truncate(neg_sample.evidence_quote or neg_sample.title, 48) if neg_sample else "-",
+                "-",
             ]
         )
 
@@ -1849,7 +1721,7 @@ def build_consumer_section_slides(
                     {
                         "asset_type": "SENTIMENT_STACKED_BAR",
                         "title": "브랜드별 VOC 감성 비율 (100% 누적 비교)",
-                        "caption": "수집 원문 기준 브랜드별 긍정·중립·부정 발화 비중",
+                        "caption": "수집 원문 기준 브랜드별 긍정·중립·부정 발화 비중 (n=브랜드별 표본 수, 5건 미만은 표본 부족)",
                         "metadata": {"brands": brand_sentiment_rows},
                     }
                 ]
@@ -1871,9 +1743,6 @@ def build_consumer_section_slides(
         competitor_names=[c.brand_name for c in project.competitors],
         product_name=project.product_name,
     )
-    own_tag_txt = ", ".join(t["tag"] for t in hashtag_3way["own_tags"][:3]) or f"#{project.brand_name}"
-    comp_tag_txt = ", ".join(t["tag"] for t in hashtag_3way["competitor_tags"][:3]) or "경쟁 브랜드 태그"
-    beh_tag_txt = ", ".join(t["tag"] for t in hashtag_3way["behavior_trend_tags"][:3]) or "#사용법 #언박싱"
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -1882,14 +1751,7 @@ def build_consumer_section_slides(
             slide_type="CONSUMER_TRENDS_SOCIAL",
             title="4-5. 소비자 분석 — 해시태그 3갈래 비교 및 콘텐츠 포맷 트렌드",
             headcopy=hashtag_3way["format_gap_diagnosis"],
-            table_json={
-                "headers": ["해시태그·포맷 그룹", "대표 상위 키워드·신호", "자사 포맷 연계 시사점"],
-                "rows": [
-                    ["1) 자사 브랜드 태그", own_tag_txt, "공식 채널·브랜드 연상 키워드 중심"],
-                    ["2) 경쟁사 태그", comp_tag_txt, "경쟁군 소셜 검색 점유 및 차별화 포인트"],
-                    ["3) 소비자 행동·장면 태그", beh_tag_txt, f"자사 콘텐츠 반영률 {hashtag_3way['owned_format_alignment_pct']:.1f}% — 장면형 숏폼 확대 필요"],
-                ],
-            },
+            table_json=None,
             visual_assets_json=[
                 {
                     "asset_type": "HASHTAG_3WAY_COMPARISON",
@@ -1910,92 +1772,19 @@ def build_consumer_section_slides(
     )
     order += 1
 
-    # 4-6. 유사 산업 선도 벤치마크 요약
+    # 4-6. 유사 산업 선도 벤치마크 → 자사 적용 (구 4-6·4-7 통합)
+    # 사례·메커니즘·적용 방향은 LLM 이 근거와 함께 채운다. 고정 일반론·고정 지표는 두지 않는다.
     slides.append(
         SlideDraft(
             project_id=project.id,
             section_code=SectionCode.CONSUMER.value,
             slide_order=order,
             slide_type="CONSUMER_BENCHMARKS",
-            title="4-6. 소비자 분석 — 유사 산업 선도 브랜드 마케팅 벤치마크",
-            headcopy=f"{project.industry_category} 인접 라이프스타일·테크·소비재 선도 브랜드의 디지털 캠페인·콘텐츠 성공 요인",
-            table_json={
-                "headers": ["벤치마크 영역", "선도 사례 핵심 전략", "성과/반응 메커니즘", "적용 가능성"],
-                "rows": [
-                    ["체험·커뮤니티 시딩", "핵심 타깃 실사용 챌린지 설계", "자연 발화 및 저장·공유 유도", "높음"],
-                    ["온·오프 경험 통합", "제품 USP 직관화 팝업·스토리텔링", "고관여 탐색층 신뢰 확보", "중간"],
-                ],
-            },
+            title="4-6. 소비자 분석 — 유사 산업 선도 사례 벤치마크 및 자사 적용 방향",
+            headcopy=f"{project.industry_category} 인접 업종 선도 브랜드의 성공 메커니즘과 {project.brand_name} 적용 방향",
+            table_json=None,
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="유사 산업 고성과 브랜드의 타겟 접점 확보 사례 요약"),
             footnote="출처: Perplexity 크로스 인더스트리 마케팅 벤치마크 리서치",
-        )
-    )
-    order += 1
-
-    # 4-7. 크로스 인더스트리 적용 방향 상세 (CASE STUDY BOARD)
-    bench_frames = [
-        {
-            "tag": f"STEP 0{i + 1}",
-            "title": smart_truncate(polish_korean_ppt_style(consumer_facts[i].claim_text), 40)
-            if i < len(consumer_facts)
-            else fallback_t,
-            "caption": smart_truncate(clean_slide_text(consumer_facts[i].source_name), 32)
-            if i < len(consumer_facts)
-            else fallback_c,
-            "local_path": None,
-            "is_fallback": i >= len(consumer_facts),
-        }
-        for i, (fallback_t, fallback_c) in enumerate(
-            [
-                ("실사용·노하우 숏폼 시리즈화", "포맷 표준화"),
-                ("크리에이터·실후기 결합 검증", "신뢰 검증 장치"),
-                ("사용 장면 중심 스토리텔링", "탐색→전환 연결"),
-            ]
-        )
-    ]
-    bench_voc_bubbles = [
-        {
-            "source": s.channel or "소비자 VOC",
-            "quote": smart_truncate(clean_slide_text(s.evidence_quote or s.title), 68),
-            "tone": "positive" if s.sentiment == "POSITIVE" else "negative" if s.sentiment == "NEGATIVE" else "neutral",
-        }
-        for s in consumer_sources[:3]
-        if (s.evidence_quote or s.title)
-    ] or [
-        {"source": "저장·공유 포맷", "quote": "실사용 노하우·비교 검증형 콘텐츠에 대한 탐색 수요 확대", "tone": "positive"},
-        {"source": "구매 허들 해소", "quote": "공식 스펙 설명 외 실제 내구·사용감 증빙 요구 증가", "tone": "neutral"},
-    ]
-    bench_case_asset = _build_case_study_board_asset(
-        title=f"{project.brand_name} 크로스 인더스트리 벤치마크 이식 케이스 보드",
-        frames=bench_frames,
-        hero_metric_value="3대 실행 이식",
-        hero_metric_label="벤치마크 → 자사 채널 적용 과제",
-        execution_points=[
-            "포맷 표준화: 단발성 제품 소개 → 실사용·노하우 숏폼 시리즈화",
-            "신뢰 검증 장치: 공식 스펙 설명 → 크리에이터·실후기 결합 검증",
-            "전환 연결: 저장·공유 유도 챌린지로 검색→구매 전환율 개선",
-        ],
-        voc_bubbles=bench_voc_bubbles,
-    )
-
-    slides.append(
-        SlideDraft(
-            project_id=project.id,
-            section_code=SectionCode.CONSUMER.value,
-            slide_order=order,
-            slide_type="CONSUMER_BENCHMARK_DETAIL",
-            title="4-7. 소비자 분석 — 벤치마크 인사이트 기반 자사 이식 실행안",
-            headcopy=f"확인된 외부 성공 메커니즘을 {project.brand_name} '{project.product_name}' 캠페인·크리에이티브에 이식하는 방안",
-            table_json={
-                "headers": ["이식 과제", "현재 공백(AS-IS)", "실행 이식 방향(TO-BE)", "기대 KPI"],
-                "rows": [
-                    ["포맷 표준화", "단발성 제품 소개 위주", "실사용·노하우 시리즈화", "저장수·조회율 상승"],
-                    ["신뢰 검증 장치", "공식 스펙 설명 편중", "크리에이터·실후기 결합 검증", "검색→구매 전환 개선"],
-                ],
-            },
-            visual_assets_json=[bench_case_asset],
-            bullets_json=facts_to_bullets(consumer_facts, fallback_claim="타 업종 벤치마크의 자사 채널 및 캠페인 구체적 적용 방안"),
-            footnote="출처: 종합 트렌드·벤치마크 리서치 및 자사 채널 진단 매핑",
         )
     )
     order += 1

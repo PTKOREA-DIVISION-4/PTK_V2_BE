@@ -307,9 +307,8 @@ async def test_phase1_deterministic_deck_and_synthesizer_grounding() -> None:
     )
     by_type = {s.slide_type: s for s in deck}
 
-    target_headers = (by_type["CONSUMER_TARGET"].table_json or {}).get("headers") or []
-    assert "사용 장면(Usage Scenario)" in target_headers
-    assert "기능 실(Trade-off)" in target_headers
+    # 사용 장면 카드는 LLM 이 근거로 채울 때만 그린다 — 결정적 초안에는 고정 일반론 행이 없어야 한다 (#39)
+    assert by_type["CONSUMER_TARGET"].table_json is None
 
     press_kpis = by_type["OWN_PRESS_ANALYSIS"].kpi_cards_json or []
     assert any("고유 이슈" in str(k.get("label") or "") for k in press_kpis)

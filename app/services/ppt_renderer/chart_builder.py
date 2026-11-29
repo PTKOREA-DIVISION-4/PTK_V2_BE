@@ -53,6 +53,7 @@ def build_datalab_trend_chart(
     series_list: list[Any],
     output_path: Path,
     title: str = "네이버 데이터랩 검색 관심도 추이",
+    annotate_peaks: bool = False,
 ) -> Path | None:
     if not series_list:
         return None
@@ -86,6 +87,20 @@ def build_datalab_trend_chart(
             marker="o" if len(x) <= 12 else None,
             markersize=4,
         )
+        if annotate_peaks and y and (is_own or idx == 0):
+            # 자사(또는 첫 시리즈) 피크 시점을 차트 위에 바로 표시 — 별도 피크 표를 대신한다.
+            peak_i = max(range(len(y)), key=lambda i: y[i])
+            ax.scatter([x[peak_i]], [y[peak_i]], s=36, color=color, zorder=4)
+            ax.annotate(
+                f"피크 {x[peak_i]} ({y[peak_i]:.0f})",
+                xy=(peak_i, y[peak_i]),
+                xytext=(0, 8),
+                textcoords="offset points",
+                ha="center",
+                fontsize=8.0,
+                fontweight="bold",
+                color=color,
+            )
 
     if not has_points:
         plt.close(fig)
@@ -277,6 +292,7 @@ def build_consumer_sentiment_chart(
     neutral: int,
     output_path: Path,
     brands: list[dict[str, Any]] | None = None,
+    channels: list[dict[str, Any]] | None = None,
     title: str = "수집 VOC 감성 비율 (100% 누적)",
 ) -> Path | None:
     """Render a 100% horizontal stacked bar chart (Positive | Neutral | Negative)."""
@@ -289,8 +305,12 @@ def build_consumer_sentiment_chart(
             pos = int(b.get("positive") or 0)
             neu = int(b.get("neutral") or 0)
             neg = int(b.get("negative") or 0)
-            if pos + neu + neg > 0:
-                rows.append((str(b.get("brand") or "-")[:14], pos, neu, neg))
+            total = pos + neu + neg
+            if total > 0:
+                label = f"{str(b.get('brand') or '-')[:12]} (n={total})"
+                if total < 5:
+                    label += "\n표본 부족"
+                rows.append((label, pos, neu, neg))
     if not rows:
         total_single = int(positive) + int(neutral) + int(negative)
         if total_single <= 0:
@@ -310,8 +330,21 @@ def build_consumer_sentiment_chart(
         neu_pcts.append(m_pct)
         neg_pcts.append(n_pct)
 
+    channel_rows = [
+        c for c in (channels or [])
+        if isinstance(c, dict) and str(c.get("label") or "").strip() and int(c.get("value") or 0) > 0
+    ][:6]
     fig_h = max(2.2, 1.4 + len(rows) * 0.52)
-    fig, ax = plt.subplots(figsize=(5.6, fig_h), dpi=200)
+    if channel_rows:
+        fig_h += 0.6 + len(channel_rows) * 0.34
+        fig, (ax, ax_ch) = plt.subplots(
+            2, 1, figsize=(5.6, fig_h), dpi=200,
+            gridspec_kw={"height_ratios": [max(1, len(rows)) * 0.9 + 0.8, len(channel_rows) * 0.6 + 0.4]},
+        )
+    else:
+        fig, ax = plt.subplots(figsize=(5.6, fig_h), dpi=200)
+        ax_ch = None
+    ax.set_axisbelow(True)
     y_pos = list(range(len(labels)))
     bar_h = 0.48 if len(rows) > 1 else 0.40
 
@@ -341,6 +374,35 @@ def build_consumer_sentiment_chart(
     ax.spines["bottom"].set_color("#D4D4D4")
     ax.grid(axis="x", linestyle="--", alpha=0.30, color="#E5E5E5")
 
+    if ax_ch is not None:
+        ch_labels = [str(c["label"])[:14] for c in channel_rows]
+        ch_vals = [int(c.get("value") or 0) for c in channel_rows]
+        ch_y = list(range(len(ch_labels)))
+        ch_bars = ax_ch.barh(ch_y, ch_vals, height=0.5, color="#111111")
+        ax_ch.set_yticks(ch_y)
+        ax_ch.set_yticklabels(ch_labels, fontsize=8.6, color="#111111")
+        ax_ch.invert_yaxis()
+        ch_max = max(ch_vals + [1])
+        ax_ch.set_xlim(0, ch_max * 1.35)
+        for bar, c in zip(ch_bars, channel_rows):
+            share = c.get("share_pct")
+            share_txt = f" ({float(share):.0f}%)" if share is not None else ""
+            ax_ch.text(
+                bar.get_width() + ch_max * 0.02,
+                bar.get_y() + bar.get_height() / 2,
+                f"{int(c.get('value') or 0)}건{share_txt}",
+                va="center",
+                fontsize=8.2,
+                fontweight="bold",
+                color="#111111",
+            )
+        ax_ch.set_title("채널별 수집 건수", fontsize=9.5, fontweight="bold", color="#111111", loc="left", pad=6)
+        for side in ("top", "right"):
+            ax_ch.spines[side].set_visible(False)
+        ax_ch.spines["left"].set_color("#D4D4D4")
+        ax_ch.spines["bottom"].set_color("#D4D4D4")
+        ax_ch.tick_params(axis="x", labelsize=8, colors="#4A4A4A")
+
     fig.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=200, facecolor="#FFFFFF")
@@ -355,7 +417,10 @@ def build_price_discount_chart(
     title: str = "주요 라인업 정가 vs 할인가 비교",
     output_path: Path,
 ) -> Path | None:
-    """Render dual horizontal bar chart comparing list price vs sale price."""
+    """Render a dumbbell chart: list price (grey) ─ sale price (orange) with the discount % at the end.
+
+    정가와 할인가를 선으로 이어 '할인 폭'이 선 길이로 바로 읽히게 한다.
+    """
     valid = [
         it for it in items
         if isinstance(it, dict) and str(it.get("label") or "").strip() and float(it.get("list_price") or 0) > 0
@@ -367,19 +432,24 @@ def build_price_discount_chart(
     list_vals = [float(it.get("list_price") or 0) for it in valid]
     sale_vals = [float(it.get("sale_price") or it.get("list_price") or 0) for it in valid]
 
-    fig, ax = plt.subplots(figsize=(5.8, 3.2), dpi=200)
+    fig_h = max(2.4, 1.2 + len(valid) * 0.46)
+    fig, ax = plt.subplots(figsize=(5.8, fig_h), dpi=200)
     y_pos = list(range(len(labels)))
-    bar_h = 0.34
-    ax.barh([y - bar_h / 2 for y in y_pos], list_vals, height=bar_h, color="#D4D4D4", label="공식 정가")
-    bars_s = ax.barh([y + bar_h / 2 for y in y_pos], sale_vals, height=bar_h, color="#E9501F", label="실판매/할인가")
+    for y, lp, sp in zip(y_pos, list_vals, sale_vals):
+        ax.plot([sp, lp], [y, y], color="#D4D4D4", linewidth=3.2, solid_capstyle="round", zorder=1)
+    ax.scatter(list_vals, y_pos, s=58, color="#9CA3AF", zorder=2, label="공식 정가")
+    ax.scatter(sale_vals, y_pos, s=58, color="#E9501F", zorder=3, label="실판매/할인가")
 
-    max_v = max(list_vals + sale_vals + [10.0])
-    ax.set_xlim(0, max_v * 1.32)
-    for idx, _bar in enumerate(bars_s):
+    max_v = max(list_vals + sale_vals + [1.0])
+    min_v = min(list_vals + sale_vals)
+    ax.set_xlim(max(0.0, min_v * 0.6), max_v * 1.30)
+    for idx in range(len(valid)):
         disc = valid[idx].get("discount_pct")
-        disc_str = f" (-{float(disc):.0f}%)" if disc else ""
+        if not disc and list_vals[idx] > 0 and sale_vals[idx] < list_vals[idx]:
+            disc = (1 - sale_vals[idx] / list_vals[idx]) * 100
+        disc_str = f"  -{float(disc):.0f}%" if disc else ""
         ax.text(
-            max(list_vals[idx], sale_vals[idx]) + max_v * 0.02,
+            max(list_vals[idx], sale_vals[idx]) + max_v * 0.03,
             y_pos[idx],
             f"{sale_vals[idx]:g}{unit}{disc_str}",
             va="center",
@@ -390,12 +460,14 @@ def build_price_discount_chart(
 
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels, fontsize=8.8, color="#111111")
-    ax.invert_yaxis()
+    ax.set_ylim(len(labels) - 0.5, -0.5)
     ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=24, loc="left")
     ax.set_xlabel(f"단위: {unit}", fontsize=8.5, color="#4A4A4A")
     ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.tick_params(axis="y", length=0)
     ax.grid(axis="x", linestyle="--", alpha=0.35, color="#E5E5E5")
 
     fig.tight_layout()
@@ -461,6 +533,103 @@ def build_press_brand_chart(
         title=title,
         output_path=output_path,
     )
+
+
+def build_press_brand_topic_chart(
+    *,
+    rows: list[dict[str, Any]],
+    topics: list[str],
+    title: str = "브랜드별 언론 보도량 · 주제 구성",
+    output_path: Path,
+) -> Path | None:
+    """Horizontal stacked bar: one bar per brand, segments = press topics (counts)."""
+    valid = [
+        r for r in rows
+        if isinstance(r, dict) and str(r.get("brand") or "").strip() and sum(int(v or 0) for v in (r.get("counts") or [])) > 0
+    ][:5]
+    if not valid or not topics:
+        return None
+    _configure_korean_font()
+    topic_list = [str(t)[:12] for t in topics[:5]]
+    palette = ["#111111", "#E9501F", "#6B7280", "#9CA3AF", "#D1D5DB"]
+    labels = [str(r["brand"])[:14] for r in valid]
+    counts = [[int(v or 0) for v in (r.get("counts") or [])][: len(topic_list)] for r in valid]
+    counts = [c + [0] * (len(topic_list) - len(c)) for c in counts]
+    totals = [sum(c) for c in counts]
+
+    fig_h = max(2.4, 1.5 + len(valid) * 0.5)
+    fig, ax = plt.subplots(figsize=(5.8, fig_h), dpi=200)
+    ax.set_axisbelow(True)
+    y_pos = list(range(len(labels)))
+    lefts = [0] * len(labels)
+    for t_idx, topic in enumerate(topic_list):
+        vals = [c[t_idx] for c in counts]
+        ax.barh(y_pos, vals, left=lefts, height=0.5, color=palette[t_idx % len(palette)], label=topic)
+        for i, v in enumerate(vals):
+            if v > 0 and v / max(1, max(totals)) >= 0.08:
+                txt_color = "#FFFFFF" if t_idx in (0, 1, 2) else "#111111"
+                ax.text(lefts[i] + v / 2, y_pos[i], f"{v}", ha="center", va="center", fontsize=8.0, fontweight="bold", color=txt_color)
+        lefts = [lft + v for lft, v in zip(lefts, vals)]
+    max_t = max(totals + [1])
+    for i, tot in enumerate(totals):
+        ax.text(tot + max_t * 0.02, y_pos[i], f"{tot}건", va="center", fontsize=8.5, fontweight="bold", color="#111111")
+    ax.set_xlim(0, max_t * 1.2)
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels(labels, fontsize=8.8, fontweight="bold", color="#111111")
+    ax.invert_yaxis()
+    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=24, loc="left")
+    ax.legend(fontsize=7.8, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=min(5, len(topic_list)))
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.spines["left"].set_color("#D4D4D4")
+    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.grid(axis="x", linestyle="--", alpha=0.30, color="#E5E5E5")
+
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=200, facecolor="#FFFFFF")
+    plt.close(fig)
+    return output_path
+
+
+def build_market_size_series_chart(
+    *,
+    items: list[dict[str, Any]],
+    unit: str,
+    title: str = "연도별 시장 규모",
+    output_path: Path,
+) -> Path | None:
+    """Vertical bars for a single same-unit yearly market-size series (latest year highlighted)."""
+    valid = [
+        it for it in items
+        if isinstance(it, dict) and str(it.get("label") or "").strip() and isinstance(it.get("value"), (int, float))
+    ][:8]
+    if len(valid) < 2:
+        return None
+    _configure_korean_font()
+    labels = [str(it["label"]) for it in valid]
+    vals = [float(it["value"]) for it in valid]
+    colors = ["#E9501F" if (it.get("highlight") or i == len(valid) - 1) else "#111111" for i, it in enumerate(valid)]
+
+    fig, ax = plt.subplots(figsize=(5.8, 3.0), dpi=200)
+    bars = ax.bar(labels, vals, color=colors, width=0.52)
+    ax.set_ylim(0, max(vals) * 1.25)
+    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=8, loc="left")
+    if unit:
+        ax.set_ylabel(f"단위: {unit}", fontsize=8.5, color="#4A4A4A")
+    for bar, v in zip(bars, vals):
+        fmt_v = f"{v:,.0f}" if abs(v - round(v)) < 0.01 else f"{v:,.1f}"
+        ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(), fmt_v, ha="center", va="bottom", fontsize=8.5, fontweight="bold", color="#111111")
+    ax.tick_params(axis="x", labelsize=8.5, colors="#111111")
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.grid(axis="y", linestyle="--", alpha=0.35, color="#E5E5E5")
+
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=200, facecolor="#FFFFFF")
+    plt.close(fig)
+    return output_path
 
 
 def build_marketing_heatmap_chart(
