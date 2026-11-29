@@ -238,6 +238,14 @@ class SlideBuilder:
             (a for a in visual_assets if a.get("asset_type") == "HASHTAG_3WAY_COMPARISON"),
             None,
         )
+        screen_asset = next(
+            (a for a in visual_assets if a.get("asset_type") == "SCREEN_ANNOTATED"),
+            None,
+        )
+        case_asset = next(
+            (a for a in visual_assets if a.get("asset_type") == "CASE_STUDY_BOARD"),
+            None,
+        )
 
         if is_sns_top5:
             insight_h = 1.32 if bullets else 0.0
@@ -253,6 +261,10 @@ class SlideBuilder:
             )
         elif is_asis_tobe:
             self._draw_asis_tobe(slide, draft.as_is_to_be_json or {}, top=body_top, height=6.84 - body_top)
+        elif screen_asset is not None:
+            self._draw_screen_annotated(slide, screen_asset, top=body_top, height=body_height)
+        elif case_asset is not None:
+            self._draw_case_study_board(slide, case_asset, top=body_top, height=body_height)
         elif hashtag_asset is not None:
             h_data = dict((hashtag_asset.get("metadata") or {}).get("hashtag_3way") or {})
             self._draw_hashtag_3way_board(slide, h_data, top=body_top, height=body_height)
@@ -1682,6 +1694,433 @@ class SlideBuilder:
         r_diag.font.name = FONT_FAMILY
         r_diag.font.size = TYPO_BODY
         r_diag.font.color.rgb = COLOR_TEXT_MAIN
+
+    @staticmethod
+    def _draw_screen_annotated(
+        slide: Slide,
+        asset: dict[str, Any],
+        *,
+        top: float,
+        height: float,
+    ) -> None:
+        meta = dict(asset.get("metadata") or {})
+        ch_type = str(meta.get("channel_type") or "WEB").upper()
+        domain = str(meta.get("domain") or "수집 원문")
+        pub_at = str(meta.get("published_at") or "-")
+        screen_title = str(meta.get("screen_title") or asset.get("title") or "원문 화면")
+        snippet = str(meta.get("screen_snippet") or asset.get("caption") or "")
+        badges = [str(b) for b in (meta.get("metrics_badges") or []) if str(b).strip()][:3]
+        annotations = [a for a in (meta.get("annotations") or []) if isinstance(a, dict)][:3]
+        local_path = asset.get("local_path")
+
+        left_x = 0.55
+        left_w = 7.05
+        right_x = 7.82
+        right_w = 4.96
+
+        frame = slide.shapes.add_shape(
+            MSO_SHAPE.ROUNDED_RECTANGLE,
+            Inches(left_x),
+            Inches(top),
+            Inches(left_w),
+            Inches(height),
+        )
+        frame.adjustments[0] = 0.03
+        frame.fill.solid()
+        frame.fill.fore_color.rgb = COLOR_WHITE
+        frame.line.color.rgb = COLOR_BORDER
+        frame.line.width = Pt(1.0)
+
+        chrome = slide.shapes.add_shape(
+            MSO_SHAPE.RECTANGLE,
+            Inches(left_x + 0.02),
+            Inches(top + 0.02),
+            Inches(left_w - 0.04),
+            Inches(0.36),
+        )
+        chrome.fill.solid()
+        chrome.fill.fore_color.rgb = COLOR_SURFACE
+        chrome.line.color.rgb = COLOR_BORDER
+        chrome.line.width = Pt(0.5)
+        ctf = chrome.text_frame
+        ctf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        cp = ctf.paragraphs[0]
+        cp.text = f"  [{ch_type}]  {smart_truncate(domain, 34)}  ·  {pub_at}"
+        cp.font.name = FONT_FAMILY
+        cp.font.size = Pt(9.5)
+        cp.font.bold = True
+        cp.font.color.rgb = COLOR_TEXT_SUB
+
+        has_img = bool(local_path and Path(str(local_path)).exists())
+        content_y = top + 0.48
+        if has_img:
+            img_w = 2.65
+            img_h = min(1.85, max(1.0, height - 1.15))
+            try:
+                slide.shapes.add_picture(
+                    str(local_path),
+                    Inches(left_x + 0.22),
+                    Inches(content_y),
+                    width=Inches(img_w),
+                    height=Inches(img_h),
+                )
+            except Exception:
+                has_img = False
+
+        txt_x = left_x + (3.05 if has_img else 0.22)
+        txt_w = left_w - (3.25 if has_img else 0.44)
+
+        tb_title = slide.shapes.add_textbox(
+            Inches(txt_x), Inches(content_y), Inches(txt_w), Inches(0.55)
+        )
+        ttf = tb_title.text_frame
+        ttf.word_wrap = True
+        tp = ttf.paragraphs[0]
+        tp.text = smart_truncate(screen_title, 70)
+        tp.font.name = FONT_FAMILY
+        tp.font.size = Pt(12)
+        tp.font.bold = True
+        tp.font.color.rgb = COLOR_BLACK
+
+        tb_snip = slide.shapes.add_textbox(
+            Inches(txt_x),
+            Inches(content_y + 0.56),
+            Inches(txt_w),
+            Inches(max(0.65, height - 1.55)),
+        )
+        stf = tb_snip.text_frame
+        stf.word_wrap = True
+        sp = stf.paragraphs[0]
+        sp.text = smart_truncate(snippet, 135)
+        sp.font.name = FONT_FAMILY
+        sp.font.size = Pt(10)
+        sp.font.color.rgb = COLOR_TEXT_SUB
+
+        if badges:
+            pill_y = top + height - 0.46
+            pill_w = min(2.05, (left_w - 0.60) / len(badges))
+            for b_i, b_txt in enumerate(badges):
+                px = left_x + 0.22 + b_i * (pill_w + 0.12)
+                pill = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE,
+                    Inches(px),
+                    Inches(pill_y),
+                    Inches(pill_w),
+                    Inches(0.30),
+                )
+                pill.adjustments[0] = 0.2
+                pill.fill.solid()
+                pill.fill.fore_color.rgb = COLOR_SURFACE if b_i > 0 else RGBColor(0xFF, 0xF4, 0xEE)
+                pill.line.color.rgb = COLOR_ORANGE if b_i == 0 else COLOR_BORDER
+                ptf = pill.text_frame
+                ptf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                pp = ptf.paragraphs[0]
+                pp.alignment = PP_ALIGN.CENTER
+                pp.text = smart_truncate(b_txt, 22)
+                pp.font.name = FONT_FAMILY
+                pp.font.size = Pt(9.5)
+                pp.font.bold = True
+                pp.font.color.rgb = COLOR_ORANGE if b_i == 0 else COLOR_TEXT_MAIN
+
+        # Anchor 3 numbered callout pins on the evidence screen
+        pin_coords = [
+            (left_x + left_w - 0.36, content_y - 0.02),
+            (txt_x - 0.14 if has_img else left_x + left_w - 0.36, content_y + 0.62),
+            (left_x + left_w - 0.36, top + height - 0.46),
+        ]
+        for p_idx, (px, py) in enumerate(pin_coords[: max(1, len(annotations))], start=1):
+            pin = slide.shapes.add_shape(
+                MSO_SHAPE.OVAL, Inches(px), Inches(py), Inches(0.26), Inches(0.26)
+            )
+            pin.fill.solid()
+            pin.fill.fore_color.rgb = COLOR_ORANGE
+            pin.line.color.rgb = COLOR_WHITE
+            pin.line.width = Pt(1.0)
+            ptf = pin.text_frame
+            ptf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            ptf.margin_left = Inches(0.0)
+            ptf.margin_right = Inches(0.0)
+            pp = ptf.paragraphs[0]
+            pp.alignment = PP_ALIGN.CENTER
+            pp.text = str(p_idx)
+            pp.font.name = FONT_FAMILY
+            pp.font.size = Pt(10)
+            pp.font.bold = True
+            pp.font.color.rgb = COLOR_WHITE
+
+        # Right 40%: 3 stacked explanation cards
+        n_ann = max(1, len(annotations))
+        ann_gap = 0.12
+        ann_h = max(0.75, (height - ann_gap * (n_ann - 1)) / n_ann)
+        for idx, ann in enumerate(annotations):
+            ay = top + idx * (ann_h + ann_gap)
+            card = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(right_x),
+                Inches(ay),
+                Inches(right_w),
+                Inches(ann_h),
+            )
+            card.adjustments[0] = 0.04
+            card.fill.solid()
+            card.fill.fore_color.rgb = COLOR_SURFACE if idx == 0 else COLOR_WHITE
+            card.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
+            card.line.width = Pt(1.0 if idx == 0 else 0.75)
+
+            badge = slide.shapes.add_shape(
+                MSO_SHAPE.OVAL,
+                Inches(right_x + 0.14),
+                Inches(ay + 0.14),
+                Inches(0.28),
+                Inches(0.28),
+            )
+            badge.fill.solid()
+            badge.fill.fore_color.rgb = COLOR_ORANGE
+            badge.line.fill.background()
+            btf = badge.text_frame
+            btf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            btf.margin_left = Inches(0.0)
+            btf.margin_right = Inches(0.0)
+            bp = btf.paragraphs[0]
+            bp.alignment = PP_ALIGN.CENTER
+            bp.text = str(ann.get("num") or idx + 1)
+            bp.font.name = FONT_FAMILY
+            bp.font.size = Pt(10)
+            bp.font.bold = True
+            bp.font.color.rgb = COLOR_WHITE
+
+            atb = slide.shapes.add_textbox(
+                Inches(right_x + 0.52),
+                Inches(ay + 0.10),
+                Inches(right_w - 0.66),
+                Inches(ann_h - 0.18),
+            )
+            atf = atb.text_frame
+            atf.word_wrap = True
+            p1 = atf.paragraphs[0]
+            p1.text = smart_truncate(str(ann.get("label") or f"포인트 {idx + 1}"), 26)
+            p1.font.name = FONT_FAMILY
+            p1.font.size = Pt(11)
+            p1.font.bold = True
+            p1.font.color.rgb = COLOR_BLACK
+            p2 = atf.add_paragraph()
+            p2.space_before = Pt(3)
+            p2.text = smart_truncate(str(ann.get("detail") or ""), 78)
+            p2.font.name = FONT_FAMILY
+            p2.font.size = Pt(10)
+            p2.font.color.rgb = COLOR_TEXT_SUB
+
+        SlideBuilder._draw_baseline_rule(slide, left=left_x, top=top + height, width=left_w)
+        SlideBuilder._draw_baseline_rule(slide, left=right_x, top=top + height, width=right_w)
+
+    @staticmethod
+    def _draw_case_study_board(
+        slide: Slide,
+        asset: dict[str, Any],
+        *,
+        top: float,
+        height: float,
+    ) -> None:
+        meta = dict(asset.get("metadata") or {})
+        frames = [f for f in (meta.get("frames") or []) if isinstance(f, dict)][:3]
+        hero_val = str(meta.get("hero_metric_value") or "핵심 성과")
+        hero_lbl = str(meta.get("hero_metric_label") or "실행 결과")
+        exec_pts = [str(p) for p in (meta.get("execution_points") or []) if str(p).strip()][:3]
+        voc_bubbles = [b for b in (meta.get("voc_bubbles") or []) if isinstance(b, dict)][:3]
+
+        frame_h = height * 0.38
+        bot_top = top + frame_h + 0.14
+        bot_h = max(1.2, height - frame_h - 0.14)
+
+        # Top 38%: 3 visual campaign/benchmark cuts
+        f_gap = 0.22
+        f_w = (12.23 - f_gap * 2) / 3.0
+        for idx, fr in enumerate(frames):
+            fx = 0.55 + idx * (f_w + f_gap)
+            box = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(fx),
+                Inches(top),
+                Inches(f_w),
+                Inches(frame_h),
+            )
+            box.adjustments[0] = 0.04
+            box.fill.solid()
+            box.fill.fore_color.rgb = COLOR_SURFACE if idx > 0 else RGBColor(0xFF, 0xF4, 0xEE)
+            box.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
+            box.line.width = Pt(1.0 if idx == 0 else 0.75)
+
+            lp = fr.get("local_path")
+            drew_img = False
+            if lp and Path(str(lp)).exists():
+                try:
+                    slide.shapes.add_picture(
+                        str(lp),
+                        Inches(fx + 0.10),
+                        Inches(top + 0.10),
+                        width=Inches(1.15),
+                        height=Inches(max(0.55, frame_h - 0.20)),
+                    )
+                    drew_img = True
+                except Exception:
+                    drew_img = False
+
+            tx_x = fx + (1.35 if drew_img else 0.14)
+            tx_w = f_w - (1.48 if drew_img else 0.28)
+            ftb = slide.shapes.add_textbox(
+                Inches(tx_x), Inches(top + 0.08), Inches(tx_w), Inches(frame_h - 0.16)
+            )
+            ftf = ftb.text_frame
+            ftf.word_wrap = True
+            p_tag = ftf.paragraphs[0]
+            p_tag.text = smart_truncate(str(fr.get("tag") or f"CUT 0{idx + 1}"), 24)
+            p_tag.font.name = FONT_FAMILY
+            p_tag.font.size = Pt(9.5)
+            p_tag.font.bold = True
+            p_tag.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BLACK
+
+            p_ttl = ftf.add_paragraph()
+            p_ttl.space_before = Pt(3)
+            p_ttl.text = smart_truncate(str(fr.get("title") or "-"), 42)
+            p_ttl.font.name = FONT_FAMILY
+            p_ttl.font.size = Pt(10.5)
+            p_ttl.font.bold = True
+            p_ttl.font.color.rgb = COLOR_TEXT_MAIN
+
+            cap = str(fr.get("caption") or "").strip()
+            if cap:
+                p_cap = ftf.add_paragraph()
+                p_cap.space_before = Pt(2)
+                p_cap.text = smart_truncate(cap, 34)
+                p_cap.font.name = FONT_FAMILY
+                p_cap.font.size = Pt(9.5)
+                p_cap.font.color.rgb = COLOR_TEXT_SUB
+
+        # Bottom Left 48%: Hero Big Number + Execution Points
+        left_x = 0.55
+        left_w = 5.85
+        hero_h = min(0.88, bot_h * 0.42)
+        hero_box = slide.shapes.add_shape(
+            MSO_SHAPE.ROUNDED_RECTANGLE,
+            Inches(left_x),
+            Inches(bot_top),
+            Inches(left_w),
+            Inches(hero_h),
+        )
+        hero_box.adjustments[0] = 0.06
+        hero_box.fill.solid()
+        hero_box.fill.fore_color.rgb = RGBColor(0xFF, 0xF4, 0xEE)
+        hero_box.line.color.rgb = COLOR_ORANGE
+        hero_box.line.width = Pt(1.0)
+        htf = hero_box.text_frame
+        htf.word_wrap = True
+        htf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        hp1 = htf.paragraphs[0]
+        hp1.text = f"  {smart_truncate(hero_val, 26)}"
+        hp1.font.name = FONT_FAMILY
+        hp1.font.size = Pt(20)
+        hp1.font.bold = True
+        hp1.font.color.rgb = COLOR_ORANGE
+        hp2 = htf.add_paragraph()
+        hp2.text = f"  {smart_truncate(hero_lbl, 38)}"
+        hp2.font.name = FONT_FAMILY
+        hp2.font.size = Pt(10)
+        hp2.font.bold = True
+        hp2.font.color.rgb = COLOR_TEXT_SUB
+
+        exec_y = bot_top + hero_h + 0.10
+        exec_h = max(0.6, bot_h - hero_h - 0.10)
+        exec_box = slide.shapes.add_shape(
+            MSO_SHAPE.ROUNDED_RECTANGLE,
+            Inches(left_x),
+            Inches(exec_y),
+            Inches(left_w),
+            Inches(exec_h),
+        )
+        exec_box.adjustments[0] = 0.04
+        exec_box.fill.solid()
+        exec_box.fill.fore_color.rgb = COLOR_WHITE
+        exec_box.line.color.rgb = COLOR_BORDER
+        etb = slide.shapes.add_textbox(
+            Inches(left_x + 0.14), Inches(exec_y + 0.06), Inches(left_w - 0.28), Inches(exec_h - 0.12)
+        )
+        etf = etb.text_frame
+        etf.word_wrap = True
+        ep0 = etf.paragraphs[0]
+        ep0.text = "진행 방식"
+        ep0.font.name = FONT_FAMILY
+        ep0.font.size = Pt(10.5)
+        ep0.font.bold = True
+        ep0.font.color.rgb = COLOR_BLACK
+        for p_idx, pt_txt in enumerate(exec_pts):
+            ep = etf.add_paragraph()
+            ep.space_before = Pt(3)
+            ep.text = f"{p_idx + 1}. {smart_truncate(pt_txt, 66)}"
+            ep.font.name = FONT_FAMILY
+            ep.font.size = Pt(10)
+            ep.font.color.rgb = COLOR_TEXT_MAIN
+
+        # Bottom Right 50%: 3 Consumer Reaction Speech Bubbles
+        right_x = 6.62
+        right_w = 6.16
+        hdr_tb = slide.shapes.add_textbox(Inches(right_x), Inches(bot_top), Inches(right_w), Inches(0.28))
+        hp = hdr_tb.text_frame.paragraphs[0]
+        hp.text = "소비자 반응 (VOC)"
+        hp.font.name = FONT_FAMILY
+        hp.font.size = Pt(10.5)
+        hp.font.bold = True
+        hp.font.color.rgb = COLOR_GREEN
+
+        bub_top = bot_top + 0.30
+        n_bub = max(1, len(voc_bubbles))
+        bub_gap = 0.09
+        bub_h = max(0.42, (bot_h - 0.30 - bub_gap * (n_bub - 1)) / n_bub)
+        for b_i, bub in enumerate(voc_bubbles):
+            by = bub_top + b_i * (bub_h + bub_gap)
+            tone = str(bub.get("tone") or "neutral")
+            accent = COLOR_GREEN if tone == "positive" else COLOR_RED if tone == "negative" else COLOR_ORANGE
+            bcard = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(right_x),
+                Inches(by),
+                Inches(right_w),
+                Inches(bub_h),
+            )
+            bcard.adjustments[0] = 0.08
+            bcard.fill.solid()
+            bcard.fill.fore_color.rgb = COLOR_WHITE
+            bcard.line.color.rgb = COLOR_BORDER
+
+            bar = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE,
+                Inches(right_x + 0.08),
+                Inches(by + 0.08),
+                Inches(0.05),
+                Inches(max(0.20, bub_h - 0.16)),
+            )
+            bar.fill.solid()
+            bar.fill.fore_color.rgb = accent
+            bar.line.fill.background()
+
+            btb = slide.shapes.add_textbox(
+                Inches(right_x + 0.22),
+                Inches(by + 0.04),
+                Inches(right_w - 0.32),
+                Inches(bub_h - 0.08),
+            )
+            btf = btb.text_frame
+            btf.word_wrap = True
+            bp1 = btf.paragraphs[0]
+            bp1.text = smart_truncate(str(bub.get("source") or "소비자"), 24)
+            bp1.font.name = FONT_FAMILY
+            bp1.font.size = Pt(9.5)
+            bp1.font.bold = True
+            bp1.font.color.rgb = accent
+            bp2 = btf.add_paragraph()
+            bp2.text = f'"{smart_truncate(str(bub.get("quote") or ""), 66)}"'
+            bp2.font.name = FONT_FAMILY
+            bp2.font.size = Pt(10)
+            bp2.font.color.rgb = COLOR_TEXT_MAIN
 
     @staticmethod
     def _draw_footnote(slide: Slide, footnote: str) -> None:
