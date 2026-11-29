@@ -276,32 +276,71 @@ def build_consumer_sentiment_chart(
     negative: int,
     neutral: int,
     output_path: Path,
-) -> Path:
+    brands: list[dict[str, Any]] | None = None,
+    title: str = "수집 VOC 감성 비율 (100% 누적)",
+) -> Path | None:
+    """Render a 100% horizontal stacked bar chart (Positive | Neutral | Negative)."""
     _configure_korean_font()
-    labels = ["긍정 / 만족", "중립 / 정보", "부정 / 불만"]
-    vals = [positive, neutral, negative]
-    colors = ["#1F8A5B", "#737373", "#DC2626"]
+    rows: list[tuple[str, int, int, int]] = []
+    if brands:
+        for b in brands[:5]:
+            if not isinstance(b, dict):
+                continue
+            pos = int(b.get("positive") or 0)
+            neu = int(b.get("neutral") or 0)
+            neg = int(b.get("negative") or 0)
+            if pos + neu + neg > 0:
+                rows.append((str(b.get("brand") or "-")[:14], pos, neu, neg))
+    if not rows:
+        total_single = int(positive) + int(neutral) + int(negative)
+        if total_single <= 0:
+            return None
+        rows = [("전체 표본", int(positive), int(neutral), int(negative))]
 
-    fig, ax = plt.subplots(figsize=(5.2, 2.5), dpi=200)
-    bars = ax.bar(labels, vals, color=colors, width=0.45)
-    ax.set_title("수집 VOC 감성 분포 (건수)", fontsize=10, fontweight="bold", color="#111111", pad=8)
+    labels = [r[0] for r in rows]
+    pos_pcts: list[float] = []
+    neu_pcts: list[float] = []
+    neg_pcts: list[float] = []
+    for _, pos, neu, neg in rows:
+        tot = max(1, pos + neu + neg)
+        p_pct = round((pos / tot) * 100.0, 1)
+        n_pct = round((neg / tot) * 100.0, 1)
+        m_pct = round(max(0.0, 100.0 - p_pct - n_pct), 1)
+        pos_pcts.append(p_pct)
+        neu_pcts.append(m_pct)
+        neg_pcts.append(n_pct)
+
+    fig_h = max(2.2, 1.4 + len(rows) * 0.52)
+    fig, ax = plt.subplots(figsize=(5.6, fig_h), dpi=200)
+    y_pos = list(range(len(labels)))
+    bar_h = 0.48 if len(rows) > 1 else 0.40
+
+    ax.barh(y_pos, pos_pcts, height=bar_h, color="#1F8A5B", label="긍정")
+    ax.barh(y_pos, neu_pcts, left=pos_pcts, height=bar_h, color="#9CA3AF", label="중립")
+    left_neg = [p + n for p, n in zip(pos_pcts, neu_pcts)]
+    ax.barh(y_pos, neg_pcts, left=left_neg, height=bar_h, color="#DC2626", label="부정·우려")
+
+    for i in range(len(rows)):
+        if pos_pcts[i] >= 10.0:
+            ax.text(pos_pcts[i] / 2.0, y_pos[i], f"{pos_pcts[i]:.1f}%", ha="center", va="center", color="#FFFFFF", fontsize=8.2, fontweight="bold")
+        if neu_pcts[i] >= 10.0:
+            ax.text(pos_pcts[i] + neu_pcts[i] / 2.0, y_pos[i], f"{neu_pcts[i]:.1f}%", ha="center", va="center", color="#FFFFFF", fontsize=8.0, fontweight="bold")
+        if neg_pcts[i] >= 10.0:
+            ax.text(left_neg[i] + neg_pcts[i] / 2.0, y_pos[i], f"{neg_pcts[i]:.1f}%", ha="center", va="center", color="#FFFFFF", fontsize=8.2, fontweight="bold")
+
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels(labels, fontsize=9.0, fontweight="bold", color="#111111")
+    ax.invert_yaxis()
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("비중 (%)", fontsize=8.2, color="#4A4A4A")
+    ax.set_title(title[:46], fontsize=10.0, fontweight="bold", color="#111111", pad=22, loc="left")
+    ax.legend(fontsize=8.2, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_color("#D4D4D4")
     ax.spines["bottom"].set_color("#D4D4D4")
-    ax.grid(axis="y", linestyle="--", alpha=0.35, color="#E5E5E5")
-    ax.set_ylim(0, max(vals + [1]) * 1.32)
-    for bar, val in zip(bars, vals):
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + 0.15,
-            f"{val}건",
-            ha="center",
-            va="bottom",
-            fontsize=8.5,
-            fontweight="bold",
-            color="#111111",
-        )
+    ax.grid(axis="x", linestyle="--", alpha=0.30, color="#E5E5E5")
+
     fig.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=200, facecolor="#FFFFFF")
@@ -561,6 +600,60 @@ def build_positioning_map_chart(
     ax.grid(linestyle=":", alpha=0.35, color="#E5E5E5")
 
     fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=200, facecolor="#FFFFFF")
+    plt.close(fig)
+    return output_path
+
+
+def build_decoupling_dual_chart(
+    *,
+    decoupling: dict[str, Any],
+    output_path: Path,
+) -> Path | None:
+    """Render 1x2 side-by-side Macro Demand vs Own Brand divergence subplots."""
+    macro_pts = [p for p in (decoupling.get("macro_points") or []) if isinstance(p, dict)]
+    own_pts = [p for p in (decoupling.get("own_points") or []) if isinstance(p, dict)]
+    if len(macro_pts) < 2 or len(own_pts) < 2:
+        return None
+    _configure_korean_font()
+
+    macro_lbl = str(decoupling.get("macro_label") or "카테고리 수요")[:18]
+    own_lbl = str(decoupling.get("own_label") or "자사 추이")[:18]
+    macro_g = float(decoupling.get("macro_growth_pct") or 0.0)
+    own_g = float(decoupling.get("own_growth_pct") or 0.0)
+    gap_pct = float(decoupling.get("gap_pct") or 0.0)
+
+    fig, axes = plt.subplots(1, 2, figsize=(6.4, 3.3), dpi=200)
+    panels = [
+        (axes[0], macro_pts, f"{macro_lbl} ({macro_g:+.1f}%)", "#1F8A5B" if macro_g >= 0 else "#475569"),
+        (axes[1], own_pts, f"{own_lbl} ({own_g:+.1f}%)", "#DC2626" if own_g < 0 else "#E9501F"),
+    ]
+    for ax, pts, subtitle, color in panels:
+        xs = [str(p.get("period") or "")[-5:] for p in pts]
+        ys = [float(p.get("ratio") or 0.0) for p in pts]
+        ax.plot(xs, ys, color=color, linewidth=2.2, marker="o", markersize=3.5)
+        ax.fill_between(range(len(xs)), ys, color=color, alpha=0.10)
+        step = max(1, len(xs) // 4)
+        ax.set_xticks([i for i in range(0, len(xs), step)])
+        ax.set_xticklabels([xs[i] for i in range(0, len(xs), step)], fontsize=7.5, color="#4A4A4A")
+        ax.set_ylim(0, max(ys + [20.0]) * 1.18)
+        ax.set_title(subtitle, fontsize=9.0, fontweight="bold", color=color, loc="left", pad=8)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_color("#D4D4D4")
+        ax.spines["bottom"].set_color("#D4D4D4")
+        ax.grid(axis="y", linestyle="--", alpha=0.35, color="#E5E5E5")
+        ax.tick_params(axis="y", labelsize=7.5, colors="#4A4A4A")
+
+    fig.suptitle(
+        f"거시 수요 vs 자사 디커플링 비교 (격차 {gap_pct:+.1f}%p)",
+        fontsize=10.0,
+        fontweight="bold",
+        color="#111111",
+        y=0.98,
+    )
+    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.92))
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output_path, dpi=200, facecolor="#FFFFFF")
     plt.close(fig)

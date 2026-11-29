@@ -1600,15 +1600,37 @@ def build_consumer_section_slides(
     order += 1
 
     # 4-4. 브랜드별 소비자 인식 비교
-    comp_brand_rows = [
-        [
-            b,
-            "긍정/실사용 키워드 요약",
-            "가격·이탈 우려 키워드",
-            f"VOC {_filter_brand_sources(consumer_sources, b).__len__()}건",
-        ]
-        for b in [project.brand_name, *[c.brand_name for c in project.competitors[:3]]]
-    ]
+    compare_brands = [project.brand_name, *[c.brand_name for c in project.competitors[:3]]]
+    comp_brand_rows = []
+    brand_sentiment_rows: list[dict[str, Any]] = []
+    for b_idx, b in enumerate(compare_brands):
+        b_srcs = _filter_brand_sources(consumer_sources, b)
+        b_pos = sum(1 for s in b_srcs if s.sentiment == "POSITIVE")
+        b_neg = sum(1 for s in b_srcs if s.sentiment in {"NEGATIVE", "MIXED"})
+        b_neu = max(0, len(b_srcs) - b_pos - b_neg)
+        brand_sentiment_rows.append(
+            {
+                "brand": b,
+                "positive": b_pos,
+                "neutral": b_neu,
+                "negative": b_neg,
+                "is_own": b_idx == 0,
+            }
+        )
+        pos_sample = next((s for s in b_srcs if s.sentiment == "POSITIVE"), None)
+        neg_sample = next((s for s in b_srcs if s.sentiment in {"NEGATIVE", "MIXED"}), None)
+        comp_brand_rows.append(
+            [
+                b,
+                smart_truncate(pos_sample.evidence_quote or pos_sample.title, 48) if pos_sample else "긍정/실사용 키워드 요약",
+                smart_truncate(neg_sample.evidence_quote or neg_sample.title, 48) if neg_sample else "가격·이탈 우려 키워드",
+                f"VOC {len(b_srcs)}건 (긍정 {b_pos} / 우려 {b_neg})",
+            ]
+        )
+
+    has_brand_sentiment = any(
+        (r["positive"] + r["neutral"] + r["negative"]) > 0 for r in brand_sentiment_rows
+    )
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -1621,6 +1643,18 @@ def build_consumer_section_slides(
                 "headers": ["브랜드", "핵심 호감·연상 키워드", "우려·이탈 키워드", "자사 시사점"],
                 "rows": comp_brand_rows,
             },
+            visual_assets_json=(
+                [
+                    {
+                        "asset_type": "SENTIMENT_STACKED_BAR",
+                        "title": "브랜드별 VOC 감성 비율 (100% 누적 비교)",
+                        "caption": "수집 원문 기준 브랜드별 긍정·중립·부정 발화 비중",
+                        "metadata": {"brands": brand_sentiment_rows},
+                    }
+                ]
+                if has_brand_sentiment
+                else []
+            ),
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="브랜드 간 소비자 지각 이미지 및 선택 분기 요인"),
             footnote="출처: Apify 커뮤니티·블로그 브랜드별 발화 비교 및 Perplexity 인식 리서치",
         )
