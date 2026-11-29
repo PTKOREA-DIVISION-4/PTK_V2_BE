@@ -11,7 +11,12 @@ from app.models.factbook import FactItem
 from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.deck_blueprint import build_deterministic_deck, polish_korean_ppt_style
-from app.services.deck_synthesizer import DeckSynthesizer, PPT_STYLE_PROMPT_RULES
+from app.services.deck_synthesizer import (
+    DeckSynthesizer,
+    PPT_STYLE_PROMPT_RULES,
+    _extract_price_discount_from_table,
+    _sanitize_table,
+)
 from app.services.ppt_renderer.renderer import PPTXRenderer
 
 
@@ -261,4 +266,30 @@ async def test_deck_synthesizer_runs_all_8_batches_with_ppt_style_guard() -> Non
     assert all(k["label"] != "분석 트랙" for k in (own_prof.kpi_cards_json or []))
     assert "주요 경쟁사" in own_prof.bullets_json[0]["claim"]
     assert own_prof.bullets_json[0]["claim"].endswith("높음")
+
+
+def test_table_dedupe_and_price_chart_fallback_extraction() -> None:
+    cleaned = _sanitize_table(
+        {
+            "headers": ["라인업", "포지션", "정가 → 실판매가", "출처"],
+            "rows": [
+                ["모델A (20인치 기내용)", "상시 고할인 주력", "59.8만 / 35.9만 (-40%)", "공식몰"],
+                ["모델B (28인치 위탁용)", "신제품 정가 방어", "77.9만 → 54.5만", "공식몰"],
+            ],
+        },
+        None,
+    )
+    assert cleaned is not None
+    assert cleaned["headers"] == ["라인업", "포지션", "정가 → 실판매가"]
+    assert len(cleaned["rows"][0]) == 3
+
+    extracted = _extract_price_discount_from_table(cleaned)
+    assert len(extracted) == 2
+    assert extracted[0]["list_price"] == 59.8
+    assert extracted[0]["sale_price"] == 35.9
+    assert extracted[0]["discount_pct"] == 40.0
+    assert extracted[1]["list_price"] == 77.9
+    assert extracted[1]["sale_price"] == 54.5
+    assert extracted[1]["discount_pct"] == 30.0
+
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -728,9 +729,21 @@ class SlideBuilder:
         rows = list(table_data.get("rows") or [])[:8]
         if not headers or not rows:
             return
+        # Drop redundant trailing '출처' column if all non-empty rows share the exact same value
+        if not allow_hyperlinks and len(headers) >= 3 and headers[-1].strip() in {"출처", "출처/근거", "참고 출처"}:
+            col_vals = [
+                str(r[-1]).strip()
+                for r in rows
+                if isinstance(r, list) and len(r) == len(headers) and str(r[-1]).strip() not in {"", "-"}
+            ]
+            if len(set(col_vals)) <= 1:
+                headers = headers[:-1]
+                rows = [r[:-1] if isinstance(r, list) else r for r in rows]
+
         n_rows = len(rows) + 1
         n_cols = len(headers)
-        shape = slide.shapes.add_table(n_rows, n_cols, Inches(left), Inches(top), Inches(width), Inches(height))
+        effective_h = min(height, max(1.9, n_rows * 0.68))
+        shape = slide.shapes.add_table(n_rows, n_cols, Inches(left), Inches(top), Inches(width), Inches(effective_h))
         tbl = shape.table
         col_widths = self._compute_proportional_col_widths(headers, rows, width)
         for c_idx, col_w in enumerate(col_widths):
@@ -761,6 +774,7 @@ class SlideBuilder:
             p.font.bold = True
             p.font.color.rgb = COLOR_WHITE if allow_hyperlinks else COLOR_TEXT_MAIN
 
+        pct_token_re = re.compile(r"(\(?[+-]?\d+(?:\.\d+)?%\)?)")
         for r_idx, row in enumerate(rows, start=1):
             for c_idx in range(n_cols):
                 raw_val = str(row[c_idx]).strip() if c_idx < len(row) else "-"
@@ -790,11 +804,29 @@ class SlideBuilder:
                         p.font.size = cell_sz
                         p.font.color.rgb = COLOR_TEXT_SUB
                 else:
-                    p.text = smart_truncate(raw_val, max_cell_chars)
-                    p.font.name = FONT_FAMILY
-                    p.font.size = cell_sz
-                    p.font.bold = c_idx == 0
-                    p.font.color.rgb = COLOR_TEXT_MAIN if c_idx == 0 else COLOR_TEXT_SUB
+                    disp_txt = smart_truncate(raw_val, max_cell_chars)
+                    parts = pct_token_re.split(disp_txt) if c_idx > 0 and "%" in disp_txt else [disp_txt]
+                    if len(parts) > 1:
+                        p.text = ""
+                        for seg in parts:
+                            if not seg:
+                                continue
+                            run = p.add_run()
+                            run.text = seg
+                            run.font.name = FONT_FAMILY
+                            run.font.size = cell_sz
+                            if pct_token_re.fullmatch(seg):
+                                run.font.bold = True
+                                run.font.color.rgb = COLOR_ORANGE
+                            else:
+                                run.font.bold = any(u in seg for u in ("만", "억", "원"))
+                                run.font.color.rgb = COLOR_TEXT_MAIN if run.font.bold else COLOR_TEXT_SUB
+                    else:
+                        p.text = disp_txt
+                        p.font.name = FONT_FAMILY
+                        p.font.size = cell_sz
+                        p.font.bold = c_idx == 0
+                        p.font.color.rgb = COLOR_TEXT_MAIN if c_idx == 0 else COLOR_TEXT_SUB
 
     def _draw_bullets_panel(
         self,
