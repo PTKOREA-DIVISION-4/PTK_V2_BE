@@ -290,7 +290,7 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
                             sub_9pt_runs += 1
     assert sub_9pt_runs == 0
     joined = "\n".join(texts)
-    assert "핵심 USP" in joined
+    assert "핵심 스펙 · USP" in joined
     assert "타깃·포지션" in joined
     assert "진행 방식" in joined
     assert "소비자 반응 (VOC)" in joined

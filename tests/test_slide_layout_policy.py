@@ -376,3 +376,44 @@ def test_new_chart_builders_render(tmp_path: Path) -> None:
         output_path=tmp_path / "voc.png",
     )
     assert all((tmp_path / f).exists() for f in ("dumbbell.png", "stacked.png", "series.png", "voc.png"))
+
+
+def test_product_rows_use_spec_points_and_no_fixed_rows(tmp_path: Path) -> None:
+    """#41 신제품 카드: 고정 일반론 행 없음, 스펙은 ' / ' 로 나눠 목록으로, 늘어난 빈 박스 없이 행 레이아웃."""
+    from app.services.ppt_renderer.slide_builders import split_spec_points
+
+    assert split_spec_points("자체 소재 락스킨 / 2.9kg 경량 / 평생 보증 / 추가") == ["자체 소재 락스킨", "2.9kg 경량", "평생 보증"]
+    assert split_spec_points("내구·경량 단일 문장") == ["내구·경량 단일 문장"]
+
+    project, deck, dl = _deck()
+    by = {s.slide_type: s for s in deck}
+    assert by["OWN_NEW_PRODUCTS"].table_json is None  # 근거 없는 고정 행 금지
+
+    DeckSynthesizer._apply_synthesis(
+        deck,
+        {
+            "own_new_products": {
+                "headcopy": "쿠션·경량 투트랙",
+                "table": {
+                    "headers": ["라인업·신제품 (규격/용도)", "핵심 스펙·차별점(USP)", "타깃 고객·포지션", "출시 시기·가격대"],
+                    "rows": [
+                        ["쿠션 러닝화", "질소 주입 폼 / 248g 경량 / 6mm 드롭", "하프 마라톤 입문자", "2026-09 · 15.9만원"],
+                        ["레이싱 플레이트", "카본 플레이트 / 198g", "기록 단축 러너", "-"],
+                    ],
+                },
+            }
+        },
+        SummarySplitMode.SPLIT_2,
+        project,
+    )
+    slide = sanitize_slide_draft(by["OWN_NEW_PRODUCTS"])
+    assert slide.table_json and len(slide.table_json["headers"]) == 4
+
+    out = tmp_path / "products41.pptx"
+    PPTXRenderer().render(project=project, slides=[slide], datalab_series=dl, output_path=out)
+    texts = [sh.text_frame.text for sh in Presentation(str(out)).slides[-1].shapes if getattr(sh, "has_text_frame", False)]
+    joined = "\n".join(texts)
+    assert "• 질소 주입 폼" in joined and "• 248g 경량" in joined and "• 6mm 드롭" in joined
+    assert "2026-09 · 15.9만원" in joined
+    assert "출시 시기·가격대" in joined  # 두 번째 제품은 '-' 라 라벨이 한 번만 나와야 함
+    assert joined.count("출시 시기·가격대") == 1

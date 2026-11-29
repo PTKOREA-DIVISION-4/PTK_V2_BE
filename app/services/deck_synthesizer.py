@@ -672,7 +672,9 @@ class DeckSynthesizer:
             "각 블록은 서로 다른 관점의 bullets 3개({claim, evidence_quote, source_name, source_url}) 포함.\n"
             "반환 JSON 키:\n"
             "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개; 수집 건수·팩트 개수 같은 내부 집계는 금지), bullets(3개 — 실적·브랜드 포지셔닝·주력 제품 관점), footnote}\n"
-            "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션'], rows(핵심 스펙·USP가 확인된 제품만 2~4행; 스펙이 '-' 또는 미확인인 제품은 행에서 아예 제외)}, bullets(3개), footnote}\n"
+            "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션','출시 시기·가격대'], "
+            "rows(핵심 스펙이 확인된 제품만 2~4행; 스펙 칸은 출처로 확인된 서로 다른 스펙 2~3개를 ' / '로 구분해 각 18자 이내 명사형으로 작성(예: '자체 소재 락스킨 / 2.9kg 경량 / 평생 보증'); "
+            "출시 시기·가격대는 확인된 경우만, 아니면 '-'; 스펙이 '-' 또는 미확인인 제품은 행에서 아예 제외)}, bullets(3개), footnote}\n"
             "- own_products_price: {headcopy, table:{headers:['라인업 (규격·용도)','포지션·핵심 특징','정가 → 실판매가','할인율·성격'], rows(3~5행, 할인율 높은 순 또는 주력 순 정렬; '공식몰 행사 제품' 같은 무의미한 문구 금지)}, "
             "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](표에 가격이 있으면 반드시 3~5개 모두 추출해 채울 것), reading_guide(가격 비교 기준 1줄 <=60자), bullets(3개), footnote}"
         )
