@@ -119,6 +119,31 @@ def _fmt_kr_num(n: int | float) -> str:
     return f"{val:,}"
 
 
+OWN_CHANNEL_HEADERS = [
+    "플랫폼",
+    "계정 핸들",
+    "팔로워/구독자",
+    "인기 게시물 평균 조회",
+    "팔로워 대비",
+    "집계 기준",
+]
+
+
+def own_channel_view_cells(posts: list[Any], followers: int) -> list[str]:
+    """1-4 카드용 [평균 조회, 팔로워 대비 배수, 집계 기준] — 조회 데이터가 없으면 '확인 못 함'."""
+    views = [int(getattr(p, "views", 0) or 0) for p in posts]
+    views = [v for v in views if v > 0]
+    if not views:
+        return ["확인 못 함", "-", "-"]
+    avg = sum(views) / len(views)
+    ratio = "-"
+    if followers > 0:
+        r = avg / followers
+        ratio = f"{r:,.0f}배" if r >= 10 else (f"{r:.1f}배" if r >= 1 else f"{r:.2f}배")
+    basis = f"인기 게시물 {len(views)}건 · 최고 {_fmt_kr_num(max(views))}회"
+    return [f"{_fmt_kr_num(avg)}회", ratio, basis]
+
+
 def clean_slide_text(text: str | None) -> str:
     """Remove markdown emphasis and perplexity citation brackets while keeping URLs and signs intact."""
     if not text:
@@ -808,17 +833,22 @@ def build_own_section_slides(
 
     # 1-4. Owned SNS 채널 현황
     # 1-4는 자사 장표이므로 자사 계정만 카드로 보여준다 (경쟁사 채널은 3-4에서 비교).
+    # 제목이 '팔로워 대비 조회'를 말하므로 카드에도 인기 게시물 평균 조회·배수·최고 조회를 함께 둔다.
     account_rows: list[list[str]] = []
     for psrc in profile_sources:
         meta = psrc.metadata_json or {}
         if meta.get("owner_type") != "OWN":
             continue
         followers = int(meta.get("followers") or 0)
+        plat_key = str(meta.get("platform") or psrc.channel or "").upper()
         account_rows.append(
             [
                 str(meta.get("platform") or psrc.channel),
                 f"@{psrc.author or '-'}",
                 f"{followers:,}명" if followers > 0 else "확인 못 함",
+                *own_channel_view_cells(
+                    [p for p in own_sns if p.platform.upper() == plat_key], followers
+                ),
             ]
         )
 
@@ -835,7 +865,7 @@ def build_own_section_slides(
                 else "자사 공식 SNS 계정 URL 미등록으로 채널 규모 확인 못 함"
             ),
             table_json=(
-                {"headers": ["플랫폼", "계정 핸들", "팔로워/구독자"], "rows": account_rows[:6]}
+                {"headers": OWN_CHANNEL_HEADERS, "rows": account_rows[:6]}
                 if account_rows
                 else None
             ),

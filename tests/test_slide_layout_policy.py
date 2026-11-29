@@ -180,7 +180,7 @@ def test_duplicate_tables_and_internal_kpis_are_removed() -> None:
 
     # 1-4: 자사 계정만, 'TOP n건'·소유 구분 열 없음
     ch = by["OWN_CHANNELS"].table_json or {}
-    assert ch["headers"] == ["플랫폼", "계정 핸들", "팔로워/구독자"]
+    assert ch["headers"][:3] == ["플랫폼", "계정 핸들", "팔로워/구독자"]
     assert [r[1] for r in ch["rows"]] == ["@alpha_run"]
 
     # 1-8: 자사 장표에는 '브랜드' 열이 없다
@@ -417,3 +417,53 @@ def test_product_rows_use_spec_points_and_no_fixed_rows(tmp_path: Path) -> None:
     assert "2026-09 · 15.9만원" in joined
     assert "출시 시기·가격대" in joined  # 두 번째 제품은 '-' 라 라벨이 한 번만 나와야 함
     assert joined.count("출시 시기·가격대") == 1
+
+
+def test_own_channel_cards_show_views_against_followers(tmp_path: Path) -> None:
+    """#43 1-4 카드: 팔로워만이 아니라 인기 게시물 평균 조회·팔로워 대비 배수를 함께 보여준다."""
+    from app.services.deck_sections import OWN_CHANNEL_HEADERS, own_channel_view_cells
+    from app.services.ppt_renderer.channel_icons import normalize_channel_key
+
+    def _post(v: int) -> SnsTopPost:
+        return SnsTopPost(project_id="p", owner_type="OWN", brand_label="알파브랜드", platform="YOUTUBE", views=v)
+
+    assert own_channel_view_cells([_post(31_000_000), _post(900_000), _post(0)], 9_500) == [
+        "1,595만회", "1,679배", "인기 게시물 2건 · 최고 3,100만회",
+    ]
+    assert own_channel_view_cells([_post(5_000)], 128_000)[1] == "0.04배"
+    assert own_channel_view_cells([], 100) == ["확인 못 함", "-", "-"]
+    assert normalize_channel_key("유튜브") == "youtube"
+    assert normalize_channel_key("인스타그램") == "instagram"
+
+    project = _project()
+    draft = SlideDraft(
+        project_id=project.id,
+        section_code=SectionCode.OWN.value,
+        slide_order=1,
+        slide_type="OWN_CHANNELS",
+        title="1-4. 자사 분석 — Owned SNS 채널 현황",
+        headcopy="팔로워 대비 조회 편중",
+        table_json={
+            "headers": OWN_CHANNEL_HEADERS,
+            "rows": [
+                ["유튜브", "@alpha_tv", "9,500명", *own_channel_view_cells([_post(31_000_000), _post(900_000)], 9_500)],
+                ["인스타그램", "@alpha_run", "128,000명", "확인 못 함", "-", "-"],
+            ],
+        },
+        bullets_json=[],
+        footnote="출처: 테스트",
+    )
+    out = tmp_path / "channels.pptx"
+    PPTXRenderer().render(project=project, slides=[draft], datalab_series=[], output_path=out)
+    slide = Presentation(str(out)).slides[-1]
+    texts = [sh.text_frame.text for sh in slide.shapes if getattr(sh, "has_text_frame", False)]
+    joined = "\n".join(texts)
+    assert "팔로워의 1,679배" in joined
+    assert "인기 게시물 평균 조회" in joined and "1,595만회" in joined
+    assert "YouTube" in joined and "Instagram" in joined and "공식 채널" not in joined
+    for sh in slide.shapes:
+        if getattr(sh, "has_text_frame", False):
+            for p in sh.text_frame.paragraphs:
+                for r in p.runs:
+                    size = r.font.size or p.font.size
+                    assert size is None or size.pt >= 8.95

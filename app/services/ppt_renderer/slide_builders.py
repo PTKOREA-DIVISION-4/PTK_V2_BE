@@ -38,6 +38,7 @@ from app.services.ppt_renderer.theme import (
     COLOR_BORDER_STRONG,
     COLOR_BLACK,
     COLOR_GREEN,
+    COLOR_MUTED_BG,
     COLOR_ORANGE,
     COLOR_RED,
     COLOR_SURFACE,
@@ -116,6 +117,33 @@ def showcase_item_for_row(items: list[dict[str, Any]], name: str, index: int) ->
         if key and re.sub(r"\s+", "", str(it.get("name") or "")).lower() == key:
             return it
     return next((it for it in valid if it.get("row") == index), {})
+
+
+_RATIO_RE = re.compile(r"([\d,.]+)\s*배")
+
+
+def channel_view_metrics(row: list[Any]) -> dict[str, Any]:
+    """1-4 표 행의 [3]평균 조회 [4]팔로워 대비 [5]집계 기준을 카드용으로 정리 ('-'·'확인 못 함'이면 빈 값)."""
+
+    def cell(i: int) -> str:
+        v = clean_slide_text(str(row[i])).strip() if len(row) > i else ""
+        return "" if v in ("", "-", "확인 못 함") else v
+
+    avg_text, ratio_cell, basis = cell(3), cell(4), cell(5)
+    ratio = None
+    hit = _RATIO_RE.search(ratio_cell)
+    if hit:
+        try:
+            ratio = float(hit.group(1).replace(",", ""))
+        except ValueError:
+            ratio = None
+    return {
+        "avg": bool(avg_text),
+        "avg_text": avg_text,
+        "ratio": ratio,
+        "ratio_text": ratio_cell if ratio else "",
+        "basis": basis,
+    }
 
 
 def _case_board_has_content(asset: dict[str, Any]) -> bool:
@@ -1576,7 +1604,7 @@ class SlideBuilder:
     def _draw_channel_cards(
         self, slide: Slide, table_json: dict[str, Any], *, top: float, height: float
     ) -> None:
-        """1-4: one card per owned channel — channel symbol, handle, big follower number."""
+        """1-4: owned channel cards — follower count vs top-post average views, with the gap drawn as bars."""
         rows = [r for r in (table_json.get("rows") or []) if isinstance(r, list) and r][:6]
         if not rows:
             return
@@ -1584,8 +1612,23 @@ class SlideBuilder:
         n_rows = (len(rows) + cols - 1) // cols
         gap = 0.24
         card_w = (12.23 - gap * (cols - 1)) / cols
-        card_h = min(1.9, (height - gap * (n_rows - 1)) / n_rows)
+        has_views = any(channel_view_metrics(r)["avg"] for r in rows)
+        card_h = min(3.0 if has_views else 1.9, (height - gap * (n_rows - 1)) / n_rows)
         icon_dir = self.work_dir / "icons"
+
+        def _text(left: float, tp: float, w: float, h: float, lines: list[tuple[str, Any, bool, Any]]) -> None:
+            box = slide.shapes.add_textbox(Inches(left), Inches(tp), Inches(w), Inches(h))
+            tf = box.text_frame
+            tf.word_wrap = True
+            tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Inches(0.0)
+            for i, (txt, size, bold, color) in enumerate(lines):
+                para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+                para.text = txt
+                para.font.name = FONT_FAMILY
+                para.font.size = size
+                para.font.bold = bold
+                para.font.color.rgb = color
+
         for idx, row in enumerate(rows):
             cx = 0.55 + (idx % cols) * (card_w + gap)
             cy = top + (idx // cols) * (card_h + gap)
@@ -1600,44 +1643,80 @@ class SlideBuilder:
             key = normalize_channel_key(platform)
             try:
                 icon_path = render_channel_icon(key, icon_dir, size_px=64)
-                slide.shapes.add_picture(str(icon_path), Inches(cx + 0.18), Inches(cy + 0.18), width=Inches(0.42), height=Inches(0.42))
+                slide.shapes.add_picture(str(icon_path), Inches(cx + 0.20), Inches(cy + 0.20), width=Inches(0.42), height=Inches(0.42))
             except Exception:
                 pass
-
-            head = slide.shapes.add_textbox(Inches(cx + 0.70), Inches(cy + 0.14), Inches(card_w - 0.86), Inches(0.52))
-            htf = head.text_frame
-            htf.word_wrap = True
-            htf.margin_left = Inches(0.0)
-            htf.margin_top = Inches(0.0)
-            hp = htf.paragraphs[0]
-            hp.text = CHANNEL_SPECS.get(key, {}).get("label") or platform or "-"
-            hp.font.name = FONT_FAMILY
-            hp.font.size = TYPO_PANEL_TITLE
-            hp.font.bold = True
-            hp.font.color.rgb = COLOR_TEXT_MAIN
+            head_lines = [(CHANNEL_SPECS.get(key, {}).get("label") or platform or "-", TYPO_PANEL_TITLE, True, COLOR_TEXT_MAIN)]
             if len(row) > 1:
-                hp2 = htf.add_paragraph()
-                hp2.text = smart_truncate(clean_slide_text(str(row[1])), 28)
-                hp2.font.name = FONT_FAMILY
-                hp2.font.size = TYPO_LABEL
-                hp2.font.color.rgb = COLOR_TEXT_SUB
+                head_lines.append((smart_truncate(clean_slide_text(str(row[1])), 28), TYPO_LABEL, False, COLOR_TEXT_SUB))
+            _text(cx + 0.74, cy + 0.16, max(1.0, card_w - 2.4), 0.56, head_lines)
 
-            val = clean_slide_text(str(row[2])) if len(row) > 2 else "확인 못 함"
-            vb = slide.shapes.add_textbox(Inches(cx + 0.18), Inches(cy + card_h - 0.92), Inches(card_w - 0.36), Inches(0.80))
-            vtf = vb.text_frame
-            vtf.word_wrap = True
-            vtf.margin_left = Inches(0.0)
-            vp0 = vtf.paragraphs[0]
-            vp0.text = "팔로워·구독자"
-            vp0.font.name = FONT_FAMILY
-            vp0.font.size = TYPO_LABEL
-            vp0.font.color.rgb = COLOR_TEXT_MUTED
-            vp = vtf.add_paragraph()
-            vp.text = val
-            vp.font.name = FONT_FAMILY
-            vp.font.size = TYPO_KPI_VALUE
-            vp.font.bold = True
-            vp.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
+            m = channel_view_metrics(row)
+            followers_txt = clean_slide_text(str(row[2])) if len(row) > 2 else "확인 못 함"
+            if m["ratio"] and m["ratio"] >= 2:
+                pill = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx + card_w - 1.72), Inches(cy + 0.22), Inches(1.52), Inches(0.36)
+                )
+                pill.adjustments[0] = 0.5
+                pill.fill.solid()
+                pill.fill.fore_color.rgb = COLOR_ORANGE
+                pill.line.fill.background()
+                ptf = pill.text_frame
+                ptf.margin_left = ptf.margin_right = ptf.margin_top = ptf.margin_bottom = Inches(0.0)
+                pp = ptf.paragraphs[0]
+                pp.text = f"팔로워의 {m['ratio_text']}"
+                pp.alignment = PP_ALIGN.CENTER
+                pp.font.name = FONT_FAMILY
+                pp.font.size = TYPO_LABEL
+                pp.font.bold = True
+                pp.font.color.rgb = COLOR_WHITE
+
+            if not has_views:
+                _text(cx + 0.20, cy + card_h - 0.92, card_w - 0.40, 0.80, [
+                    ("팔로워·구독자", TYPO_LABEL, False, COLOR_TEXT_MUTED),
+                    (followers_txt, TYPO_KPI_VALUE, True, COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN),
+                ])
+                continue
+
+            half = (card_w - 0.40) / 2
+            _text(cx + 0.20, cy + 0.86, half - 0.1, 0.80, [
+                ("팔로워·구독자", TYPO_LABEL, False, COLOR_TEXT_MUTED),
+                (followers_txt, TYPO_KPI_VALUE, True, COLOR_TEXT_MAIN),
+            ])
+            _text(cx + 0.20 + half, cy + 0.86, half, 0.80, [
+                ("인기 게시물 평균 조회", TYPO_LABEL, False, COLOR_TEXT_MUTED),
+                (m["avg_text"] or "확인 못 함", TYPO_KPI_VALUE, True, COLOR_ORANGE if m["avg"] else COLOR_TEXT_MUTED),
+            ])
+
+            # 팔로워 vs 평균 조회 막대
+            label_w = 0.95
+            track_w = card_w - 0.40 - label_w
+            bar_top = cy + 1.86
+            # 둘 중 큰 값을 100% 로 둔다 (평균 조회가 팔로워보다 적은 계정도 비율대로).
+            r = m["ratio"]
+            f_frac = (1.0 / r) if r and r > 1 else 1.0
+            v_frac = (min(r, 1.0) if r else 1.0) if m["avg"] else 0.0
+            bars = [("팔로워", f_frac, COLOR_TEXT_MUTED), ("평균 조회", v_frac, COLOR_ORANGE)] if m["avg"] else []
+            for b_i, (b_label, b_frac, b_color) in enumerate(bars):
+                by = bar_top + b_i * 0.30
+                _text(cx + 0.20, by - 0.02, label_w, 0.24, [(b_label, TYPO_FOOTNOTE, False, COLOR_TEXT_SUB)])
+                track = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(cx + 0.20 + label_w), Inches(by + 0.03), Inches(track_w), Inches(0.14))
+                track.fill.solid()
+                track.fill.fore_color.rgb = COLOR_MUTED_BG
+                track.line.fill.background()
+                if b_frac > 0:
+                    bar = slide.shapes.add_shape(
+                        MSO_SHAPE.RECTANGLE, Inches(cx + 0.20 + label_w), Inches(by + 0.03),
+                        Inches(max(0.04, track_w * b_frac)), Inches(0.14),
+                    )
+                    bar.fill.solid()
+                    bar.fill.fore_color.rgb = b_color
+                    bar.line.fill.background()
+
+            if m["basis"]:
+                _text(cx + 0.20, cy + card_h - 0.38, card_w - 0.40, 0.26, [
+                    (smart_truncate(m["basis"], 40), TYPO_FOOTNOTE, False, COLOR_TEXT_MUTED)
+                ])
 
     @staticmethod
     def _draw_scenario_cards(

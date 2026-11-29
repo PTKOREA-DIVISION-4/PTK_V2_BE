@@ -24,11 +24,11 @@ CHANNEL_SPECS: dict[str, dict[str, str]] = {
 
 def normalize_channel_key(raw: str | None) -> str:
     val = (raw or "").strip().lower()
-    if "insta" in val or val == "ig":
+    if "insta" in val or val == "ig" or "인스타" in val:
         return "instagram"
-    if "youtube" in val or val == "yt" or "shorts" in val:
+    if "youtube" in val or val == "yt" or "shorts" in val or "유튜브" in val or "쇼츠" in val:
         return "youtube"
-    if "blog" in val:
+    if "blog" in val or "블로그" in val:
         return "naver_blog"
     if "cafe" in val or "카페" in val:
         return "naver_cafe"
