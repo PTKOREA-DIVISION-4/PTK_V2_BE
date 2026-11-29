@@ -309,9 +309,102 @@ def _sanitize_heatmap_rows(raw_rows: Any, brands: list[str]) -> list[dict[str, A
             except (TypeError, ValueError):
                 val = 1
             val = max(1, min(5, val))
-            scores.append({"brand": b, "score": val})
+            cell: dict[str, Any] = {"brand": b, "score": val}
+            note = clean_slide_text(sc_obj.get("note")) if isinstance(sc_obj, dict) else ""
+            if note:
+                cell["note"] = smart_truncate(polish_korean_ppt_style(note, convert_endings=False), 40)
+            scores.append(cell)
         out.append({"axis": axis, "scores": scores})
     return out
+
+
+_YEAR_LABEL_RE = re.compile(r"^(19|20)\d{2}(년|E|F|\(E\)|\(F\))?$")
+_PRICE_CELL_RE = re.compile(r"\d[\d,.]*\s*(원|만원|만 원|천원|KRW|₩)")
+
+
+def _keep_leading_columns(table: dict[str, Any] | None, n: int) -> dict[str, Any] | None:
+    if not isinstance(table, dict):
+        return table
+    headers = list(table.get("headers") or [])
+    if len(headers) <= n:
+        return table
+    return {
+        **table,
+        "headers": headers[:n],
+        "rows": [list(r)[:n] for r in (table.get("rows") or []) if isinstance(r, list)],
+    }
+
+
+def _sanitize_year_series(raw_items: Any) -> list[dict[str, Any]]:
+    """Accept chart items only when they form a same-unit yearly series (2+ distinct years)."""
+    items = _sanitize_bar_items(raw_items)
+    if len(items) < 2:
+        return []
+    labels = [str(it["label"]).replace(" ", "") for it in items]
+    if not all(_YEAR_LABEL_RE.match(lb) for lb in labels) or len(set(labels)) != len(labels):
+        return []
+    return sorted(items, key=lambda it: str(it["label"]))
+
+
+def _apply_market_overview_layout(slide: SlideDraft, block: dict[str, Any]) -> None:
+    """2-1: big-number KPI cards; a bar chart only for a same-unit yearly series; table only as fallback."""
+    series = _sanitize_year_series(block.get("chart_items"))
+    if series:
+        slide.visual_assets_json = [
+            {
+                "asset_type": "MARKET_SIZE_SERIES",
+                "title": clean_slide_text(block.get("chart_title"))[:60] or "연도별 시장 규모",
+                "caption": clean_slide_text(block.get("footnote"))[:80] or None,
+                "metadata": {"unit": clean_slide_text(block.get("chart_unit"))[:16], "items": series},
+            }
+        ]
+    else:
+        slide.visual_assets_json = [
+            a for a in (slide.visual_assets_json or [])
+            if isinstance(a, dict) and a.get("asset_type") != "HORIZONTAL_BAR_CHART"
+        ]
+    if slide.kpi_cards_json:
+        slide.table_json = None
+
+
+def _apply_competitor_price_layout(slide: SlideDraft) -> None:
+    """3-2: keep the price table only when it carries real prices; otherwise the slide is the 2x2 map alone."""
+    rows = list((slide.table_json or {}).get("rows") or [])
+    has_price = any(
+        isinstance(r, list) and any(_PRICE_CELL_RE.search(str(c)) for c in r[1:])
+        for r in rows
+    )
+    if has_price:
+        if "가격" not in (slide.title or ""):
+            slide.title = f"{slide.title} 및 가격 격차"
+    else:
+        slide.table_json = None
+
+
+def _merge_heatmap_evidence(
+    llm_rows: list[dict[str, Any]], base_rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Keep collected-source evidence per cell when the LLM rescoring replaces the heatmap scores."""
+    base_cells: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in base_rows:
+        if not isinstance(row, dict):
+            continue
+        for sc in row.get("scores") or []:
+            if isinstance(sc, dict):
+                base_cells[(str(row.get("axis")), str(sc.get("brand")))] = sc
+    merged: list[dict[str, Any]] = []
+    for row in llm_rows:
+        scores = []
+        for sc in row["scores"]:
+            base = base_cells.get((row["axis"], sc["brand"])) or {}
+            cell = {**sc}
+            if base.get("evidence"):
+                cell["evidence"] = base["evidence"]
+            if base.get("evidence_count") is not None:
+                cell["evidence_count"] = base["evidence_count"]
+            scores.append(cell)
+        merged.append({"axis": row["axis"], "scores": scores})
+    return merged
 
 
 class DeckSynthesizer:
@@ -578,7 +671,7 @@ class DeckSynthesizer:
             "아래 3개 자사 핵심 슬라이드 블록 JSON을 작성해줘.\n"
             "각 블록은 서로 다른 관점의 bullets 3개({claim, evidence_quote, source_name, source_url}) 포함.\n"
             "반환 JSON 키:\n"
-            "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개), table:{headers:['진단 영역','핵심 지표·현황','전략적 의미'], rows}, bullets(3개), footnote}\n"
+            "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개; 수집 건수·팩트 개수 같은 내부 집계는 금지), bullets(3개 — 실적·브랜드 포지셔닝·주력 제품 관점), footnote}\n"
             "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션'], rows(핵심 스펙·USP가 확인된 제품만 2~4행; 스펙이 '-' 또는 미확인인 제품은 행에서 아예 제외)}, bullets(3개), footnote}\n"
             "- own_products_price: {headcopy, table:{headers:['라인업 (규격·용도)','포지션·핵심 특징','정가 → 실판매가','할인율·성격'], rows(3~5행, 할인율 높은 순 또는 주력 순 정렬; '공식몰 행사 제품' 같은 무의미한 문구 금지)}, "
             "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](표에 가격이 있으면 반드시 3~5개 모두 추출해 채울 것), reading_guide(가격 비교 기준 1줄 <=60자), bullets(3개), footnote}"
@@ -612,7 +705,7 @@ class DeckSynthesizer:
             "- own_channels: {headcopy, bullets(3개 — 공식 채널 팔로워·효율 진단), footnote}\n"
             "- own_instagram_top5: {headcopy, bullets(3개 — 바이럴·참여율 진단·패턴·시사점), footnote}\n"
             "- own_youtube_top5: {headcopy, bullets(3개 — 고조회·참여율 진단·포맷 패턴·시사점), footnote}\n"
-            "- own_creator_collabs: {headcopy, table:{headers:['게시일','협업·캠페인명','채널','조회·반응','성과 특징'], rows(3~5행)}, bullets(3개), footnote}\n"
+            "- own_creator_collabs: {headcopy, bullets(3개 — 고성과 협업 포맷·반응 원인·자사 시사점), footnote}\n"
             "- own_press_analysis: {headcopy, reading_guide(보도자료 중복 클러스터링 기준 1줄), bullets(3개 — 총 보도 vs 고유 이슈 건수 및 PR 논조), footnote}"
         )
         return await self.claude.complete_json(
@@ -638,10 +731,12 @@ class DeckSynthesizer:
             "아래 4개 시장 분석 슬라이드 블록 JSON을 작성해줘.\n"
             "거시 수요와 자사 추이가 역행(is_decoupled=true)하면 market_demand_trend의 headcopy에 그 괴리 원인을 명시.\n"
             "반환 JSON 키:\n"
-            "- market_overview: {headcopy, kpi_cards(실제 시장 규모·성장률 수치가 있을 때만 최대 3개, 없으면 []), table:{headers:['구분/기관','시장 수치','성장률·기준'], rows}, chart_items:[{label, value(숫자만), highlight(bool)}], chart_unit, chart_title, bullets(3개), footnote}\n"
-            "- market_demand_trend: {headcopy, table:{headers:['검색 그룹','구분','전후반기 증감','피크 시점'], rows}, reading_guide(상대지수·디커플링 판별 기준 1줄), bullets(3개 — 계절성·디커플링 원인 해석), footnote}\n"
+            "- market_overview: {headcopy, kpi_cards(실제 시장 규모·성장률 수치가 있을 때만 최대 3개, 없으면 []. 각 카드 {label:지표명, value:수치+단위, delta:성장률, basis:'기관·기준연도'}), "
+            "table:{headers:['구분/기관','시장 수치','성장률·기준'], rows}, "
+            "chart_items:[{label:'YYYY', value(숫자만), highlight(bool)}](같은 기관·같은 지표·같은 단위의 연도별 시계열이 2개 이상일 때만. 글로벌/국내·금액/성장률처럼 성격이 다른 수치를 섞을 거면 반드시 []), chart_unit, chart_title, bullets(3개), footnote}\n"
+            "- market_demand_trend: {headcopy, reading_guide(상대지수·디커플링 판별 기준 1줄), bullets(3개 — 계절성·피크 원인·디커플링 해석), footnote}\n"
             "- market_signals: {headcopy, table:{headers:['신호/규제 항목','변화 내용 및 근거 수치','전략적 시사점'], rows}, bullets(3개), footnote}\n"
-            "- market_players: {headcopy, table:{headers:['유형','브랜드','포지션 근거','가격대','주 채널'], rows}, bullets(3개 — 마지막 슬롯은 PART 3 브릿지), footnote}"
+            "- market_players: {headcopy, table:{headers:['유형','브랜드','포지션 근거','주 채널'], rows(주 채널은 출처로 확인된 경우만, 아니면 '-')}, bullets(3개 — 마지막 슬롯은 PART 3 브릿지), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -665,8 +760,8 @@ class DeckSynthesizer:
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 3개 키(경쟁 매트릭스·가격 추이·경쟁사 1:1 상세 배열) JSON을 작성해줘.\n"
             "반환 JSON 키:\n"
-            "- competitor_matrix: {headcopy, table:{headers:['구분','자사','경쟁1','경쟁2','경쟁3'], rows(최대5행)}, bullets(3개), footnote}\n"
-            "- competitor_price_trend: {headcopy, table:{headers:['브랜드/모델','규격·기준 가격','포지션 특징'], rows}, bullets(3개), footnote}\n"
+            "- competitor_matrix: {headcopy, bullets(3개 — 검색 점유율·쇼핑 관심 격차 해석), footnote}\n"
+            "- competitor_price_trend: {headcopy, table:{headers:['브랜드/모델','규격·기준 가격','포지션 특징'], rows(출처로 확인된 실제 가격(원/만원)이 있는 제품만; 하나도 없으면 table 키 생략)}, bullets(3개 — 2x2 사분면 해석 중심), footnote}\n"
             f"- competitor_details: 길이 {n_comp} 배열(경쟁사 순서 일치). 각 원소={{headcopy, table:{{headers:['비교 항목','경쟁사 현황','자사 대비 시사점'], rows(3~4행)}}, bullets(3개), footnote}}"
         )
         return await self.claude.complete_json(
@@ -694,10 +789,10 @@ class DeckSynthesizer:
             "반환 JSON 키:\n"
             "- competitor_sns_top5: {headcopy, bullets(3개 — 경쟁사 콘텐츠 바이럴 원인·패턴·자사 차별화), footnote}\n"
             "- competitor_press: {headcopy, bullets(3개 — 자사 vs 경쟁사 언론 보도량 및 PR 메시지 차이), footnote}\n"
-            "- competitor_marketing_6: {headcopy, table:{headers:['활동 분류','자사','경쟁1','경쟁2','경쟁3'], "
-            "rows(정확히 6행: 디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업, 바이럴·커뮤니티, 미디어·PR — 각 셀 <=34자 완결형)}, "
-            f"heatmap_scores:[{{axis, scores:[{{brand, score(1~5 정수)}}]}}] (6축 x 브랜드 {brands}), bullets(3개), footnote}}\n"
-            "- competitor_marketing_detail: {headcopy, table:{headers:['마케팅 축','경쟁사 대표 실행 사례','자사 전략 시사점'], rows(4~5행)}, bullets(3개), footnote}"
+            "- competitor_marketing_6: {headcopy, "
+            f"heatmap_scores:[{{axis, scores:[{{brand, score(1~5 정수), note(점수 근거가 된 실제 활동 <=34자, 근거 없으면 '')}}]}}] "
+            f"(정확히 6축: 디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업, 바이럴·커뮤니티, 미디어·PR x 브랜드 {brands}), bullets(3개), footnote}}\n"
+            "- competitor_marketing_detail: {headcopy, table:{headers:['마케팅 축','경쟁사 대표 실행 사례','자사 전략 시사점'], rows(수집 원문으로 확인된 사례만 2~3행)}, bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -720,7 +815,7 @@ class DeckSynthesizer:
             "아래 4개 소비자 분석 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
             "consumer_target은 단순 인구통계가 아니라 구체적 '사용 장면(Usage Scenario)'별 물리·규정 제약 조건과 기능 선택의 득·실(Trade-off)을 반드시 도출할 것.\n"
             "반환 JSON 키:\n"
-            "- consumer_target: {headcopy, table:{headers:['사용 장면(Usage Scenario)','물리·환경 제약','기능 득(Gain)','기능 실(Trade-off)'], rows(3~4행)}, bullets(3개), footnote}\n"
+            "- consumer_target: {headcopy, table:{headers:['사용 장면(Usage Scenario)','물리·환경 제약','기능 득(Gain)','기능 실(Trade-off)'], rows(VOC·리서치로 확인된 장면만 2~3행, 각 셀 <=40자)}, bullets(3개), footnote}\n"
             "- consumer_voc: {headcopy, bullets(3개 — 감성 분포 및 채널별 발화 특성), footnote}\n"
             "- consumer_voc_voices: {headcopy, table:{headers:['믿고 사는 이유 (긍정 KBF 발화)','이탈·고민 요인 (우려/허들 발화)'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- consumer_brand_compare: {headcopy, table:{headers:['브랜드','핵심 호감·연상 키워드','우려·이탈 키워드','자사 시사점'], rows(3~4행)}, bullets(3개), footnote}"
@@ -745,12 +840,11 @@ class DeckSynthesizer:
             f"[해시태그 3갈래 비교 & 포맷 갭 분석]\n{json.dumps(ctx.get('hashtag_3way', {}), ensure_ascii=False)}\n\n"
             f"[SNS 고반응 포맷 참고]\n{json.dumps(ctx['sns_posts'][:8], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
-            "아래 3개 트렌드·벤치마크 블록 JSON을 작성해줘. 구체적 사례 브랜드와 메커니즘을 명시하고 미확인 수치는 '-' 처리.\n"
+            "아래 2개 트렌드·벤치마크 블록 JSON을 작성해줘. 구체적 사례 브랜드와 메커니즘을 명시하고 미확인 수치는 '-' 처리.\n"
             "consumer_trends_social은 자사 vs 경쟁사 vs 행동·장면 태그 3갈래와 자사 Owned 채널의 포맷 일치율 갭을 반드시 진단할 것.\n"
             "반환 JSON 키:\n"
-            "- consumer_trends_social: {headcopy, table:{headers:['해시태그·포맷 그룹','대표 상위 키워드·신호','자사 포맷 연계 시사점'], rows(3~4행)}, bullets(3개), footnote}\n"
-            "- consumer_benchmarks: {headcopy, table:{headers:['벤치마크 영역','선도 브랜드·사례','성과/반응 메커니즘','적용 가능성'], rows(3~4행)}, bullets(3개), footnote}\n"
-            "- consumer_benchmark_detail: {headcopy, table:{headers:['이식 과제','현재 공백(AS-IS)','실행 이식 방향(TO-BE)','기대 KPI'], rows(3~4행)}, bullets(3개), footnote}"
+            "- consumer_trends_social: {headcopy, bullets(3개 — 태그 갈래별 신호와 자사 포맷 갭), footnote}\n"
+            "- consumer_benchmarks: {headcopy, table:{headers:['선도 브랜드·사례','성공 메커니즘','자사 적용 방향'], rows(출처로 확인된 사례만 3~4행)}, bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -827,7 +921,6 @@ class DeckSynthesizer:
             "CONSUMER_BRAND_COMPARE": "consumer_brand_compare",
             "CONSUMER_TRENDS_SOCIAL": "consumer_trends_social",
             "CONSUMER_BENCHMARKS": "consumer_benchmarks",
-            "CONSUMER_BENCHMARK_DETAIL": "consumer_benchmark_detail",
             "DATA_GAP": "data_gaps",
         }
         brands = [project.brand_name, *[c.brand_name for c in project.competitors[:3]]]
@@ -873,52 +966,31 @@ class DeckSynthesizer:
                 if assets:
                     first = dict(assets[0])
                     atype = first.get("asset_type")
-                    if atype == "HORIZONTAL_BAR_CHART":
-                        bar_items = _sanitize_bar_items(block.get("chart_items"))
-                        if bar_items:
-                            first["title"] = clean_slide_text(block.get("chart_title"))[:60] or first.get("title")
-                            first["metadata"] = {"unit": clean_slide_text(block.get("chart_unit"))[:16], "items": bar_items}
-                            slide.visual_assets_json = [first, *assets[1:]]
-                        else:
-                            slide.visual_assets_json = []
-                    elif atype == "PRICE_DISCOUNT_BAR":
+                    if atype == "PRICE_DISCOUNT_BAR":
                         pd_items = _sanitize_price_discount_items(block.get("price_discount_items"))
                         if not pd_items:
                             pd_items = _extract_price_discount_from_table(slide.table_json)
                         if pd_items:
                             first["metadata"] = {"unit": "만원", "items": pd_items}
                             slide.visual_assets_json = [first, *assets[1:]]
+                            # 덤벨 차트가 정가·할인가·할인율을 보여주므로 표에서는 가격 열을 뺀다.
+                            slide.table_json = _keep_leading_columns(slide.table_json, 2)
                         else:
                             slide.visual_assets_json = []
                     elif atype == "MARKETING_HEATMAP":
                         hm_rows = _sanitize_heatmap_rows(block.get("heatmap_scores"), brands)
                         if hm_rows:
-                            first["metadata"] = {"brands": brands, "rows": hm_rows}
+                            old_meta = dict(first.get("metadata") or {})
+                            first["metadata"] = {
+                                **old_meta,
+                                "brands": brands,
+                                "rows": _merge_heatmap_evidence(hm_rows, old_meta.get("rows") or []),
+                            }
                             slide.visual_assets_json = [first, *assets[1:]]
-                    elif atype == "SCREEN_ANNOTATED":
-                        meta = dict(first.get("metadata") or {})
-                        existing_anns = [a for a in (meta.get("annotations") or []) if isinstance(a, dict)]
-                        default_labels = ("① 콘텐츠·포맷", "② 조회·참여율 실체", "③ 확산·시사점")
-                        default_zones = ("visual", "metrics", "caption")
-                        synth_bullets = [b for b in (slide.bullets_json or []) if isinstance(b, dict) and b.get("claim")]
-                        if synth_bullets:
-                            meta["annotations"] = [
-                                {
-                                    "num": idx + 1,
-                                    "zone": str(existing_anns[idx].get("zone")) if idx < len(existing_anns) and existing_anns[idx].get("zone") else default_zones[idx],
-                                    "label": str(existing_anns[idx].get("label")) if idx < len(existing_anns) and existing_anns[idx].get("label") else default_labels[idx],
-                                    "detail": smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 72),
-                                }
-                                for idx, b in enumerate(synth_bullets[:3])
-                            ]
-                        first["metadata"] = meta
-                        slide.visual_assets_json = [first, *assets[1:]]
                     elif atype == "CASE_STUDY_BOARD":
                         meta = dict(first.get("metadata") or {})
-                        synth_rows = [
-                            r for r in ((slide.table_json or {}).get("rows") or [])
-                            if isinstance(r, list) and r
-                        ]
+                        synth_tbl = _sanitize_table(block.get("table"), None) or {}
+                        synth_rows = [r for r in (synth_tbl.get("rows") or []) if isinstance(r, list) and r]
                         if synth_rows:
                             meta["execution_points"] = [
                                 smart_truncate(
@@ -929,17 +1001,13 @@ class DeckSynthesizer:
                                 )
                                 for r in synth_rows[:3]
                             ]
-                            cur_frames = [dict(fr) for fr in (meta.get("frames") or []) if isinstance(fr, dict)]
-                            for f_i, fr in enumerate(cur_frames):
-                                if fr.get("is_fallback") and f_i < len(synth_rows):
-                                    r = synth_rows[f_i]
-                                    fr["tag"] = smart_truncate(clean_slide_text(str(r[0])), 18)
-                                    fr["title"] = smart_truncate(polish_korean_ppt_style(str(r[1] if len(r) > 1 else r[0])), 40)
-                                    if len(r) > 2 and clean_slide_text(str(r[2])):
-                                        fr["caption"] = smart_truncate(clean_slide_text(str(r[2])), 32)
-                            meta["frames"] = cur_frames
                         first["metadata"] = meta
                         slide.visual_assets_json = [first, *assets[1:]]
+
+                if slide.slide_type == "MARKET_OVERVIEW":
+                    _apply_market_overview_layout(slide, block)
+                elif slide.slide_type == "COMPETITOR_PRICE_TREND":
+                    _apply_competitor_price_layout(slide)
 
                 # Preserve LLM reading_guide metadata if supplied
                 guide_text = clean_slide_text(block.get("reading_guide"))[:90]

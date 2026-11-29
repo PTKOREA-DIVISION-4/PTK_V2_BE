@@ -21,13 +21,16 @@ from app.services.ppt_renderer.chart_builder import (
     build_datalab_trend_chart,
     build_decoupling_dual_chart,
     build_horizontal_bar_chart,
+    build_market_size_series_chart,
     build_marketing_heatmap_chart,
     build_positioning_map_chart,
     build_press_brand_chart,
+    build_press_brand_topic_chart,
     build_press_monthly_chart,
     build_price_discount_chart,
     build_share_of_search_chart,
 )
+from app.services.ppt_renderer.channel_icons import CHANNEL_SPECS, normalize_channel_key, render_channel_icon
 from app.services.ppt_renderer.media_layout import add_contained_image, render_sns_top5_grid
 from app.services.ppt_renderer.theme import (
     COLOR_BORDER,
@@ -93,6 +96,15 @@ _ALIGN_MAP = {
     "center": PP_ALIGN.CENTER,
     "right": PP_ALIGN.RIGHT,
 }
+
+
+def _case_board_has_content(asset: dict[str, Any]) -> bool:
+    meta = asset.get("metadata") or {}
+    return bool(
+        [f for f in (meta.get("frames") or []) if isinstance(f, dict)]
+        or [p for p in (meta.get("execution_points") or []) if str(p).strip()]
+        or [b for b in (meta.get("voc_bubbles") or []) if isinstance(b, dict)]
+    )
 
 
 def _extract_slide_style_map(raw_assets: list[Any]) -> dict[str, dict[str, Any]]:
@@ -270,7 +282,10 @@ class SlideBuilder:
         ]
 
         sns_types = {"OWN_SNS_TOP5", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "COMPETITOR_SNS_TOP5"}
-        is_sns_top5 = draft.slide_type in sns_types and bool(visual_assets)
+        is_sns_top5 = (draft.slide_type in sns_types and bool(visual_assets)) or (
+            draft.slide_type == "OWN_CREATOR_COLLABS"
+            and any(a.get("asset_type") == "SNS_TOP5_CARD" for a in visual_assets)
+        )
         is_asis_tobe = draft.slide_type == "CONCLUSION_ASIS_TOBE" and bool(draft.as_is_to_be_json)
         is_appendix = draft.slide_type == "APPENDIX_SOURCES"
         is_data_gap = draft.slide_type == "DATA_GAP"
@@ -303,7 +318,10 @@ class SlideBuilder:
             None,
         )
         case_asset = next(
-            (a for a in visual_assets if a.get("asset_type") == "CASE_STUDY_BOARD"),
+            (
+                a for a in visual_assets
+                if a.get("asset_type") == "CASE_STUDY_BOARD" and _case_board_has_content(a)
+            ),
             None,
         )
 
@@ -323,6 +341,10 @@ class SlideBuilder:
             self._draw_asis_tobe(slide, draft.as_is_to_be_json or {}, top=body_top, height=6.84 - body_top)
         elif draft.slide_type == "OWN_NEW_PRODUCTS" and draft.table_json:
             self._draw_product_showcase_cards(slide, draft.table_json, top=body_top, height=body_height)
+        elif draft.slide_type == "OWN_CHANNELS" and draft.table_json:
+            self._draw_channel_cards(slide, draft.table_json, top=body_top, height=body_height)
+        elif draft.slide_type == "CONSUMER_TARGET" and draft.table_json:
+            self._draw_scenario_cards(slide, draft.table_json, top=body_top, height=body_height)
         elif screen_asset is not None:
             self._draw_screen_annotated(slide, screen_asset, top=body_top, height=body_height)
         elif case_asset is not None:
@@ -730,6 +752,7 @@ class SlideBuilder:
                     series_list=search_series,
                     output_path=self.work_dir / f"trend_{sid}.png",
                     title=str(first.get("title") or "검색 관심도 추이"),
+                    annotate_peaks=bool(meta.get("peaks")),
                 )
         if asset_type == "DATALAB_SOS_BAR" and search_series:
             return build_share_of_search_chart(
@@ -767,6 +790,30 @@ class SlideBuilder:
                     output_path=self.work_dir / f"press_m_{sid}.png",
                 )
             return None
+        if asset_type == "PRESS_BRAND_TOPIC_STACKED":
+            topic_path = build_press_brand_topic_chart(
+                rows=list(meta.get("rows") or []),
+                topics=list(meta.get("topics") or []),
+                title=str(first.get("title") or "브랜드별 언론 보도량 · 주제 구성"),
+                output_path=self.work_dir / f"press_bt_{sid}.png",
+            )
+            if topic_path is not None:
+                return topic_path
+            items = list(meta.get("items") or [])
+            if items:
+                return build_press_brand_chart(
+                    items=items,
+                    title=str(first.get("title") or "브랜드별 언론 보도량 비교"),
+                    output_path=self.work_dir / f"press_b_{sid}.png",
+                )
+            return None
+        if asset_type == "MARKET_SIZE_SERIES":
+            return build_market_size_series_chart(
+                items=list(meta.get("items") or []),
+                unit=str(meta.get("unit") or ""),
+                title=str(first.get("title") or "연도별 시장 규모"),
+                output_path=self.work_dir / f"mkt_{sid}.png",
+            )
         if asset_type == "PRESS_BRAND_BAR":
             items = list(meta.get("items") or [])
             if items:
@@ -792,6 +839,7 @@ class SlideBuilder:
                 positive=int(meta.get("positive", 1)),
                 negative=int(meta.get("negative", 0)),
                 neutral=int(meta.get("neutral", 1)),
+                channels=list(meta.get("channels") or []),
                 title=str(first.get("title") or "수집 VOC 감성 비율 (100% 누적)"),
                 output_path=self.work_dir / f"voc_{sid}.png",
             )
@@ -1499,6 +1547,125 @@ class SlideBuilder:
                 p_item.font.size = TYPO_TABLE_CELL
                 p_item.font.color.rgb = COLOR_TEXT_SUB
 
+    def _draw_channel_cards(
+        self, slide: Slide, table_json: dict[str, Any], *, top: float, height: float
+    ) -> None:
+        """1-4: one card per owned channel — channel symbol, handle, big follower number."""
+        rows = [r for r in (table_json.get("rows") or []) if isinstance(r, list) and r][:6]
+        if not rows:
+            return
+        cols = min(3, len(rows))
+        n_rows = (len(rows) + cols - 1) // cols
+        gap = 0.24
+        card_w = (12.23 - gap * (cols - 1)) / cols
+        card_h = min(1.9, (height - gap * (n_rows - 1)) / n_rows)
+        icon_dir = self.work_dir / "icons"
+        for idx, row in enumerate(rows):
+            cx = 0.55 + (idx % cols) * (card_w + gap)
+            cy = top + (idx // cols) * (card_h + gap)
+            card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx), Inches(cy), Inches(card_w), Inches(card_h))
+            card.adjustments[0] = 0.05
+            card.fill.solid()
+            card.fill.fore_color.rgb = COLOR_SURFACE
+            card.line.color.rgb = COLOR_BORDER
+            card.line.width = Pt(0.75)
+
+            platform = clean_slide_text(str(row[0]))
+            key = normalize_channel_key(platform)
+            try:
+                icon_path = render_channel_icon(key, icon_dir, size_px=64)
+                slide.shapes.add_picture(str(icon_path), Inches(cx + 0.18), Inches(cy + 0.18), width=Inches(0.42), height=Inches(0.42))
+            except Exception:
+                pass
+
+            head = slide.shapes.add_textbox(Inches(cx + 0.70), Inches(cy + 0.14), Inches(card_w - 0.86), Inches(0.52))
+            htf = head.text_frame
+            htf.word_wrap = True
+            htf.margin_left = Inches(0.0)
+            htf.margin_top = Inches(0.0)
+            hp = htf.paragraphs[0]
+            hp.text = CHANNEL_SPECS.get(key, {}).get("label") or platform or "-"
+            hp.font.name = FONT_FAMILY
+            hp.font.size = TYPO_PANEL_TITLE
+            hp.font.bold = True
+            hp.font.color.rgb = COLOR_TEXT_MAIN
+            if len(row) > 1:
+                hp2 = htf.add_paragraph()
+                hp2.text = smart_truncate(clean_slide_text(str(row[1])), 28)
+                hp2.font.name = FONT_FAMILY
+                hp2.font.size = TYPO_LABEL
+                hp2.font.color.rgb = COLOR_TEXT_SUB
+
+            val = clean_slide_text(str(row[2])) if len(row) > 2 else "확인 못 함"
+            vb = slide.shapes.add_textbox(Inches(cx + 0.18), Inches(cy + card_h - 0.92), Inches(card_w - 0.36), Inches(0.80))
+            vtf = vb.text_frame
+            vtf.word_wrap = True
+            vtf.margin_left = Inches(0.0)
+            vp0 = vtf.paragraphs[0]
+            vp0.text = "팔로워·구독자"
+            vp0.font.name = FONT_FAMILY
+            vp0.font.size = TYPO_LABEL
+            vp0.font.color.rgb = COLOR_TEXT_MUTED
+            vp = vtf.add_paragraph()
+            vp.text = val
+            vp.font.name = FONT_FAMILY
+            vp.font.size = TYPO_KPI_VALUE
+            vp.font.bold = True
+            vp.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
+
+    @staticmethod
+    def _draw_scenario_cards(
+        slide: Slide, table_json: dict[str, Any], *, top: float, height: float
+    ) -> None:
+        """4-1: one card per usage scenario — constraint on top, gain (green) vs trade-off (red) below."""
+        rows = [r for r in (table_json.get("rows") or []) if isinstance(r, list) and r][:3]
+        if not rows:
+            return
+        gap = 0.24
+        card_w = (12.23 - gap * (len(rows) - 1)) / len(rows)
+        for idx, row in enumerate(rows):
+            cells = [clean_slide_text(str(c)) for c in row] + ["-"] * 4
+            scene, constraint, gain, loss = cells[0], cells[1], cells[2], cells[3]
+            cx = 0.55 + idx * (card_w + gap)
+            card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx), Inches(top), Inches(card_w), Inches(height))
+            card.adjustments[0] = 0.04
+            card.fill.solid()
+            card.fill.fore_color.rgb = COLOR_WHITE
+            card.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
+            card.line.width = Pt(1.0 if idx == 0 else 0.75)
+
+            tb = slide.shapes.add_textbox(Inches(cx + 0.16), Inches(top + 0.12), Inches(card_w - 0.32), Inches(height - 0.24))
+            tf = tb.text_frame
+            tf.word_wrap = True
+            tf.margin_left = Inches(0.0)
+            tf.margin_top = Inches(0.0)
+            p0 = tf.paragraphs[0]
+            p0.text = smart_truncate(scene, 30)
+            p0.font.name = FONT_FAMILY
+            p0.font.size = TYPO_PANEL_TITLE
+            p0.font.bold = True
+            p0.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
+            for label, text, color in (
+                ("제약", constraint, COLOR_TEXT_SUB),
+                ("득 (Gain)", gain, COLOR_GREEN),
+                ("실 (Trade-off)", loss, COLOR_RED),
+            ):
+                if not text or text == "-":
+                    continue
+                pl = tf.add_paragraph()
+                pl.space_before = Pt(8)
+                pl.text = label
+                pl.font.name = FONT_FAMILY
+                pl.font.size = TYPO_LABEL
+                pl.font.bold = True
+                pl.font.color.rgb = color
+                pv = tf.add_paragraph()
+                pv.space_before = Pt(2)
+                pv.text = smart_truncate(polish_korean_ppt_style(text), 60)
+                pv.font.name = FONT_FAMILY
+                pv.font.size = TYPO_TABLE_CELL
+                pv.font.color.rgb = COLOR_TEXT_MAIN
+
     @staticmethod
     def _draw_reading_guide_bar(slide: Slide, guide_text: str, *, top: float) -> None:
         bar = slide.shapes.add_shape(
@@ -2109,8 +2276,8 @@ class SlideBuilder:
                 gp2.font.size = Pt(10.5)
                 gp2.font.color.rgb = COLOR_TEXT_SUB
 
-    @staticmethod
     def _draw_case_study_board(
+        self,
         slide: Slide,
         asset: dict[str, Any],
         *,
@@ -2119,14 +2286,17 @@ class SlideBuilder:
     ) -> None:
         meta = dict(asset.get("metadata") or {})
         frames = [f for f in (meta.get("frames") or []) if isinstance(f, dict)][:3]
-        hero_val = str(meta.get("hero_metric_value") or "핵심 성과")
-        hero_lbl = str(meta.get("hero_metric_label") or "실행 결과")
+        hero_val = str(meta.get("hero_metric_value") or "").strip()
+        hero_lbl = str(meta.get("hero_metric_label") or "").strip()
         exec_pts = [str(p) for p in (meta.get("execution_points") or []) if str(p).strip()][:3]
         voc_bubbles = [b for b in (meta.get("voc_bubbles") or []) if isinstance(b, dict)][:3]
+        has_left = bool(hero_val) or bool(exec_pts)
+        has_right = bool(voc_bubbles)
 
-        frame_h = height * 0.38
-        bot_top = top + frame_h + 0.14
-        bot_h = max(1.2, height - frame_h - 0.14)
+        # 비어 있는 영역은 그리지 않는다 (가짜 컷·고정 지표 금지, #39)
+        frame_h = height * 0.38 if frames else 0.0
+        bot_top = top + (frame_h + 0.14 if frames else 0.0)
+        bot_h = max(1.2, height - (frame_h + 0.14 if frames else 0.0))
 
         # Top 38%: 3 visual campaign/benchmark cuts
         f_gap = 0.22
@@ -2194,8 +2364,30 @@ class SlideBuilder:
 
         # Bottom Left 48%: Hero Big Number + Execution Points
         left_x = 0.55
-        left_w = 5.85
-        hero_h = min(0.88, bot_h * 0.42)
+        left_w = 5.85 if has_right else 12.23
+        hero_h = min(0.88, bot_h * 0.42) if hero_val else 0.0
+        if has_left and hero_val:
+            self._draw_case_hero_box(slide, hero_val, hero_lbl, left=left_x, top=bot_top, width=left_w, height=hero_h)
+        exec_y = bot_top + (hero_h + 0.10 if hero_val else 0.0)
+        exec_h = max(0.6, bot_h - (hero_h + 0.10 if hero_val else 0.0))
+        if exec_pts:
+            self._draw_case_exec_box(slide, exec_pts, left=left_x, top=exec_y, width=left_w, height=exec_h)
+
+        if has_right:
+            self._draw_case_voc_bubbles(
+                slide,
+                voc_bubbles,
+                left=6.62 if has_left else 0.55,
+                top=bot_top,
+                width=6.16 if has_left else 12.23,
+                height=bot_h,
+            )
+
+    @staticmethod
+    def _draw_case_hero_box(
+        slide: Slide, hero_val: str, hero_lbl: str, *, left: float, top: float, width: float, height: float
+    ) -> None:
+        left_x, bot_top, left_w, hero_h = left, top, width, height
         hero_box = slide.shapes.add_shape(
             MSO_SHAPE.ROUNDED_RECTANGLE,
             Inches(left_x),
@@ -2217,15 +2409,19 @@ class SlideBuilder:
         hp1.font.size = Pt(20)
         hp1.font.bold = True
         hp1.font.color.rgb = COLOR_ORANGE
-        hp2 = htf.add_paragraph()
-        hp2.text = f"  {smart_truncate(hero_lbl, 38)}"
-        hp2.font.name = FONT_FAMILY
-        hp2.font.size = Pt(10)
-        hp2.font.bold = True
-        hp2.font.color.rgb = COLOR_TEXT_SUB
+        if hero_lbl:
+            hp2 = htf.add_paragraph()
+            hp2.text = f"  {smart_truncate(hero_lbl, 38)}"
+            hp2.font.name = FONT_FAMILY
+            hp2.font.size = Pt(10)
+            hp2.font.bold = True
+            hp2.font.color.rgb = COLOR_TEXT_SUB
 
-        exec_y = bot_top + hero_h + 0.10
-        exec_h = max(0.6, bot_h - hero_h - 0.10)
+    @staticmethod
+    def _draw_case_exec_box(
+        slide: Slide, exec_pts: list[str], *, left: float, top: float, width: float, height: float
+    ) -> None:
+        left_x, exec_y, left_w, exec_h = left, top, width, height
         exec_box = slide.shapes.add_shape(
             MSO_SHAPE.ROUNDED_RECTANGLE,
             Inches(left_x),
@@ -2256,9 +2452,11 @@ class SlideBuilder:
             ep.font.size = Pt(10)
             ep.font.color.rgb = COLOR_TEXT_MAIN
 
-        # Bottom Right 50%: 3 Consumer Reaction Speech Bubbles
-        right_x = 6.62
-        right_w = 6.16
+    @staticmethod
+    def _draw_case_voc_bubbles(
+        slide: Slide, voc_bubbles: list[dict[str, Any]], *, left: float, top: float, width: float, height: float
+    ) -> None:
+        right_x, bot_top, right_w, bot_h = left, top, width, height
         hdr_tb = slide.shapes.add_textbox(Inches(right_x), Inches(bot_top), Inches(right_w), Inches(0.28))
         hp = hdr_tb.text_frame.paragraphs[0]
         hp.text = "소비자 반응 (VOC)"

@@ -182,27 +182,32 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
     )
     by_type = {s.slide_type: s for s in deck}
 
-    # Verify OWN_NEW_PRODUCTS does NOT emit SCREEN_ANNOTATED (uses showcase cards),
-    # while OWN_CREATOR_COLLABS emits zone-anchored SCREEN_ANNOTATED
+    # OWN_NEW_PRODUCTS uses showcase cards; OWN_CREATOR_COLLABS uses TOP5-style thumbnail cards (#39)
     assert by_type["OWN_NEW_PRODUCTS"].visual_assets_json == []
 
-    collab_asset = by_type["OWN_CREATOR_COLLABS"].visual_assets_json[0]
-    assert collab_asset["asset_type"] == "SCREEN_ANNOTATED"
+    collab_slide = by_type["OWN_CREATOR_COLLABS"]
+    assert collab_slide.table_json is None
+    collab_asset = collab_slide.visual_assets_json[0]
+    assert collab_asset["asset_type"] == "SNS_TOP5_CARD"
     assert collab_asset["local_path"] == str(card_own)
-    assert [a.get("zone") for a in collab_asset["metadata"]["annotations"]] == ["visual", "metrics", "caption"]
+    assert collab_asset["metadata"]["is_highlight"] is True
 
-    # Verify CASE_STUDY_BOARD emitted on COMPETITOR_MARKETING_DETAIL & CONSUMER_BENCHMARK_DETAIL
-    comp_case = by_type["COMPETITOR_MARKETING_DETAIL"].visual_assets_json[0]
+    # CASE_STUDY_BOARD: only real captured frames, no hardcoded execution points or fake cuts (#39)
+    comp_slide = by_type["COMPETITOR_MARKETING_DETAIL"]
+    assert comp_slide.table_json is None
+    comp_case = comp_slide.visual_assets_json[0]
     assert comp_case["asset_type"] == "CASE_STUDY_BOARD"
-    assert len(comp_case["metadata"]["frames"]) == 3
+    assert len(comp_case["metadata"]["frames"]) == 1
     assert comp_case["metadata"]["frames"][0]["local_path"] == str(card_comp)
+    assert all(not fr.get("is_fallback") for fr in comp_case["metadata"]["frames"])
+    assert comp_case["metadata"]["execution_points"] == []
     assert len(comp_case["metadata"]["voc_bubbles"]) >= 1
 
-    bench_case = by_type["CONSUMER_BENCHMARK_DETAIL"].visual_assets_json[0]
-    assert bench_case["asset_type"] == "CASE_STUDY_BOARD"
-    assert len(bench_case["metadata"]["execution_points"]) == 3
+    # 4-6·4-7 are merged into one benchmark slide
+    assert "CONSUMER_BENCHMARK_DETAIL" not in by_type
+    assert by_type["CONSUMER_BENCHMARKS"].table_json is None
 
-    # Verify _apply_synthesis preserves zone-anchored labels for SCREEN_ANNOTATED and syncs CASE_STUDY_BOARD
+    # _apply_synthesis fills the board's execution points from the LLM table, then the table itself is dropped
     DeckSynthesizer._apply_synthesis(
         deck,
         {
@@ -246,15 +251,12 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
     eq_cleaned = by_type["OWN_NEW_PRODUCTS"].bullets_json[0]["evidence_quote"] or ""
     assert not eq_cleaned.endswith("내세웠다.")
 
-    synced_ann = by_type["OWN_CREATOR_COLLABS"].visual_assets_json[0]["metadata"]["annotations"]
-    assert synced_ann[0]["zone"] == "visual"
-    assert synced_ann[0]["label"] == "① 콘텐츠·포맷"
-    assert "실사용 숏폼 포맷" in synced_ann[0]["detail"]
-
     synced_exec = by_type["COMPETITOR_MARKETING_DETAIL"].visual_assets_json[0]["metadata"]["execution_points"]
     assert any("릴스 챌린지" in pt for pt in synced_exec)
+    sanitize_slide_draft(by_type["COMPETITOR_MARKETING_DETAIL"])
+    assert by_type["COMPETITOR_MARKETING_DETAIL"].table_json is None
 
-    # Render full PPTX including Showcase Cards + SCREEN_ANNOTATED + CASE_STUDY_BOARD and verify 0 sub_9pt_runs
+    # Render full PPTX including Showcase Cards + collab cards + CASE_STUDY_BOARD and verify 0 sub_9pt_runs
     out_pptx = tmp_path / "phase3_screen_and_case.pptx"
     rendered = PPTXRenderer().render(
         project=project,
