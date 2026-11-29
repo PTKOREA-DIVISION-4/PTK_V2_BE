@@ -7,13 +7,14 @@
 | 항목 | 버전 | 근거 |
 |---|---|---|
 | Python | **3.12** (개발 환경 3.12.15) | `.venv` 의 `python --version` |
-| MySQL | **8.0** (`utf8mb4`, 타임존 `+09:00`) | `docker-compose.yml` |
+| MySQL | **8.0** (`utf8mb4`, 타임존 `+09:00`), 로컬 호스트 포트 **3307** | `docker-compose.yml` |
 | 패키지 | `requirements.txt` 의 범위 지정 그대로 | FastAPI · SQLAlchemy 2.0 · Pydantic v2 · python-pptx · matplotlib 등 |
 
 ## 2. 설치·실행 절차 [D]
 
 ```bash
 # 1) MySQL (Docker) — 로컬 개발 전용 기본 계정이 들어 있다 (운영에서 사용 금지)
+#    호스트 포트는 3307 (3306 은 같은 PC 의 다른 프로젝트 DB 와 충돌하므로 쓰지 않는다)
 docker compose up -d mysql
 
 # 2) 가상환경 + 의존성
@@ -52,3 +53,7 @@ PYTHONPATH=. pytest -v
 ## 4. 런타임 산출물
 
 `storage/cache` · `storage/exports` · `storage/media` 는 실행 중 생기는 산출물이라 git 에서 제외한다 (`.gitkeep` 만 추적). `*.db` · `*.sqlite3` · `.pytest_cache/` 도 제외한다.
+
+## 5. 로컬 DB 포트
+
+- **[U 2026-11-30]** 로컬 개발 DB 는 호스트 **3306 포트를 쓰지 않는다** (같은 PC 의 다른 프로젝트 MySQL 과 충돌). 기본값은 `3307:3306` 이고, `.env` 의 `DATABASE_URL`·`DATABASE_SYNC_URL` 도 `127.0.0.1:3307` 로 맞춘다. 3307 도 점유돼 있으면 다른 빈 포트를 쓰고 `.env` 만 바꾼다 (`P-13`).
