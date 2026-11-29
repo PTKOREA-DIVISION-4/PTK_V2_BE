@@ -190,6 +190,8 @@ class ReviewService:
             slide.as_is_to_be_json = payload.as_is_to_be.model_dump()
         if payload.footnote is not None:
             slide.footnote = payload.footnote.strip()
+        if payload.visual_assets is not None:
+            slide.visual_assets_json = [v.model_dump() for v in payload.visual_assets]
         if payload.review_status is not None:
             slide.review_status = payload.review_status.value
 

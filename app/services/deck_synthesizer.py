@@ -579,7 +579,7 @@ class DeckSynthesizer:
             "각 블록은 서로 다른 관점의 bullets 3개({claim, evidence_quote, source_name, source_url}) 포함.\n"
             "반환 JSON 키:\n"
             "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개), table:{headers:['진단 영역','핵심 지표·현황','전략적 의미'], rows}, bullets(3개), footnote}\n"
-            "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션'], rows(3~4행)}, bullets(3개), footnote}\n"
+            "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션'], rows(핵심 스펙·USP가 확인된 제품만 2~4행; 스펙이 '-' 또는 미확인인 제품은 행에서 아예 제외)}, bullets(3개), footnote}\n"
             "- own_products_price: {headcopy, table:{headers:['라인업 (규격·용도)','포지션·핵심 특징','정가 → 실판매가','할인율·성격'], rows(3~5행, 할인율 높은 순 또는 주력 순 정렬; '공식몰 행사 제품' 같은 무의미한 문구 금지)}, "
             "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](표에 가격이 있으면 반드시 3~5개 모두 추출해 채울 것), reading_guide(가격 비교 기준 1줄 <=60자), bullets(3개), footnote}"
         )
@@ -851,6 +851,17 @@ class DeckSynthesizer:
                     slide.kpi_cards_json = _sanitize_kpis(block.get("kpi_cards"), list(slide.kpi_cards_json or []))
                 if "table" in block and slide.slide_type not in press_slides:
                     slide.table_json = _sanitize_table(block.get("table"), slide.table_json)
+                    if slide.slide_type == "OWN_NEW_PRODUCTS" and isinstance(slide.table_json, dict):
+                        raw_rows = list(slide.table_json.get("rows") or [])
+                        hollow_markers = {"", "-", "확인 못 함", "미확인", "n/a", "none", "null"}
+                        valid_rows = [
+                            r for r in raw_rows
+                            if isinstance(r, list)
+                            and len(r) > 1
+                            and clean_slide_text(str(r[1])).strip().lower() not in hollow_markers
+                        ]
+                        if valid_rows:
+                            slide.table_json = {**slide.table_json, "rows": valid_rows[:4]}
                 if "bullets" in block:
                     slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
                 fn = clean_slide_text(block.get("footnote"))
@@ -886,28 +897,16 @@ class DeckSynthesizer:
                             slide.visual_assets_json = [first, *assets[1:]]
                     elif atype == "SCREEN_ANNOTATED":
                         meta = dict(first.get("metadata") or {})
-                        synth_rows = [
-                            r for r in ((slide.table_json or {}).get("rows") or [])
-                            if isinstance(r, list) and r
-                        ]
+                        existing_anns = [a for a in (meta.get("annotations") or []) if isinstance(a, dict)]
+                        default_labels = ("① 콘텐츠·포맷", "② 조회·참여율 실체", "③ 확산·시사점")
+                        default_zones = ("visual", "metrics", "caption")
                         synth_bullets = [b for b in (slide.bullets_json or []) if isinstance(b, dict) and b.get("claim")]
-                        if synth_rows:
+                        if synth_bullets:
                             meta["annotations"] = [
                                 {
                                     "num": idx + 1,
-                                    "label": smart_truncate(clean_slide_text(str(r[0])), 22),
-                                    "detail": smart_truncate(
-                                        polish_korean_ppt_style(" · ".join(clean_slide_text(str(c)) for c in r[1:] if clean_slide_text(str(c)) and str(c) != "-")),
-                                        72,
-                                    ) or smart_truncate(clean_slide_text(str(r[0])), 72),
-                                }
-                                for idx, r in enumerate(synth_rows[:3])
-                            ]
-                        elif synth_bullets:
-                            meta["annotations"] = [
-                                {
-                                    "num": idx + 1,
-                                    "label": f"핵심 포인트 0{idx + 1}",
+                                    "zone": str(existing_anns[idx].get("zone")) if idx < len(existing_anns) and existing_anns[idx].get("zone") else default_zones[idx],
+                                    "label": str(existing_anns[idx].get("label")) if idx < len(existing_anns) and existing_anns[idx].get("label") else default_labels[idx],
                                     "detail": smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 72),
                                 }
                                 for idx, b in enumerate(synth_bullets[:3])
