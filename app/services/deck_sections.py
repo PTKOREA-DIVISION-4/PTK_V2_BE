@@ -622,6 +622,66 @@ def _with_bridge_bullet(
     return out
 
 
+def _build_screen_annotated_asset(
+    *,
+    title: str,
+    channel_type: str,
+    source_url: str | None,
+    screen_title: str,
+    published_at: str,
+    screen_snippet: str,
+    metrics_badges: list[str],
+    annotations: list[dict[str, Any]],
+    local_path: str | None = None,
+    reading_guide: str | None = None,
+) -> dict[str, Any]:
+    domain = _format_publisher_or_host(source_url or "") if source_url else "수집 원문"
+    if not domain or domain == "-":
+        domain = "수집 원문"
+    meta: dict[str, Any] = {
+        "channel_type": channel_type,
+        "domain": domain,
+        "source_url": source_url,
+        "screen_title": smart_truncate(clean_slide_text(screen_title), 72),
+        "published_at": str(published_at or "-")[:16],
+        "screen_snippet": smart_truncate(clean_slide_text(screen_snippet), 150),
+        "metrics_badges": [clean_slide_text(b)[:28] for b in metrics_badges if clean_slide_text(b)][:3],
+        "annotations": annotations[:3],
+    }
+    if reading_guide:
+        meta["reading_guide"] = reading_guide
+    return {
+        "asset_type": "SCREEN_ANNOTATED",
+        "title": title,
+        "local_path": local_path,
+        "caption": f"실제 수집 원문 화면 근거 ({domain})",
+        "metadata": meta,
+    }
+
+
+def _build_case_study_board_asset(
+    *,
+    title: str,
+    frames: list[dict[str, Any]],
+    hero_metric_value: str,
+    hero_metric_label: str,
+    execution_points: list[str],
+    voc_bubbles: list[dict[str, str]],
+) -> dict[str, Any]:
+    return {
+        "asset_type": "CASE_STUDY_BOARD",
+        "title": title,
+        "caption": "상단 실행 컷 · 좌측 핵심 성과 및 방식 · 우측 소비자 반응",
+        "metadata": {
+            "frames": frames[:3],
+            "hero_metric_value": clean_slide_text(hero_metric_value)[:24] or "핵심 전술",
+            "hero_metric_label": clean_slide_text(hero_metric_label)[:36] or "실행 성과",
+            "execution_points": [smart_truncate(polish_korean_ppt_style(x), 74) for x in execution_points[:3] if clean_slide_text(x)],
+            "voc_bubbles": voc_bubbles[:3],
+        },
+    }
+
+
 def build_own_section_slides(
     *,
     project: Project,
@@ -712,6 +772,30 @@ def build_own_section_slides(
     order += 1
 
     # 1-2. 신제품 출시 동향 & USP
+    own_web_srcs = [s for s in sources if s.section_code == SectionCode.OWN.value and s.source_url]
+    top_own_web = next((s for s in own_web_srcs if s.provider == "PERPLEXITY"), own_web_srcs[0] if own_web_srcs else None)
+    new_prod_rows = [
+        [f"{project.product_name} (주력)", "주력 기능·소재 차별점", "핵심 실사용 타깃"],
+        ["신규 확장 라인업", "신제품 스펙·라인업 확장", "세분화 수요 공략"],
+    ]
+    new_prod_screen = _build_screen_annotated_asset(
+        title=f"{project.brand_name} 제품·공식 소개 원문 화면",
+        channel_type="MALL",
+        source_url=top_own_web.source_url if top_own_web else None,
+        screen_title=(top_own_web.title if top_own_web else f"{project.brand_name} {project.product_name} 공식 스펙·USP"),
+        published_at=(top_own_web.published_at.strftime("%Y-%m-%d") if top_own_web and top_own_web.published_at else str(project.period_end)),
+        screen_snippet=(
+            (top_own_web.evidence_quote or top_own_web.content)
+            if top_own_web
+            else f"{project.brand_name} '{project.product_name}' 주력 기능·소재 USP 및 신규 라인업 포지셔닝 근거"
+        ),
+        metrics_badges=[f"주력: {project.product_name}", project.industry_category[:18]],
+        annotations=[
+            {"num": 1, "label": "주력 라인업 USP", "detail": f"{project.product_name} 핵심 차별 포인트 요약"},
+            {"num": 2, "label": "핵심 스펙·소재", "detail": clean_slide_text(own_facts[0].claim_text)[:64] if own_facts else "주력 스펙 및 기능 검증 포인트"},
+            {"num": 3, "label": "타깃 포지션", "detail": "핵심 실사용 타깃 및 세분화 수요 공략 방향"},
+        ],
+    )
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -722,11 +806,9 @@ def build_own_section_slides(
             headcopy=f"{project.brand_name} 최근 신제품 출시 방향성과 '{project.product_name}' 핵심 기능·소재 차별점 점검",
             table_json={
                 "headers": ["라인업·신제품 (규격/용도)", "핵심 스펙·차별점(USP)", "타깃 고객·포지션"],
-                "rows": [
-                    [f"{project.product_name} (주력)", "주력 기능·소재 차별점", "핵심 실사용 타깃"],
-                    ["신규 확장 라인업", "신제품 스펙·라인업 확장", "세분화 수요 공략"],
-                ],
+                "rows": new_prod_rows,
             },
+            visual_assets_json=[new_prod_screen],
             bullets_json=facts_to_bullets(
                 own_facts[1:] or own_facts,
                 fallback_claim=f"{project.brand_name} 신규 출시 라인업 및 기술·디자인 USP 분석",
@@ -916,6 +998,40 @@ def build_own_section_slides(
         for p in collab_sns[:6]
     ] or [["기간 내 수집", "크리에이터 협업 탐지 건 부족", "-", "-", "-"]]
 
+    top_collab = collab_sns[0] if collab_sns else (own_sns[0] if own_sns else None)
+    collab_visuals: list[dict[str, Any]] = []
+    if top_collab is not None:
+        c_views = max(0, int(top_collab.views or 0))
+        c_likes = max(0, int(top_collab.likes or 0))
+        c_comments = max(0, int(top_collab.comments or 0))
+        er_txt = f"ER {((c_likes + c_comments) / c_views) * 100:.2f}%" if c_views > 0 else "반응 집계"
+        c_path = (
+            asset_by_id[top_collab.media_asset_id].local_path
+            if top_collab.media_asset_id in asset_by_id
+            else None
+        )
+        collab_visuals.append(
+            _build_screen_annotated_asset(
+                title=f"대표 협업·고성과 콘텐츠 원문 ({top_collab.platform})",
+                channel_type=top_collab.platform.upper(),
+                source_url=top_collab.post_url,
+                screen_title=f"{top_collab.brand_label} · {top_collab.platform} 협업/시딩 사례",
+                published_at=top_collab.published_at.strftime("%Y-%m-%d"),
+                screen_snippet=top_collab.caption or "협업·캠페인 원문 캡션",
+                metrics_badges=[
+                    f"조회 {_fmt_kr_num(c_views)}" if c_views > 0 else f"좋아요 {_fmt_kr_num(c_likes)}",
+                    f"좋아요 {_fmt_kr_num(c_likes)} · 댓글 {_fmt_kr_num(c_comments)}",
+                    er_txt,
+                ],
+                annotations=[
+                    {"num": 1, "label": "협업 포맷·소재", "detail": smart_truncate(top_collab.caption, 60) or "실사용 중심 크리에이터 협업 포맷"},
+                    {"num": 2, "label": "조회·참여율 실체", "detail": f"{er_txt} 기준 유료 노출 vs 오가닉 반응 밀도 점검"},
+                    {"num": 3, "label": "확산·전환 포인트", "detail": clean_slide_text(own_facts[0].claim_text)[:60] if own_facts else "시딩 연계 검색 유입 강화 필요"},
+                ],
+                local_path=c_path,
+            )
+        )
+
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -928,6 +1044,7 @@ def build_own_section_slides(
                 "headers": ["게시일", "협업/캠페인 콘텐츠", "채널", "조회수", "반응 지표"],
                 "rows": collab_rows,
             },
+            visual_assets_json=collab_visuals,
             bullets_json=facts_to_bullets(own_facts, fallback_claim="크리에이터 협업·팝업·대표 캠페인 성과 요약"),
             footnote="출처: ScrapeCreators 협업 탐색 및 Perplexity 브랜드 캠페인 리서치",
         )
@@ -952,6 +1069,40 @@ def build_own_section_slides(
         else []
     )
     press_guide = "제목·본문 유사도 기반 동일 보도자료 동시 송출 건을 1개 고유 이슈로 묶어 단순 기사 합산 착시 제거"
+    if monthly_items:
+        press_visuals = _attach_reading_guide(
+            [
+                {
+                    "asset_type": "PRESS_MONTHLY_BAR",
+                    "title": f"{project.brand_name} 월별 언론 보도량 추이 (건)",
+                    "caption": f"수집 {press_summary['total_articles']}건 · 고유 이슈 {press_summary['unique_issue_count']}건",
+                    "metadata": {"unit": "건", "items": monthly_items, "press_clustering": press_summary},
+                }
+            ],
+            press_guide,
+        )
+    elif press_summary["sample_rows"]:
+        top_art = press_summary["sample_rows"][0]
+        press_visuals = [
+            _build_screen_annotated_asset(
+                title=f"{project.brand_name} 대표 언론 보도 원문 화면",
+                channel_type="NEWS",
+                source_url=top_art[4] if len(top_art) > 4 else None,
+                screen_title=str(top_art[3] if len(top_art) > 3 else "자사 언론 보도"),
+                published_at=str(top_art[0] if len(top_art) > 0 else "-"),
+                screen_snippet=f"주제 분류: {top_art[2] if len(top_art) > 2 else '일반'} · 총 {press_summary['total_articles']}건 중 고유 이슈 {press_summary['unique_issue_count']}건 집계",
+                metrics_badges=[f"보도 {press_summary['total_articles']}건", f"고유 이슈 {press_summary['unique_issue_count']}건", f"보도자료 {press_summary['pr_release_ratio_pct']:.1f}%"],
+                annotations=[
+                    {"num": 1, "label": "핵심 보도 논조", "detail": f"{top_art[2] if len(top_art) > 2 else '일반'} 중심 대외 커뮤니케이션 전개"},
+                    {"num": 2, "label": "고유 이슈 클러스터", "detail": f"유사 보도자료 재배포 묶음 기준 실제 이슈 {press_summary['unique_issue_count']}건"},
+                    {"num": 3, "label": "PR 시사점", "detail": f"기획 기사 비중 {press_summary['editorial_ratio_pct']:.1f}% 보강 필요"},
+                ],
+                reading_guide=press_guide,
+            )
+        ]
+    else:
+        press_visuals = _attach_reading_guide([], press_guide)
+
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -970,21 +1121,7 @@ def build_own_section_slides(
                 "headers": ["보도일", "브랜드", "주제 분류", "기사 제목", "매체"],
                 "rows": press_rows,
             },
-            visual_assets_json=(
-                _attach_reading_guide(
-                    [
-                        {
-                            "asset_type": "PRESS_MONTHLY_BAR",
-                            "title": f"{project.brand_name} 월별 언론 보도량 추이 (건)",
-                            "caption": f"수집 {press_summary['total_articles']}건 · 고유 이슈 {press_summary['unique_issue_count']}건",
-                            "metadata": {"unit": "건", "items": monthly_items, "press_clustering": press_summary},
-                        }
-                    ],
-                    press_guide,
-                )
-                if monthly_items
-                else _attach_reading_guide([], press_guide)
-            ),
+            visual_assets_json=press_visuals,
             bullets_json=facts_to_bullets(own_facts, fallback_claim="언론 보도 집중 시기와 핵심 브랜드 PR 메시지 요약"),
             footnote="출처: Apify 국내 뉴스 검색 수집 결과 및 PressMetricsService 정량 집계",
         )
@@ -1447,7 +1584,82 @@ def build_competitor_section_slides(
     )
     order += 1
 
-    # 3-7. 6분류 대표 실행 상세
+    # 3-7. 6분류 대표 실행 상세 (CASE STUDY BOARD)
+    comp_frames: list[dict[str, Any]] = []
+    for cp in comp_sns[:3]:
+        c_lp = asset_by_id[cp.media_asset_id].local_path if cp.media_asset_id in asset_by_id else None
+        comp_frames.append(
+            {
+                "tag": f"{cp.brand_label} · {cp.platform}",
+                "title": smart_truncate(cp.caption, 42) or f"{cp.brand_label} 대표 콘텐츠",
+                "caption": format_post_metrics_caption(cp),
+                "local_path": c_lp,
+                "is_fallback": False,
+            }
+        )
+    fallback_comp_titles = [
+        ("캠페인 컷 01", "디지털 브랜드 캠페인", "핵심 메시지·모델 기용 전개"),
+        ("캠페인 컷 02", "크리에이터·숏폼 시딩", "실사용 장면 기반 바이럴 확산"),
+        ("캠페인 컷 03", "기획전·오프라인 팝업", "구매 전환 트리거 및 체험 접점"),
+    ]
+    while len(comp_frames) < 3:
+        tag, t_title, cap = fallback_comp_titles[len(comp_frames)]
+        f_idx = len(comp_frames)
+        if f_idx < len(comp_facts):
+            t_title = smart_truncate(polish_korean_ppt_style(comp_facts[f_idx].claim_text), 40)
+        comp_frames.append(
+            {
+                "tag": tag,
+                "title": t_title,
+                "caption": cap,
+                "local_path": None,
+                "is_fallback": True,
+            }
+        )
+
+    hero_comp_val = (
+        f"조회 {_fmt_kr_num(comp_sns[0].views)}"
+        if comp_sns and comp_sns[0].views > 0
+        else f"좋아요 {_fmt_kr_num(comp_sns[0].likes)}"
+        if comp_sns
+        else f"경쟁 {len(project.competitors[:3])}사 비교"
+    )
+    hero_comp_lbl = (
+        f"{comp_sns[0].brand_label} TOP 1 ({comp_sns[0].platform})"
+        if comp_sns
+        else "마케팅 6분류 핵심 성과"
+    )
+    comp_voc_pool = [
+        s
+        for s in sources
+        if any(c.brand_name.lower() in f"{s.title or ''} {s.evidence_quote or ''}".lower() for c in project.competitors[:3])
+        and (s.evidence_quote or s.title)
+    ]
+    comp_voc_bubbles = [
+        {
+            "source": s.channel or "수집 원문",
+            "quote": smart_truncate(clean_slide_text(s.evidence_quote or s.title), 68),
+            "tone": "positive" if s.sentiment == "POSITIVE" else "neutral",
+        }
+        for s in comp_voc_pool[:3]
+    ] or [
+        {"source": "경쟁 사례 요약", "quote": smart_truncate(polish_korean_ppt_style(f.claim_text), 68), "tone": "positive"}
+        for f in comp_facts[:2]
+    ] or [{"source": "소비자 반응", "quote": "경쟁사 캠페인 체감 반응 및 후기 신뢰 포인트 점검", "tone": "neutral"}]
+
+    comp_case_asset = _build_case_study_board_asset(
+        title="경쟁사 대표 캠페인·마케팅 전술 케이스 보드",
+        frames=comp_frames,
+        hero_metric_value=hero_comp_val,
+        hero_metric_label=hero_comp_lbl,
+        execution_points=[
+            "디지털 캠페인: 주요 시즌 브랜드 필름 및 핵심 USP 집중 소구",
+            "인플루언서 협업: 사용 장면 중심 릴스·유튜브 숏폼 시리즈 시딩",
+            "기획전·바이럴: 실후기 확산 장치 결합 구매 전환 유도",
+        ],
+        voc_bubbles=comp_voc_bubbles,
+    )
+
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -1464,6 +1676,7 @@ def build_competitor_section_slides(
                     ["이벤트·커뮤니티 바이럴", "기획전·실후기 확산 장치", "구매 전환 트리거 설계"],
                 ],
             },
+            visual_assets_json=[comp_case_asset],
             bullets_json=facts_to_bullets(comp_facts[1:] or comp_facts, fallback_claim="경쟁사 주요 마케팅 실행 사례별 성과 포인트 분석"),
             footnote="출처: Perplexity 마케팅 전술 리서치 및 SNS·언론 수집 원문",
         )
@@ -1731,7 +1944,52 @@ def build_consumer_section_slides(
     )
     order += 1
 
-    # 4-7. 크로스 인더스트리 적용 방향 상세
+    # 4-7. 크로스 인더스트리 적용 방향 상세 (CASE STUDY BOARD)
+    bench_frames = [
+        {
+            "tag": f"STEP 0{i + 1}",
+            "title": smart_truncate(polish_korean_ppt_style(consumer_facts[i].claim_text), 40)
+            if i < len(consumer_facts)
+            else fallback_t,
+            "caption": smart_truncate(clean_slide_text(consumer_facts[i].source_name), 32)
+            if i < len(consumer_facts)
+            else fallback_c,
+            "local_path": None,
+            "is_fallback": i >= len(consumer_facts),
+        }
+        for i, (fallback_t, fallback_c) in enumerate(
+            [
+                ("실사용·노하우 숏폼 시리즈화", "포맷 표준화"),
+                ("크리에이터·실후기 결합 검증", "신뢰 검증 장치"),
+                ("사용 장면 중심 스토리텔링", "탐색→전환 연결"),
+            ]
+        )
+    ]
+    bench_voc_bubbles = [
+        {
+            "source": s.channel or "소비자 VOC",
+            "quote": smart_truncate(clean_slide_text(s.evidence_quote or s.title), 68),
+            "tone": "positive" if s.sentiment == "POSITIVE" else "negative" if s.sentiment == "NEGATIVE" else "neutral",
+        }
+        for s in consumer_sources[:3]
+        if (s.evidence_quote or s.title)
+    ] or [
+        {"source": "저장·공유 포맷", "quote": "실사용 노하우·비교 검증형 콘텐츠에 대한 탐색 수요 확대", "tone": "positive"},
+        {"source": "구매 허들 해소", "quote": "공식 스펙 설명 외 실제 내구·사용감 증빙 요구 증가", "tone": "neutral"},
+    ]
+    bench_case_asset = _build_case_study_board_asset(
+        title=f"{project.brand_name} 크로스 인더스트리 벤치마크 이식 케이스 보드",
+        frames=bench_frames,
+        hero_metric_value="3대 실행 이식",
+        hero_metric_label="벤치마크 → 자사 채널 적용 과제",
+        execution_points=[
+            "포맷 표준화: 단발성 제품 소개 → 실사용·노하우 숏폼 시리즈화",
+            "신뢰 검증 장치: 공식 스펙 설명 → 크리에이터·실후기 결합 검증",
+            "전환 연결: 저장·공유 유도 챌린지로 검색→구매 전환율 개선",
+        ],
+        voc_bubbles=bench_voc_bubbles,
+    )
+
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -1747,6 +2005,7 @@ def build_consumer_section_slides(
                     ["신뢰 검증 장치", "공식 스펙 설명 편중", "크리에이터·실후기 결합 검증", "검색→구매 전환 개선"],
                 ],
             },
+            visual_assets_json=[bench_case_asset],
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="타 업종 벤치마크의 자사 채널 및 캠페인 구체적 적용 방안"),
             footnote="출처: 종합 트렌드·벤치마크 리서치 및 자사 채널 진단 매핑",
         )

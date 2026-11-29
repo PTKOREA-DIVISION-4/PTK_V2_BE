@@ -884,6 +884,63 @@ class DeckSynthesizer:
                         if hm_rows:
                             first["metadata"] = {"brands": brands, "rows": hm_rows}
                             slide.visual_assets_json = [first, *assets[1:]]
+                    elif atype == "SCREEN_ANNOTATED":
+                        meta = dict(first.get("metadata") or {})
+                        synth_rows = [
+                            r for r in ((slide.table_json or {}).get("rows") or [])
+                            if isinstance(r, list) and r
+                        ]
+                        synth_bullets = [b for b in (slide.bullets_json or []) if isinstance(b, dict) and b.get("claim")]
+                        if synth_rows:
+                            meta["annotations"] = [
+                                {
+                                    "num": idx + 1,
+                                    "label": smart_truncate(clean_slide_text(str(r[0])), 22),
+                                    "detail": smart_truncate(
+                                        polish_korean_ppt_style(" · ".join(clean_slide_text(str(c)) for c in r[1:] if clean_slide_text(str(c)) and str(c) != "-")),
+                                        72,
+                                    ) or smart_truncate(clean_slide_text(str(r[0])), 72),
+                                }
+                                for idx, r in enumerate(synth_rows[:3])
+                            ]
+                        elif synth_bullets:
+                            meta["annotations"] = [
+                                {
+                                    "num": idx + 1,
+                                    "label": f"핵심 포인트 0{idx + 1}",
+                                    "detail": smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 72),
+                                }
+                                for idx, b in enumerate(synth_bullets[:3])
+                            ]
+                        first["metadata"] = meta
+                        slide.visual_assets_json = [first, *assets[1:]]
+                    elif atype == "CASE_STUDY_BOARD":
+                        meta = dict(first.get("metadata") or {})
+                        synth_rows = [
+                            r for r in ((slide.table_json or {}).get("rows") or [])
+                            if isinstance(r, list) and r
+                        ]
+                        if synth_rows:
+                            meta["execution_points"] = [
+                                smart_truncate(
+                                    polish_korean_ppt_style(
+                                        f"{clean_slide_text(str(r[0]))}: {clean_slide_text(str(r[2] if len(r) > 2 else (r[1] if len(r) > 1 else '')))}"
+                                    ),
+                                    74,
+                                )
+                                for r in synth_rows[:3]
+                            ]
+                            cur_frames = [dict(fr) for fr in (meta.get("frames") or []) if isinstance(fr, dict)]
+                            for f_i, fr in enumerate(cur_frames):
+                                if fr.get("is_fallback") and f_i < len(synth_rows):
+                                    r = synth_rows[f_i]
+                                    fr["tag"] = smart_truncate(clean_slide_text(str(r[0])), 18)
+                                    fr["title"] = smart_truncate(polish_korean_ppt_style(str(r[1] if len(r) > 1 else r[0])), 40)
+                                    if len(r) > 2 and clean_slide_text(str(r[2])):
+                                        fr["caption"] = smart_truncate(clean_slide_text(str(r[2])), 32)
+                            meta["frames"] = cur_frames
+                        first["metadata"] = meta
+                        slide.visual_assets_json = [first, *assets[1:]]
 
                 # Preserve LLM reading_guide metadata if supplied
                 guide_text = clean_slide_text(block.get("reading_guide"))[:90]
