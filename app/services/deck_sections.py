@@ -580,11 +580,11 @@ def build_own_section_slides(
                 {"label": "언론 보도·검증 팩트", "value": f"{len(own_facts)}건", "delta": f"보도 {press_summary['total_articles']}건", "basis": "Perplexity·뉴스 수집"},
             ],
             table_json={
-                "headers": ["진단 구분", "확인된 핵심 지표", "출처/근거"],
+                "headers": ["진단 영역", "핵심 지표·현황", "전략적 의미"],
                 "rows": [
-                    ["검색 점유율(SoS)", f"{own_share:.1f}% (후반기 {own_growth:+.1f}%)", "네이버 데이터랩"],
-                    ["공식 채널 TOP 1", format_post_metrics_caption(own_sns[0]) if own_sns else "-", own_sns[0].platform if own_sns else "-"],
-                    ["주력 제품 포지션", f"{project.brand_name} {project.product_name}", "리서치 요약"],
+                    ["검색 점유율(SoS)", f"{own_share:.1f}% (후반기 {own_growth:+.1f}%)", "카테고리 내 브랜드 탐색 우위 점검"],
+                    ["공식 채널 TOP 1", format_post_metrics_caption(own_sns[0]) if own_sns else "-", f"{own_sns[0].platform} 고반응 포맷" if own_sns else "-"],
+                    ["주력 제품 포지션", f"{project.brand_name} {project.product_name}", "핵심 주력 라인업 기준"],
                 ],
             },
             bullets_json=facts_to_bullets(own_facts, fallback_claim=f"{project.brand_name} 실적 및 브랜드 포지셔닝 요약"),
@@ -603,10 +603,10 @@ def build_own_section_slides(
             title="1-2. 자사 분석 — 신제품 출시 동향 및 주력 라인업 USP",
             headcopy=f"{project.brand_name} 최근 신제품 출시 방향성과 '{project.product_name}' 핵심 기능·소재 차별점 점검",
             table_json={
-                "headers": ["라인업/신제품", "핵심 스펙·소재 USP", "타겟 용도", "출처"],
+                "headers": ["라인업·신제품 (규격/용도)", "핵심 스펙·차별점(USP)", "타깃 고객·포지션"],
                 "rows": [
-                    [f"{project.product_name} (주력)", "수집 원문 기반 핵심 기능 정리", "핵심 고객층", "공식몰·리서치"],
-                    ["신규 확장 라인업", "리서치 확인 신제품 스펙 반영", "세분화 수요", "보도자료·웹"],
+                    [f"{project.product_name} (주력)", "주력 기능·소재 차별점", "핵심 실사용 타깃"],
+                    ["신규 확장 라인업", "신제품 스펙·라인업 확장", "세분화 수요 공략"],
                 ],
             },
             bullets_json=facts_to_bullets(
@@ -628,9 +628,9 @@ def build_own_section_slides(
             title="1-3. 자사 분석 — 주요 라인업 가격대·할인율 및 프로모션 구조",
             headcopy=f"{project.brand_name} '{project.product_name}' 라인업별 공식 정가 대비 온라인 실판매가·할인 폭 구조 분석",
             table_json={
-                "headers": ["라인업/규격", "소재·특징", "공식가 / 실판매가(할인)", "판매 채널"],
+                "headers": ["라인업 (규격·용도)", "포지션·핵심 특징", "정가 → 실판매가", "할인율·성격"],
                 "rows": [
-                    [f"{project.product_name} 대표 규격", "공식 판매 상품 스펙 기준", "-", "공식몰·이커머스"],
+                    [f"{project.product_name} 주력", "대표 라인업 포지션", "-", "-"],
                 ],
             },
             visual_assets_json=[
@@ -1411,7 +1411,7 @@ def build_consumer_section_slides(
             title="4-4. 소비자 분석 — 자사·경쟁사 브랜드별 소비자 인식 키워드 비교",
             headcopy=f"{project.brand_name} 대비 경쟁 브랜드 선택 시 소비자가 언급하는 인식 격차와 전환 장벽 진단",
             table_json={
-                "headers": ["브랜드", "핵심 호감·연상 키워드", "우려·이탈 키워드", "표본 근거"],
+                "headers": ["브랜드", "핵심 호감·연상 키워드", "우려·이탈 키워드", "자사 시사점"],
                 "rows": comp_brand_rows,
             },
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="브랜드 간 소비자 지각 이미지 및 선택 분기 요인"),

@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 import copy
 import json
 import logging
+import re
 from typing import Any
 import uuid
 
@@ -30,9 +31,10 @@ PPT_STYLE_PROMPT_RULES = (
     "1) 어미 통일: 모든 headcopy·bullet claim은 반드시 명사형 종결(~함, ~음, ~증가, ~우위, ~필요, ~집중)로 끝냄. '~다.', '~입니다.', '~됩니다.' 서술형 절대 금지.\n"
     "2) AI 말투/메타 용어 금지: '단일 분석 타겟', '비교 경쟁 세트', '수집·검증 원천', '관찰된 특징', '트랙 분기', '제공된 자료에 따르면', 당연한 배경 설명('분석 대상은 OOO다') 사용 금지.\n"
     "3) 3초 룰 Action Title(headcopy): 공백 포함 48자 이내로 이 장표에서 가장 중요한 핵심 결론·수치·원인 1줄만 직관적으로 제시.\n"
-    "4) 잘림 방지 길이 제한: bullet claim은 공백 포함 55자 이내 완결 문장, 표 셀은 36자 이내 완결 어구로 작성해 '...' 생략이 생기지 않게 함.\n"
-    "5) 결측 표기: 확인 불가 수치는 창작하지 말고 표 셀에는 '-'만 표기('확인 못 함' 도배 금지).\n"
-    "6) 포맷: 마크다운(**), 각주([1]), 문자열 내 큰따옴표 대신 작은따옴표(')만 사용, 음수 '-' 유지."
+    "4) 표 가독성·의미 중심 원칙: 영문 SKU·규격 코드(예: '55/20 EXP')에는 한국어 규격·용도 해석(예: '20인치 기내용')을 병기하고, '공식몰 주력 라인'·'공식몰 행사 제품'·'공식몰 신제품 표시' 같은 무의미한 상태 복붙 대신 실제 소재·타깃·가격 포지션('프리미엄 기내용·상시 고할인', '신제품 정가 방어')을 서술함. 모든 행에 동일한 '출처' 열을 중복 추가하지 않음(출처는 footnote/부록 표기).\n"
+    "5) 잘림 방지 길이 제한: bullet claim은 공백 포함 55자 이내 완결 문장, 표 셀은 36자 이내 완결 어구로 작성해 '...' 생략이 생기지 않게 함.\n"
+    "6) 결측 표기: 확인 불가 수치는 창작하지 말고 표 셀에는 '-'만 표기('확인 못 함' 도배 금지).\n"
+    "7) 포맷: 마크다운(**), 각주([1]), 문자열 내 큰따옴표 대신 작은따옴표(')만 사용, 음수 '-' 유지."
 )
 
 SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
@@ -107,7 +109,12 @@ def _sanitize_bullets(raw_list: Any, fallback: list[dict[str, Any]]) -> list[dic
     return cleaned or fallback
 
 
-def _sanitize_table(raw_tbl: Any, fallback: dict[str, Any] | None) -> dict[str, Any] | None:
+def _sanitize_table(
+    raw_tbl: Any,
+    fallback: dict[str, Any] | None,
+    *,
+    is_appendix: bool = False,
+) -> dict[str, Any] | None:
     if not isinstance(raw_tbl, dict):
         return fallback
     headers = [smart_truncate(str(h), 26) for h in (raw_tbl.get("headers") or []) if clean_slide_text(str(h))]
@@ -126,7 +133,75 @@ def _sanitize_table(raw_tbl: Any, fallback: dict[str, Any] | None) -> dict[str, 
                 val = "-"
             padded.append(val or "-")
         clean_rows.append(padded)
-    return {"headers": headers, "rows": clean_rows} if clean_rows else fallback
+    if not clean_rows:
+        return fallback
+    # Drop redundant trailing '출처' / '출처/근거' column when all non-empty values repeat the same token or '-'
+    if not is_appendix and len(headers) >= 3 and headers[-1].strip() in {"출처", "출처/근거", "참고 출처"}:
+        col_vals = [row[-1].strip() for row in clean_rows if row[-1].strip() and row[-1].strip() != "-"]
+        if len(set(col_vals)) <= 1:
+            headers = headers[:-1]
+            clean_rows = [row[:-1] for row in clean_rows]
+    return {"headers": headers, "rows": clean_rows}
+
+
+def _parse_kr_price_token(num_str: str, unit: str) -> float | None:
+    try:
+        num = float(num_str.replace(",", ""))
+    except ValueError:
+        return None
+    if num <= 0:
+        return None
+    if "만" in unit:
+        return round(num, 1)
+    if "원" in unit or num >= 10_000:
+        return round(num / 10_000.0, 1)
+    return round(num, 1)
+
+
+def _extract_price_discount_from_table(table: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Fallback parser extracting price_discount_items when prices exist in OWN_PRODUCTS_PRICE table."""
+    if not isinstance(table, dict):
+        return []
+    rows = table.get("rows") or []
+    out: list[dict[str, Any]] = []
+    price_re = re.compile(r"([0-9][0-9,]*(?:\.[0-9]+)?)\s*(만원|만|원)?")
+    disc_re = re.compile(r"-\s*([0-9]{1,2}(?:\.[0-9]+)?)\s*%")
+    for row in rows[:6]:
+        if not isinstance(row, list) or not row:
+            continue
+        label = clean_slide_text(str(row[0]))[:24]
+        if not label:
+            continue
+        joined = " ".join(str(c) for c in row[1:])
+        matches = price_re.findall(joined)
+        # Filter out percentage numbers and tiny spec integers without price context unless >=2 matches with price units
+        prices: list[float] = []
+        for num_s, unit in matches:
+            if not unit:
+                continue
+            parsed = _parse_kr_price_token(num_s, unit)
+            if parsed and parsed > 0:
+                prices.append(parsed)
+        if not prices:
+            continue
+        list_p = prices[0]
+        sale_p = prices[1] if len(prices) >= 2 and prices[1] <= list_p * 1.05 else prices[0]
+        dm = disc_re.search(joined)
+        if dm:
+            disc_val = round(float(dm.group(1)), 1)
+        elif list_p > sale_p > 0:
+            disc_val = round((1.0 - sale_p / list_p) * 100.0, 1)
+        else:
+            disc_val = 0.0
+        out.append(
+            {
+                "label": label,
+                "list_price": list_p,
+                "sale_price": sale_p,
+                "discount_pct": disc_val,
+            }
+        )
+    return out
 
 
 _META_KPI_LABELS = ("단일 분석 타겟", "비교 경쟁 세트", "수집·검증 원천", "분석 트랙", "시장 확보 자료")
@@ -418,10 +493,10 @@ class DeckSynthesizer:
             "아래 3개 자사 핵심 슬라이드 블록 JSON을 작성해줘.\n"
             "각 블록은 서로 다른 관점의 bullets 3개({claim, evidence_quote, source_name, source_url}) 포함.\n"
             "반환 JSON 키:\n"
-            "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개), table:{headers:['진단 구분','핵심 지표','출처'], rows}, bullets(3개), footnote}\n"
-            "- own_new_products: {headcopy, table:{headers:['라인업/신제품','핵심 스펙·USP','타겟 용도','출처'], rows(3~4행)}, bullets(3개), footnote}\n"
-            "- own_products_price: {headcopy, table:{headers:['라인업/규격','특징·소재','정가 / 할인가(할인율)','출처'], rows(3~5행)}, "
-            "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](3~5개, 원문 가격 확인 시만), bullets(3개), footnote}"
+            "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개), table:{headers:['진단 영역','핵심 지표·현황','전략적 의미'], rows}, bullets(3개), footnote}\n"
+            "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션'], rows(3~4행)}, bullets(3개), footnote}\n"
+            "- own_products_price: {headcopy, table:{headers:['라인업 (규격·용도)','포지션·핵심 특징','정가 → 실판매가','할인율·성격'], rows(3~5행, 할인율 높은 순 또는 주력 순 정렬; '공식몰 행사 제품' 같은 무의미한 문구 금지)}, "
+            "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](표에 가격이 있으면 반드시 3~5개 모두 추출해 채울 것), bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -558,7 +633,7 @@ class DeckSynthesizer:
             "- consumer_target: {headcopy, table:{headers:['타깃 페르소나','이용 장면','핵심 구매 기준(KBF)','불만/이탈 장벽'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- consumer_voc: {headcopy, bullets(3개 — 감성 분포 및 채널별 발화 특성), footnote}\n"
             "- consumer_voc_voices: {headcopy, table:{headers:['믿고 사는 이유 (긍정 KBF 발화)','이탈·고민 요인 (우려/허들 발화)'], rows(3~4행)}, bullets(3개), footnote}\n"
-            "- consumer_brand_compare: {headcopy, table:{headers:['브랜드','핵심 호감·연상 키워드','우려·이탈 키워드','표본 근거'], rows(3~4행)}, bullets(3개), footnote}"
+            "- consumer_brand_compare: {headcopy, table:{headers:['브랜드','핵심 호감·연상 키워드','우려·이탈 키워드','자사 시사점'], rows(3~4행)}, bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -697,6 +772,8 @@ class DeckSynthesizer:
                             slide.visual_assets_json = []
                     elif atype == "PRICE_DISCOUNT_BAR":
                         pd_items = _sanitize_price_discount_items(block.get("price_discount_items"))
+                        if not pd_items:
+                            pd_items = _extract_price_discount_from_table(slide.table_json)
                         if pd_items:
                             first["metadata"] = {"unit": "만원", "items": pd_items}
                             slide.visual_assets_json = [first, *assets[1:]]
