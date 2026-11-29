@@ -17,6 +17,7 @@ from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.deck_sections import drop_mostly_empty_columns
 from app.services.press_metrics_service import PressMetricsService
+from app.services.product_showcase_service import PRODUCT_SHOWCASE_ASSET, ProductShowcaseService
 from app.services.sns_ranking_service import SnsRankingService
 from app.services.deck_blueprint import (
     attach_verified_source_urls,
@@ -407,11 +408,31 @@ def _merge_heatmap_evidence(
     return merged
 
 
+def attach_product_showcase_asset(slide: SlideDraft, items: list[dict[str, Any]]) -> None:
+    """이미지나 후기가 하나라도 있는 제품만 PRODUCT_SHOWCASE 에셋으로 붙이고 출처를 각주에 남긴다."""
+    useful = [{**it, "row": i} for i, it in enumerate(items) if it.get("local_path") or it.get("reviews")]
+    assets = [a for a in (slide.visual_assets_json or []) if a.get("asset_type") != PRODUCT_SHOWCASE_ASSET]
+    if useful:
+        assets.append(
+            {
+                "asset_type": PRODUCT_SHOWCASE_ASSET,
+                "title": "제품 이미지·소비자 후기",
+                "metadata": {"items": useful},
+            }
+        )
+        note = "제품 이미지·후기: 웹 검색 출처(Perplexity) 및 수집 VOC"
+        if note not in (slide.footnote or ""):
+            slide.footnote = f"{slide.footnote} · {note}" if slide.footnote else f"출처: {note}"
+    slide.visual_assets_json = assets
+
+
 class DeckSynthesizer:
     """Runs 8 focused concurrent Claude synthesis batches to transform evidence into 36~42 grounded Factbook slides."""
 
-    def __init__(self, claude: AnthropicClient) -> None:
+    def __init__(self, claude: AnthropicClient, *, showcase: ProductShowcaseService | None = None) -> None:
         self.claude = claude
+        # None 이면 제품 이미지·후기 웹 검색을 하지 않는다 (테스트·오프라인)
+        self.showcase = showcase
 
     async def synthesize_deck(
         self,
@@ -488,6 +509,12 @@ class DeckSynthesizer:
         # Stage 1: Synthesize Part 1~4 evidence & slides concurrently
         await asyncio.gather(*(_execute_batch(k, lbl, coro) for k, lbl, coro in stage1_runners))
 
+        # Stage 1.5: 합성으로 정해진 신제품 행마다 제품 이미지·후기를 붙인다 (실패해도 덱은 그대로)
+        try:
+            await self._attach_product_showcase(deck, project, sources)
+        except Exception as exc:
+            logger.warning("product showcase enrichment skipped: %s", exc)
+
         # Stage 2: Build compact cross-slide context digest so Executive Summary & TO-BE link Part 1~4 causes
         stage1_digest = [
             {
@@ -511,6 +538,26 @@ class DeckSynthesizer:
             self._run_batch_summary_conclusion(project, ctx, split_mode, stage1_digest=stage1_digest),
         )
         return [sanitize_slide_draft(s) for s in deck]
+
+    async def _attach_product_showcase(
+        self, deck: list[SlideDraft], project: Project, sources: list[RawSourceItem]
+    ) -> None:
+        if self.showcase is None or not self.showcase.is_configured():
+            return
+        slide = next((s for s in deck if s.slide_type == "OWN_NEW_PRODUCTS"), None)
+        rows = list(((slide.table_json or {}).get("rows") or [])) if slide else []
+        names = [clean_slide_text(str(r[0])).strip() for r in rows if isinstance(r, list) and r]
+        names = [n for n in names if n and n not in {"-", "확인 못 함"}][:4]
+        if slide is None or not names:
+            return
+        items = await self.showcase.build_items(
+            project_id=project.id,
+            brand_name=project.brand_name,
+            brand_names=[project.brand_name, *[c.brand_name for c in project.competitors]],
+            product_names=names,
+            voc_sources=[s for s in sources if s.section_code == SectionCode.CONSUMER.value],
+        )
+        attach_product_showcase_asset(slide, items)
 
     @staticmethod
     def _build_evidence_context(

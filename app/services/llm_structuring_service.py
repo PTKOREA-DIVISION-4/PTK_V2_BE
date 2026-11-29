@@ -27,6 +27,7 @@ from app.services.deck_blueprint import (
     clean_slide_text,
     sanitize_slide_draft,
 )
+from app.services.product_showcase_service import ProductShowcaseService
 from app.services.deck_synthesizer import (
     SYNTHESIS_BATCH_SPECS,
     DeckSynthesizer,
@@ -51,7 +52,7 @@ class LlmStructuringService:
         self.fact_repo = FactItemRepository(session)
         self.slide_repo = SlideDraftRepository(session)
         self.claude = AnthropicClient()
-        self.synthesizer = DeckSynthesizer(self.claude)
+        self.synthesizer = DeckSynthesizer(self.claude, showcase=ProductShowcaseService(claude=self.claude))
 
     async def generate_slides(
         self,

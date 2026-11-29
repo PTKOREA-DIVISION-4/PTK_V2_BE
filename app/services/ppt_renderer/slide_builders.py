@@ -16,6 +16,7 @@ from app.models.collection import DataLabSeries
 from app.models.factbook import SlideDraft
 from app.models.project import Project
 from app.services.deck_blueprint import clean_slide_text, polish_korean_ppt_style, smart_truncate
+from app.services.localization import localize_system_tokens
 from app.services.ppt_renderer.chart_builder import (
     build_consumer_sentiment_chart,
     build_datalab_trend_chart,
@@ -105,6 +106,16 @@ def split_spec_points(text: str) -> list[str]:
     """Split a product spec cell ('A / B / C') into at most 3 trimmed points."""
     parts = [p.strip(" ·-•") for p in _SPEC_SPLIT_RE.split(text or "")]
     return [p for p in parts if p][:3]
+
+
+def showcase_item_for_row(items: list[dict[str, Any]], name: str, index: int) -> dict[str, Any]:
+    """PRODUCT_SHOWCASE 항목을 제품명(공백 무시)으로 찾고, 없으면 같은 행 번호(row)의 항목을 쓴다 (이름이 편집돼도 유지)."""
+    key = re.sub(r"\s+", "", name or "").lower()
+    valid = [it for it in items if isinstance(it, dict)]
+    for it in valid:
+        if key and re.sub(r"\s+", "", str(it.get("name") or "")).lower() == key:
+            return it
+    return next((it for it in valid if it.get("row") == index), {})
 
 
 def _case_board_has_content(asset: dict[str, Any]) -> bool:
@@ -349,7 +360,13 @@ class SlideBuilder:
         elif is_asis_tobe:
             self._draw_asis_tobe(slide, draft.as_is_to_be_json or {}, top=body_top, height=6.84 - body_top)
         elif draft.slide_type == "OWN_NEW_PRODUCTS" and draft.table_json:
-            self._draw_product_showcase_cards(slide, draft.table_json, top=body_top, height=body_height)
+            showcase = next(
+                (a for a in (draft.visual_assets_json or []) if a.get("asset_type") == "PRODUCT_SHOWCASE"), None
+            )
+            self._draw_product_showcase_cards(
+                slide, draft.table_json, top=body_top, height=body_height,
+                showcase_items=list(((showcase or {}).get("metadata") or {}).get("items") or []),
+            )
         elif draft.slide_type == "OWN_CHANNELS" and draft.table_json:
             self._draw_channel_cards(slide, draft.table_json, top=body_top, height=body_height)
         elif draft.slide_type == "CONSUMER_TARGET" and draft.table_json:
@@ -2163,10 +2180,12 @@ class SlideBuilder:
         *,
         top: float,
         height: float,
+        showcase_items: list[dict[str, Any]] | None = None,
     ) -> None:
-        """1-2: one full-width row per product — name | spec list | target·launch, sized to its content.
+        """1-2: one full-width row per product — [image] name | spec list | target·launch | [reviews].
 
         제품 수와 상관없이 같은 행 레이아웃을 쓰고, 회색 스펙 박스를 장표 높이에 맞춰 늘리지 않는다 (#41).
+        제품 이미지·후기는 PRODUCT_SHOWCASE 에셋에 있을 때만 열을 만든다 (없으면 기존 3열).
         """
         raw_rows = [r for r in ((table_json or {}).get("rows") or []) if isinstance(r, list) and r]
         if not raw_rows:
@@ -2177,21 +2196,38 @@ class SlideBuilder:
             if len(r) > 1 and clean_slide_text(str(r[1] or "")).strip().lower() not in hollow_markers
         ]
         rows = (filtered_rows or raw_rows)[:4]
-        gap = 0.16
-        row_h = min(1.75, (height - gap * (len(rows) - 1)) / len(rows))
-        name_w, side_w = 3.15, 3.05
-        spec_x = 0.55 + name_w + 0.18
-        spec_w = 12.23 - name_w - side_w - 0.36
-        side_x = spec_x + spec_w + 0.18
 
         def _cell(row: list[Any], i: int) -> str:
+            # 'A / -' 처럼 일부만 빈 값인 칸은 빈 조각을 뗀다
             val = clean_slide_text(str(row[i])) if len(row) > i else ""
-            return "" if val.strip().lower() in hollow_markers else val
+            parts = [p.strip() for p in re.split(r"\s+/\s+", val)]
+            parts = [p for p in parts if p.lower() not in hollow_markers]
+            return " / ".join(parts)
+
+        extras = [showcase_item_for_row(showcase_items or [], _cell(r, 0), i) for i, r in enumerate(rows)]
+        any_image = any(e.get("local_path") and Path(str(e["local_path"])).exists() for e in extras)
+        any_review = any(e.get("reviews") for e in extras)
+
+        gap = 0.16
+        row_cap = 2.1 if (any_image or any_review) else 1.75
+        row_h = min(row_cap, (height - gap * (len(rows) - 1)) / len(rows))
+        img_size = min(row_h - 0.24, 1.6) if any_image else 0.0
+        img_x = 0.78
+        name_x = img_x + img_size + 0.16 if any_image else 0.78
+        name_w = 2.0 if any_image else 2.85
+        side_w = 2.2 if any_review else 3.05
+        review_w = 2.7 if any_review else 0.0
+        spec_x = name_x + name_w + 0.12
+        right_edge = 12.78 - 0.14
+        review_x = right_edge - review_w
+        side_x = (review_x - 0.14 - side_w) if any_review else (right_edge - side_w)
+        spec_w = side_x - 0.16 - spec_x
 
         for idx, row in enumerate(rows):
             ry = top + idx * (row_h + gap)
             is_primary = idx == 0
             accent = COLOR_ORANGE if is_primary else COLOR_BLACK
+            extra = extras[idx]
 
             card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.55), Inches(ry), Inches(12.23), Inches(row_h))
             card.adjustments[0] = 0.06
@@ -2205,8 +2241,24 @@ class SlideBuilder:
             bar.fill.fore_color.rgb = accent
             bar.line.fill.background()
 
+            # 제품 이미지 (있는 행만, 비율 유지)
+            if any_image:
+                frame = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE, Inches(img_x), Inches(ry + 0.12), Inches(img_size), Inches(img_size)
+                )
+                frame.adjustments[0] = 0.06
+                frame.fill.solid()
+                frame.fill.fore_color.rgb = COLOR_SURFACE
+                frame.line.fill.background()
+                path = extra.get("local_path")
+                if path:
+                    add_contained_image(
+                        slide, image_path=str(path), box_left=img_x + 0.06, box_top=ry + 0.18,
+                        box_width=img_size - 0.12, box_height=img_size - 0.12,
+                    )
+
             # 제품명
-            ntb = slide.shapes.add_textbox(Inches(0.78), Inches(ry + 0.12), Inches(name_w - 0.30), Inches(row_h - 0.24))
+            ntb = slide.shapes.add_textbox(Inches(name_x), Inches(ry + 0.12), Inches(name_w), Inches(row_h - 0.24))
             ntf = ntb.text_frame
             ntf.word_wrap = True
             ntf.margin_left = Inches(0.0)
@@ -2262,7 +2314,7 @@ class SlideBuilder:
             side_items = [(lbl, _cell(row, i)) for lbl, i in (("타깃·포지션", 2), ("출시 시기·가격대", 3))]
             side_items = [(lbl, val) for lbl, val in side_items if val]
             if side_items:
-                stb = slide.shapes.add_textbox(Inches(side_x), Inches(ry + 0.12), Inches(side_w - 0.18), Inches(row_h - 0.24))
+                stb = slide.shapes.add_textbox(Inches(side_x), Inches(ry + 0.12), Inches(side_w), Inches(row_h - 0.24))
                 ttf = stb.text_frame
                 ttf.word_wrap = True
                 ttf.margin_left = Inches(0.0)
@@ -2284,6 +2336,52 @@ class SlideBuilder:
                     vp.font.name = FONT_FAMILY
                     vp.font.size = Pt(10.5)
                     vp.font.color.rgb = COLOR_TEXT_MAIN
+
+            # 소비자 후기 (원문 인용 또는 출처가 있는 후기 요약)
+            reviews = [r for r in (extra.get("reviews") or []) if isinstance(r, dict) and r.get("text")][:2]
+            if any_review and reviews:
+                rbox = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE, Inches(review_x), Inches(ry + 0.12), Inches(review_w), Inches(row_h - 0.24)
+                )
+                rbox.adjustments[0] = 0.08
+                rbox.fill.solid()
+                rbox.fill.fore_color.rgb = COLOR_WHITE
+                rbox.line.color.rgb = COLOR_BORDER
+                rbox.line.width = Pt(0.75)
+                rtf = rbox.text_frame
+                rtf.word_wrap = True
+                rtf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                rtf.margin_left = Inches(0.14)
+                rtf.margin_right = Inches(0.10)
+                is_summary = all(r.get("kind") == "SUMMARY" for r in reviews)
+                rp0 = rtf.paragraphs[0]
+                rp0.text = "소비자 후기 요약" if is_summary else "소비자 후기"
+                rp0.font.name = FONT_FAMILY
+                rp0.font.size = Pt(9.5)
+                rp0.font.bold = True
+                rp0.font.color.rgb = COLOR_TEXT_MUTED
+                for rv in reviews:
+                    tone = str(rv.get("tone") or "")
+                    rp = rtf.add_paragraph()
+                    rp.space_before = Pt(4)
+                    mark = rp.add_run()
+                    mark.text = "＋ " if tone == "POSITIVE" else "－ " if tone == "NEGATIVE" else "· "
+                    mark.font.name = FONT_FAMILY
+                    mark.font.size = Pt(10)
+                    mark.font.bold = True
+                    mark.font.color.rgb = COLOR_GREEN if tone == "POSITIVE" else COLOR_RED if tone == "NEGATIVE" else COLOR_TEXT_MUTED
+                    body = rp.add_run()
+                    body.text = smart_truncate(clean_slide_text(str(rv["text"])), 52 if len(reviews) > 1 else 80)
+                    body.font.name = FONT_FAMILY
+                    body.font.size = Pt(10)
+                    body.font.color.rgb = COLOR_TEXT_MAIN
+                    src = str(rv.get("source_name") or "").strip()
+                    if src:
+                        srun = rp.add_run()
+                        srun.text = f"  {smart_truncate(localize_system_tokens(src), 18)}"
+                        srun.font.name = FONT_FAMILY
+                        srun.font.size = Pt(9)
+                        srun.font.color.rgb = COLOR_TEXT_MUTED
 
     def _draw_case_study_board(
         self,

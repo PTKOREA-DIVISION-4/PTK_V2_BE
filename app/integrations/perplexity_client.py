@@ -38,6 +38,7 @@ class PerplexityClient(BaseApiClient):
         query_prompt: str,
         recency_filter: str = "year",
         force_refresh: bool = False,
+        return_images: bool = False,
     ) -> dict[str, Any]:
         self._ensure_key()
         payload = {
@@ -56,6 +57,8 @@ class PerplexityClient(BaseApiClient):
             "temperature": 0.1,
             "search_recency_filter": recency_filter,
         }
+        if return_images:
+            payload["return_images"] = True
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -65,7 +68,12 @@ class PerplexityClient(BaseApiClient):
             "/chat/completions",
             headers=headers,
             json_body=payload,
-            cache_key_params={"topic": topic_title, "prompt": query_prompt, "recency": recency_filter},
+            cache_key_params={
+                "topic": topic_title,
+                "prompt": query_prompt,
+                "recency": recency_filter,
+                **({"images": True} if return_images else {}),
+            },
             force_refresh=force_refresh,
         )
         choices = raw.get("choices") or []
@@ -79,4 +87,5 @@ class PerplexityClient(BaseApiClient):
             "content": content,
             "citations": citations,
             "search_results": search_results,
+            "images": raw.get("images") or [],
         }
