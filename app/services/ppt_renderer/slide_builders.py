@@ -19,6 +19,7 @@ from app.services.deck_blueprint import clean_slide_text, polish_korean_ppt_styl
 from app.services.ppt_renderer.chart_builder import (
     build_consumer_sentiment_chart,
     build_datalab_trend_chart,
+    build_decoupling_dual_chart,
     build_horizontal_bar_chart,
     build_marketing_heatmap_chart,
     build_positioning_map_chart,
@@ -191,23 +192,52 @@ class SlideBuilder:
 
         kpis = list(draft.kpi_cards_json or [])
         bullets = list(draft.bullets_json or [])
+        raw_assets = list(draft.visual_assets_json or [])
+        reading_guide = ""
+        for ast in raw_assets:
+            if not isinstance(ast, dict):
+                continue
+            rg = str((ast.get("metadata") or {}).get("reading_guide") or "").strip()
+            if rg:
+                reading_guide = rg
+                break
+            if ast.get("asset_type") == "READING_GUIDE" and ast.get("caption"):
+                reading_guide = str(ast["caption"]).strip()
+                break
+        visual_assets = [
+            ast for ast in raw_assets
+            if isinstance(ast, dict) and ast.get("asset_type") != "READING_GUIDE"
+        ]
+
         sns_types = {"OWN_SNS_TOP5", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "COMPETITOR_SNS_TOP5"}
-        is_sns_top5 = draft.slide_type in sns_types and bool(draft.visual_assets_json)
+        is_sns_top5 = draft.slide_type in sns_types and bool(visual_assets)
         is_asis_tobe = draft.slide_type == "CONCLUSION_ASIS_TOBE" and bool(draft.as_is_to_be_json)
         is_appendix = draft.slide_type == "APPENDIX_SOURCES"
+        is_data_gap = draft.slide_type == "DATA_GAP"
         has_table = bool(draft.table_json)
-        has_visual = bool(draft.visual_assets_json)
-        is_table_only_with_bullets = (
-            has_table and not has_visual and not is_sns_top5 and not is_asis_tobe and bool(bullets)
-        )
+        has_visual = bool(visual_assets)
         body_top = 1.26
         if kpis and not is_sns_top5:
             self._draw_kpi_strip(slide, kpis, top=1.24, height=0.86)
             body_top = 2.22
+        if reading_guide and not is_sns_top5 and not is_asis_tobe:
+            self._draw_reading_guide_bar(slide, reading_guide, top=body_top)
+            body_top += 0.40
 
-        show_insight_strip = bool(bullets) and has_visual and not is_sns_top5 and not is_table_only_with_bullets
-        body_bottom = 5.44 if show_insight_strip else 6.84
-        body_height = max(2.2, body_bottom - body_top)
+        show_insight_strip = (
+            bool(bullets)
+            and not is_sns_top5
+            and not is_asis_tobe
+            and not is_appendix
+            and not is_data_gap
+        )
+        body_bottom = 5.42 if show_insight_strip else 6.84
+        body_height = max(2.0, body_bottom - body_top)
+
+        hashtag_asset = next(
+            (a for a in visual_assets if a.get("asset_type") == "HASHTAG_3WAY_COMPARISON"),
+            None,
+        )
 
         if is_sns_top5:
             insight_h = 1.32 if bullets else 0.0
@@ -216,33 +246,29 @@ class SlideBuilder:
             grid_top = body_top + (insight_h + 0.16 if bullets else 0.0)
             render_sns_top5_grid(
                 slide,
-                visual_assets=list(draft.visual_assets_json),
+                visual_assets=visual_assets,
                 top=grid_top,
                 height=max(2.6, 6.82 - grid_top),
                 icon_dir=None,
             )
         elif is_asis_tobe:
             self._draw_asis_tobe(slide, draft.as_is_to_be_json or {}, top=body_top, height=6.84 - body_top)
+        elif hashtag_asset is not None:
+            h_data = dict((hashtag_asset.get("metadata") or {}).get("hashtag_3way") or {})
+            self._draw_hashtag_3way_board(slide, h_data, top=body_top, height=body_height)
         elif draft.slide_type == "CONSUMER_VOC_VOICES" and draft.table_json:
             self._draw_voc_quote_cards(slide, draft.table_json, top=body_top, height=body_height)
-        elif draft.slide_type == "COMPETITOR_DETAIL" and draft.table_json and bullets:
-            self._draw_competitor_detail_cards(slide, draft.table_json, left=0.55, top=body_top, width=7.55, height=body_height)
-            self._draw_bullets_panel(slide, bullets, left=8.35, top=body_top, width=4.43, height=body_height)
-            self._draw_baseline_rule(slide, left=0.55, top=body_top + body_height, width=7.55)
-            self._draw_baseline_rule(slide, left=8.35, top=body_top + body_height, width=4.43)
-        elif is_table_only_with_bullets and draft.table_json:
-            self._draw_table(
-                slide,
-                draft.table_json,
-                left=0.55,
-                top=body_top,
-                width=7.55,
-                height=body_height,
-                allow_hyperlinks=is_appendix,
-            )
-            self._draw_bullets_panel(slide, bullets, left=8.35, top=body_top, width=4.43, height=body_height)
-            self._draw_baseline_rule(slide, left=0.55, top=body_top + body_height, width=7.55)
-            self._draw_baseline_rule(slide, left=8.35, top=body_top + body_height, width=4.43)
+        elif draft.slide_type == "CONSUMER_BRAND_COMPARE" and draft.table_json:
+            sent_chart = self._resolve_chart(draft, datalab_series=datalab_series)
+            if sent_chart and sent_chart.exists():
+                self._place_chart_frame(slide, sent_chart, left=0.55, top=body_top, width=4.65, height=body_height)
+                self._draw_brand_voc_cards(slide, draft.table_json, left=5.38, top=body_top, width=7.40, height=body_height)
+                self._draw_baseline_rule(slide, left=0.55, top=body_top + body_height, width=4.65)
+                self._draw_baseline_rule(slide, left=5.38, top=body_top + body_height, width=7.40)
+            else:
+                self._draw_brand_voc_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height)
+        elif draft.slide_type == "COMPETITOR_DETAIL" and draft.table_json:
+            self._draw_competitor_detail_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height)
         elif has_table or has_visual:
             self._draw_visual_and_table_body(
                 slide,
@@ -254,11 +280,11 @@ class SlideBuilder:
             )
         else:
             self._draw_bullets_panel(
-                slide, bullets, left=0.55, top=body_top, width=12.23, height=6.84 - body_top
+                slide, bullets, left=0.55, top=body_top, width=12.23, height=body_height
             )
 
-        if show_insight_strip and not is_asis_tobe:
-            self._draw_bottom_insight_strip(slide, bullets, top=5.54, height=1.30)
+        if show_insight_strip:
+            self._draw_bottom_insight_strip(slide, bullets, top=5.52, height=1.32)
 
         self._draw_footnote(slide, draft.footnote or "")
 
@@ -620,19 +646,31 @@ class SlideBuilder:
     ) -> Path | None:
         search_series = [s for s in datalab_series if s.metric_type == "SEARCH_TREND"]
         shopping_series = [s for s in datalab_series if s.metric_type == "SHOPPING_INSIGHT"]
-        assets = list(draft.visual_assets_json or [])
+        assets = [
+            a for a in (draft.visual_assets_json or [])
+            if isinstance(a, dict) and a.get("asset_type") != "READING_GUIDE"
+        ]
         if not assets:
             return None
         first = assets[0]
         asset_type = first.get("asset_type")
         meta = first.get("metadata") or {}
         sid = str(draft.id or f"s{draft.slide_order}")[:8]
-        if asset_type == "DATALAB_TREND_CHART" and search_series:
-            return build_datalab_trend_chart(
-                series_list=search_series,
-                output_path=self.work_dir / f"trend_{sid}.png",
-                title=str(first.get("title") or "검색 관심도 추이"),
-            )
+        if asset_type == "DATALAB_TREND_CHART":
+            decoupling = meta.get("decoupling") if isinstance(meta.get("decoupling"), dict) else None
+            if decoupling and decoupling.get("is_decoupled"):
+                dual_path = build_decoupling_dual_chart(
+                    decoupling=decoupling,
+                    output_path=self.work_dir / f"decouple_{sid}.png",
+                )
+                if dual_path is not None:
+                    return dual_path
+            if search_series:
+                return build_datalab_trend_chart(
+                    series_list=search_series,
+                    output_path=self.work_dir / f"trend_{sid}.png",
+                    title=str(first.get("title") or "검색 관심도 추이"),
+                )
         if asset_type == "DATALAB_SOS_BAR" and search_series:
             return build_share_of_search_chart(
                 series_list=search_series,
@@ -694,7 +732,17 @@ class SlideBuilder:
                 positive=int(meta.get("positive", 1)),
                 negative=int(meta.get("negative", 0)),
                 neutral=int(meta.get("neutral", 1)),
+                title=str(first.get("title") or "수집 VOC 감성 비율 (100% 누적)"),
                 output_path=self.work_dir / f"voc_{sid}.png",
+            )
+        if asset_type == "SENTIMENT_STACKED_BAR":
+            return build_consumer_sentiment_chart(
+                positive=0,
+                negative=0,
+                neutral=0,
+                brands=list(meta.get("brands") or []),
+                title=str(first.get("title") or "브랜드별 VOC 감성 비율 (100% 누적)"),
+                output_path=self.work_dir / f"voc_brand_{sid}.png",
             )
         if asset_type == "POSITIONING_MAP_2X2":
             points = list(meta.get("points") or [])
@@ -1000,13 +1048,13 @@ class SlideBuilder:
         top_line.fill.fore_color.rgb = COLOR_BORDER
         top_line.line.fill.background()
 
-        lbl_box = slide.shapes.add_textbox(Inches(0.55), Inches(top + 0.10), Inches(0.92), Inches(height - 0.14))
+        lbl_box = slide.shapes.add_textbox(Inches(0.55), Inches(top + 0.10), Inches(0.95), Inches(height - 0.14))
         ltf = lbl_box.text_frame
         ltf.word_wrap = True
         ltf.margin_left = Inches(0.0)
         ltf.margin_top = Inches(0.0)
         lp = ltf.paragraphs[0]
-        lp.text = "핵심\n인사이트"
+        lp.text = "관찰된\n특징"
         lp.font.name = FONT_FAMILY
         lp.font.size = TYPO_LABEL
         lp.font.bold = True
@@ -1016,23 +1064,52 @@ class SlideBuilder:
         col_total = 11.22
         col_gap = 0.24 if len(items) > 1 else 0.0
         col_w = (col_total - col_gap * max(0, len(items) - 1)) / len(items)
+        circled = ("①", "②", "③")
 
         for idx, b in enumerate(items):
             cx = col_start + idx * (col_w + col_gap)
-            box = slide.shapes.add_textbox(Inches(cx), Inches(top + 0.08), Inches(col_w), Inches(height - 0.12))
+            claim = smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 78)
+            is_bridge = str(b.get("source_name") or "") == "파트 연결 안내" or "PART " in claim
+            if is_bridge:
+                card_bg = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE,
+                    Inches(cx),
+                    Inches(top + 0.08),
+                    Inches(col_w),
+                    Inches(height - 0.14),
+                )
+                card_bg.adjustments[0] = 0.08
+                card_bg.fill.solid()
+                card_bg.fill.fore_color.rgb = COLOR_SURFACE
+                card_bg.line.color.rgb = COLOR_BORDER
+                card_bg.line.width = Pt(0.75)
+
+            box = slide.shapes.add_textbox(
+                Inches(cx + (0.10 if is_bridge else 0.0)),
+                Inches(top + 0.10),
+                Inches(col_w - (0.20 if is_bridge else 0.0)),
+                Inches(height - 0.18),
+            )
             tf = box.text_frame
             tf.word_wrap = True
             tf.margin_left = Inches(0.0)
             tf.margin_top = Inches(0.0)
             p = tf.paragraphs[0]
-            claim = smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 92)
-            p.text = f"{idx + 1}. {claim}"
-            p.font.name = FONT_FAMILY
-            p.font.size = Pt(10.5)
-            p.font.bold = True
-            p.font.color.rgb = COLOR_TEXT_MAIN
+            num_run = p.add_run()
+            num_run.text = f"{circled[idx] if idx < 3 else f'{idx+1}.'} "
+            num_run.font.name = FONT_FAMILY
+            num_run.font.size = Pt(10.5)
+            num_run.font.bold = True
+            num_run.font.color.rgb = COLOR_ORANGE
 
-            quote = smart_truncate(clean_slide_text(str(b.get("evidence_quote") or "")), 44)
+            txt_run = p.add_run()
+            txt_run.text = f"→ {claim}" if is_bridge else claim
+            txt_run.font.name = FONT_FAMILY
+            txt_run.font.size = Pt(10.0)
+            txt_run.font.bold = True
+            txt_run.font.color.rgb = COLOR_TEXT_MAIN
+
+            quote = smart_truncate(clean_slide_text(str(b.get("evidence_quote") or "")), 42)
             if quote and quote not in claim:
                 qp = tf.add_paragraph()
                 qp.space_before = Pt(3)
@@ -1125,23 +1202,48 @@ class SlideBuilder:
         pos_quotes: list[tuple[str, str]] = []
         neg_quotes: list[tuple[str, str]] = []
         col_indices = {str(h): idx for idx, h in enumerate(headers)}
-        sent_idx = next((idx for h, idx in col_indices.items() if "감성" in h or "긍/부정" in h or "유형" in h), -1)
-        src_idx = next((idx for h, idx in col_indices.items() if "채널" in h or "출처" in h or "키워드" in h), 0)
-        quote_idx = next((idx for h, idx in col_indices.items() if "발화" in h or "내용" in h or "요약" in h or "코멘트" in h), -1)
+        is_two_col_contrast = (
+            len(headers) == 2
+            and ("긍정" in headers[0] or "이유" in headers[0])
+            and ("부정" in headers[1] or "이탈" in headers[1] or "우려" in headers[1] or "허들" in headers[1])
+        )
 
-        for row in rows:
-            if not isinstance(row, list) or not row:
-                continue
-            sentiment = clean_slide_text(str(row[sent_idx])) if 0 <= sent_idx < len(row) else ""
-            source = clean_slide_text(str(row[src_idx])) if 0 <= src_idx < len(row) else ""
-            if 0 <= quote_idx < len(row):
-                quote = clean_slide_text(str(row[quote_idx]))
-            else:
-                quote = " · ".join(clean_slide_text(str(c)) for c in row if clean_slide_text(str(c)))
-            if not quote or quote == "-":
-                continue
-            target_list = neg_quotes if any(tok in sentiment for tok in ("부정", "불만", "우려", "이슈", "-")) else pos_quotes
-            target_list.append((source or "소비자 반응", polish_korean_ppt_style(quote)))
+        def _extract_src_quote(raw_text: str, default_src: str) -> tuple[str, str]:
+            cleaned = clean_slide_text(raw_text)
+            m = re.match(r"^\[([^\]]{1,24})\]\s*(.+)$", cleaned)
+            if m:
+                return m.group(1).strip(), polish_korean_ppt_style(m.group(2).strip())
+            return default_src, polish_korean_ppt_style(cleaned)
+
+        if is_two_col_contrast:
+            for row in rows:
+                if not isinstance(row, list) or len(row) < 2:
+                    continue
+                raw_p = clean_slide_text(str(row[0] or ""))
+                raw_n = clean_slide_text(str(row[1] or ""))
+                if raw_p and raw_p != "-" and "추가 긍정 원문" not in raw_p:
+                    pos_quotes.append(_extract_src_quote(raw_p, "긍정 실사용"))
+                if raw_n and raw_n != "-" and "보완 수집 필요" not in raw_n:
+                    neg_quotes.append(_extract_src_quote(raw_n, "부정·우려"))
+        else:
+            sent_idx = next((idx for h, idx in col_indices.items() if "감성" in h or "긍/부정" in h or "유형" in h or "구분" in h), -1)
+            src_idx = next((idx for h, idx in col_indices.items() if "채널" in h or "출처" in h or "키워드" in h), 0)
+            quote_idx = next((idx for h, idx in col_indices.items() if "발화" in h or "내용" in h or "요약" in h or "코멘트" in h), -1)
+
+            for row in rows:
+                if not isinstance(row, list) or not row:
+                    continue
+                sentiment = clean_slide_text(str(row[sent_idx])) if 0 <= sent_idx < len(row) else ""
+                source = clean_slide_text(str(row[src_idx])) if 0 <= src_idx < len(row) else ""
+                if 0 <= quote_idx < len(row):
+                    quote = clean_slide_text(str(row[quote_idx]))
+                else:
+                    quote = " · ".join(clean_slide_text(str(c)) for c in row if clean_slide_text(str(c)))
+                if not quote or quote == "-":
+                    continue
+                target_list = neg_quotes if any(tok in sentiment for tok in ("부정", "불만", "우려", "이슈", "허들", "-")) else pos_quotes
+                src_out, q_out = _extract_src_quote(quote, source or "소비자 반응")
+                target_list.append((src_out, q_out))
 
         if not pos_quotes and not neg_quotes:
             return
@@ -1322,6 +1424,264 @@ class SlideBuilder:
                 p_item.font.name = FONT_FAMILY
                 p_item.font.size = TYPO_TABLE_CELL
                 p_item.font.color.rgb = COLOR_TEXT_SUB
+
+    @staticmethod
+    def _draw_reading_guide_bar(slide: Slide, guide_text: str, *, top: float) -> None:
+        bar = slide.shapes.add_shape(
+            MSO_SHAPE.RECTANGLE,
+            Inches(0.55),
+            Inches(top),
+            Inches(12.23),
+            Inches(0.34),
+        )
+        bar.fill.solid()
+        bar.fill.fore_color.rgb = COLOR_SURFACE
+        bar.line.color.rgb = COLOR_BORDER
+        bar.line.width = Pt(0.5)
+
+        accent = slide.shapes.add_shape(
+            MSO_SHAPE.RECTANGLE,
+            Inches(0.55),
+            Inches(top),
+            Inches(0.06),
+            Inches(0.34),
+        )
+        accent.fill.solid()
+        accent.fill.fore_color.rgb = COLOR_BLACK
+        accent.line.fill.background()
+
+        tb = slide.shapes.add_textbox(Inches(0.68), Inches(top + 0.03), Inches(12.0), Inches(0.28))
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        tf.margin_left = Inches(0.0)
+        tf.margin_top = Inches(0.0)
+        p = tf.paragraphs[0]
+        r1 = p.add_run()
+        r1.text = "읽는 법 | "
+        r1.font.name = FONT_FAMILY
+        r1.font.size = Pt(9.5)
+        r1.font.bold = True
+        r1.font.color.rgb = COLOR_ORANGE
+
+        r2 = p.add_run()
+        r2.text = smart_truncate(clean_slide_text(guide_text), 110)
+        r2.font.name = FONT_FAMILY
+        r2.font.size = Pt(9.5)
+        r2.font.color.rgb = COLOR_TEXT_SUB
+
+    @staticmethod
+    def _draw_brand_voc_cards(
+        slide: Slide,
+        table_json: dict[str, Any] | None,
+        *,
+        left: float,
+        top: float,
+        width: float,
+        height: float,
+    ) -> None:
+        rows = list((table_json or {}).get("rows") or [])
+        if not rows:
+            return
+        shown = rows[:4]
+        cols = 2 if len(shown) >= 2 else 1
+        num_row_slots = (len(shown) + cols - 1) // cols
+        col_gap = 0.16 if cols == 2 else 0.0
+        row_gap = 0.14
+        card_w = (width - col_gap * (cols - 1)) / cols
+        card_h = max(0.95, (height - row_gap * max(0, num_row_slots - 1)) / max(1, num_row_slots))
+
+        for idx, row in enumerate(shown):
+            if not isinstance(row, list) or not row:
+                continue
+            r_idx = idx // cols
+            c_idx = idx % cols
+            cx = left + c_idx * (card_w + col_gap)
+            cy = top + r_idx * (card_h + row_gap)
+
+            card = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(cx),
+                Inches(cy),
+                Inches(card_w),
+                Inches(card_h),
+            )
+            card.adjustments[0] = 0.04
+            card.fill.solid()
+            card.fill.fore_color.rgb = COLOR_SURFACE if idx == 0 else COLOR_WHITE
+            card.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
+            card.line.width = Pt(1.25 if idx == 0 else 0.75)
+
+            brand_name = clean_slide_text(str(row[0] if len(row) > 0 else "-"))
+            pos_txt = clean_slide_text(str(row[1] if len(row) > 1 else "-"))
+            neg_txt = clean_slide_text(str(row[2] if len(row) > 2 else "-"))
+            note_txt = clean_slide_text(str(row[3] if len(row) > 3 else "-"))
+
+            hdr = slide.shapes.add_textbox(Inches(cx + 0.14), Inches(cy + 0.08), Inches(card_w - 0.28), Inches(0.28))
+            hp = hdr.text_frame.paragraphs[0]
+            hp.text = smart_truncate(brand_name, 26)
+            hp.font.name = FONT_FAMILY
+            hp.font.size = TYPO_PANEL_TITLE
+            hp.font.bold = True
+            hp.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BLACK
+
+            chip_w = (card_w - 0.36) / 2.0
+            chip_y = cy + 0.40
+            chip_h = max(0.36, min(0.54, (card_h - 0.80)))
+            for chip_idx, (prefix, txt, tint, accent) in enumerate(
+                [
+                    ("긍정", pos_txt, RGBColor(0xF2, 0xFB, 0xF6), COLOR_GREEN),
+                    ("우려", neg_txt, RGBColor(0xFD, 0xF3, 0xF3), COLOR_RED),
+                ]
+            ):
+                chip_x = cx + 0.14 + chip_idx * (chip_w + 0.08)
+                chip = slide.shapes.add_shape(
+                    MSO_SHAPE.ROUNDED_RECTANGLE,
+                    Inches(chip_x),
+                    Inches(chip_y),
+                    Inches(chip_w),
+                    Inches(chip_h),
+                )
+                chip.adjustments[0] = 0.08
+                chip.fill.solid()
+                chip.fill.fore_color.rgb = tint
+                chip.line.color.rgb = accent
+                chip.line.width = Pt(0.5)
+                ctf = chip.text_frame
+                ctf.word_wrap = True
+                ctf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                cp = ctf.paragraphs[0]
+                cp.text = f"{prefix}: {smart_truncate(txt, 28)}"
+                cp.font.name = FONT_FAMILY
+                cp.font.size = Pt(9.0)
+                cp.font.bold = True
+                cp.font.color.rgb = accent
+
+            if note_txt and note_txt != "-":
+                ntb = slide.shapes.add_textbox(
+                    Inches(cx + 0.14),
+                    Inches(chip_y + chip_h + 0.06),
+                    Inches(card_w - 0.28),
+                    Inches(max(0.22, card_h - (chip_h + 0.50))),
+                )
+                ntf = ntb.text_frame
+                ntf.word_wrap = True
+                np = ntf.paragraphs[0]
+                np.text = smart_truncate(note_txt, 46)
+                np.font.name = FONT_FAMILY
+                np.font.size = Pt(9.2)
+                np.font.color.rgb = COLOR_TEXT_SUB
+
+    @staticmethod
+    def _draw_hashtag_3way_board(
+        slide: Slide,
+        hashtag_3way: dict[str, Any],
+        *,
+        top: float,
+        height: float,
+    ) -> None:
+        columns = [
+            ("① 자사 브랜드 태그", list(hashtag_3way.get("own_tags") or []), COLOR_ORANGE, RGBColor(0xFF, 0xF4, 0xEE)),
+            ("② 경쟁사 태그", list(hashtag_3way.get("competitor_tags") or []), COLOR_BLACK, COLOR_SURFACE),
+            ("③ 행동·포맷 트렌드 태그", list(hashtag_3way.get("behavior_trend_tags") or []), COLOR_GREEN, RGBColor(0xF2, 0xFB, 0xF6)),
+        ]
+        gap = 0.22
+        col_w = (12.23 - gap * 2) / 3.0
+        banner_h = 0.44
+        col_h = max(1.6, height - banner_h - 0.14)
+
+        for idx, (col_title, tags, accent, tint) in enumerate(columns):
+            cx = 0.55 + idx * (col_w + gap)
+            hdr = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(cx),
+                Inches(top),
+                Inches(col_w),
+                Inches(0.38),
+            )
+            hdr.adjustments[0] = 0.08
+            hdr.fill.solid()
+            hdr.fill.fore_color.rgb = tint
+            hdr.line.color.rgb = accent
+            hdr.line.width = Pt(1.0)
+            htf = hdr.text_frame
+            htf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            hp = htf.paragraphs[0]
+            hp.text = f"  {col_title}"
+            hp.font.name = FONT_FAMILY
+            hp.font.size = TYPO_PANEL_TITLE
+            hp.font.bold = True
+            hp.font.color.rgb = accent
+
+            body = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(cx),
+                Inches(top + 0.44),
+                Inches(col_w),
+                Inches(max(0.9, col_h - 0.44)),
+            )
+            body.adjustments[0] = 0.04
+            body.fill.solid()
+            body.fill.fore_color.rgb = COLOR_WHITE
+            body.line.color.rgb = COLOR_BORDER
+            body.line.width = Pt(0.75)
+
+            tb = slide.shapes.add_textbox(
+                Inches(cx + 0.14),
+                Inches(top + 0.52),
+                Inches(col_w - 0.28),
+                Inches(max(0.7, col_h - 0.58)),
+            )
+            tf = tb.text_frame
+            tf.word_wrap = True
+            if not tags:
+                p0 = tf.paragraphs[0]
+                p0.text = "수집 표본 내 해당 해시태그 부족"
+                p0.font.name = FONT_FAMILY
+                p0.font.size = TYPO_BODY
+                p0.font.color.rgb = COLOR_TEXT_MUTED
+            else:
+                for t_idx, item in enumerate(tags[:6]):
+                    p = tf.paragraphs[0] if t_idx == 0 else tf.add_paragraph()
+                    p.space_before = Pt(0 if t_idx == 0 else 5)
+                    tag_lbl = str(item.get("tag") or "")
+                    cnt = int(item.get("count") or 0)
+                    share = float(item.get("share_pct") or 0.0)
+                    p.text = f"{t_idx + 1}. {smart_truncate(tag_lbl, 20)}   ({cnt}건 · {share:.1f}%)"
+                    p.font.name = FONT_FAMILY
+                    p.font.size = TYPO_BODY
+                    p.font.bold = t_idx == 0
+                    p.font.color.rgb = accent if t_idx == 0 else COLOR_TEXT_MAIN
+
+        align_pct = float(hashtag_3way.get("owned_format_alignment_pct") or 0.0)
+        diag = str(hashtag_3way.get("format_gap_diagnosis") or "행동 트렌드 대비 자사 포맷 점검 필요")
+        banner = slide.shapes.add_shape(
+            MSO_SHAPE.ROUNDED_RECTANGLE,
+            Inches(0.55),
+            Inches(top + col_h + 0.10),
+            Inches(12.23),
+            Inches(banner_h),
+        )
+        banner.adjustments[0] = 0.08
+        banner.fill.solid()
+        banner.fill.fore_color.rgb = COLOR_SURFACE
+        banner.line.color.rgb = COLOR_BORDER
+        btf = banner.text_frame
+        btf.word_wrap = True
+        btf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        bp = btf.paragraphs[0]
+        r_lbl = bp.add_run()
+        r_lbl.text = f"  자사 채널 포맷 일치율 {align_pct:.1f}%  |  "
+        r_lbl.font.name = FONT_FAMILY
+        r_lbl.font.size = TYPO_PANEL_TITLE
+        r_lbl.font.bold = True
+        r_lbl.font.color.rgb = COLOR_ORANGE
+
+        r_diag = bp.add_run()
+        r_diag.text = smart_truncate(diag, 88)
+        r_diag.font.name = FONT_FAMILY
+        r_diag.font.size = TYPO_BODY
+        r_diag.font.color.rgb = COLOR_TEXT_MAIN
 
     @staticmethod
     def _draw_footnote(slide: Slide, footnote: str) -> None:
