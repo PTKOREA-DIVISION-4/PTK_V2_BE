@@ -16,6 +16,107 @@ def _extract_year_month(raw: Any) -> str | None:
     return None
 
 
+PR_BOILERPLATE_SIGNALS = ("밝혔다", "출시한다고", "선보인다", "진행한다", "관계자는", "보도자료")
+EDITORIAL_SIGNALS = ("분석", "취재", "르포", "인터뷰", "비교", "트렌드", "현장")
+
+
+def _tokenize_press_title(title: str) -> set[str]:
+    stripped = re.sub(r"\[[^\]]*\]", " ", title or "")
+    stripped = re.sub(r"[^0-9A-Za-z가-힣\s]", " ", stripped)
+    return {tok.lower() for tok in stripped.split() if len(tok) >= 2}
+
+
+def cluster_press_releases(
+    press_items: list[Any],
+    *,
+    similarity_threshold: float = 0.45,
+) -> dict[str, Any]:
+    """Group syndicated press-release reprints into unique issue clusters and score PR quality."""
+    if not press_items:
+        return {
+            "unique_issue_count": 0,
+            "syndicated_article_count": 0,
+            "pr_release_ratio_pct": 0.0,
+            "editorial_ratio_pct": 0.0,
+            "top_clusters": [],
+        }
+
+    clusters: list[dict[str, Any]] = []
+    for item in press_items:
+        title = str(getattr(item, "title", "") or "")
+        content = str(getattr(item, "content", "") or "")
+        meta = getattr(item, "metadata_json", None) or {}
+        brand = str(meta.get("brand_name") or "-").strip() or "-"
+        tokens = _tokenize_press_title(title)
+        norm_title = " ".join(sorted(tokens))
+
+        matched_cluster: dict[str, Any] | None = None
+        for cl in clusters:
+            cl_tokens = cl["tokens"]
+            if norm_title and cl["norm_title"] and (
+                norm_title in cl["norm_title"] or cl["norm_title"] in norm_title
+            ):
+                matched_cluster = cl
+                break
+            if tokens and cl_tokens:
+                union = tokens | cl_tokens
+                jaccard = len(tokens & cl_tokens) / max(1, len(union))
+                if jaccard >= similarity_threshold:
+                    matched_cluster = cl
+                    break
+
+        if matched_cluster is None:
+            clusters.append(
+                {
+                    "representative_title": title.strip()[:72],
+                    "tokens": set(tokens),
+                    "norm_title": norm_title,
+                    "brand": brand,
+                    "items": [(title, content)],
+                }
+            )
+        else:
+            matched_cluster["items"].append((title, content))
+
+    syndicated_article_count = 0
+    pr_article_count = 0
+    editorial_article_count = 0
+    top_clusters: list[dict[str, Any]] = []
+
+    for cl in clusters:
+        outlet_count = len(cl["items"])
+        blob = " ".join(f"{t} {c}" for t, c in cl["items"])
+        is_editorial_hint = any(sig in blob for sig in EDITORIAL_SIGNALS)
+        is_pr_hint = any(sig in blob for sig in PR_BOILERPLATE_SIGNALS)
+        is_syndicated = bool(outlet_count >= 2 or (is_pr_hint and not is_editorial_hint))
+
+        if outlet_count >= 2:
+            syndicated_article_count += outlet_count
+        if is_syndicated:
+            pr_article_count += outlet_count
+        else:
+            editorial_article_count += outlet_count
+
+        top_clusters.append(
+            {
+                "representative_title": cl["representative_title"],
+                "outlet_count": outlet_count,
+                "brand": cl["brand"],
+                "is_syndicated": is_syndicated,
+            }
+        )
+
+    total = len(press_items)
+    top_clusters.sort(key=lambda c: (-c["outlet_count"], c["representative_title"]))
+    return {
+        "unique_issue_count": len(clusters),
+        "syndicated_article_count": syndicated_article_count,
+        "pr_release_ratio_pct": round((pr_article_count / total) * 100.0, 1),
+        "editorial_ratio_pct": round((editorial_article_count / total) * 100.0, 1),
+        "top_clusters": top_clusters[:5],
+    }
+
+
 _NOISE_AWARD_TOKENS = ("수상", "어워드", "대행사", "대상 선정", "소비자만족지수", "올해의 브랜드 대상")
 
 
@@ -113,10 +214,16 @@ class PressMetricsService:
             ]
             for it in press_items[:8]
         ]
+        clustering = cluster_press_releases(press_items)
         return {
             "total_articles": len(press_items),
             "monthly_items": [{"label": m, "value": c, "highlight": False} for m, c in sorted_months],
             "topic_items": [{"label": t, "value": c, "highlight": i == 0} for i, (t, c) in enumerate(sorted_topics)],
             "brand_items": brand_items,
             "sample_rows": sample_rows,
+            "unique_issue_count": clustering["unique_issue_count"],
+            "syndicated_article_count": clustering["syndicated_article_count"],
+            "pr_release_ratio_pct": clustering["pr_release_ratio_pct"],
+            "editorial_ratio_pct": clustering["editorial_ratio_pct"],
+            "top_clusters": clustering["top_clusters"],
         }

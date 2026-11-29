@@ -104,3 +104,92 @@ class DataLabMetricsService:
                 )
             )
         return entities
+
+    @staticmethod
+    def detect_macro_own_decoupling(datalab_series: list[DataLabSeries]) -> dict[str, Any]:
+        """Detect divergence between category/macro demand direction and own-brand momentum."""
+        pool = [s for s in datalab_series if s.metric_type == "SEARCH_TREND"]
+        if not pool:
+            pool = [s for s in datalab_series if s.metric_type == "SHOPPING_INSIGHT"]
+
+        own_series = next((s for s in pool if s.owner_type == "OWN"), None)
+        macro_series = next((s for s in pool if s.owner_type == "INDUSTRY"), None)
+        non_own = [s for s in pool if s.owner_type != "OWN"]
+
+        if own_series is None or (macro_series is None and not non_own):
+            return {
+                "is_decoupled": False,
+                "macro_label": "카테고리 평균",
+                "macro_growth_pct": 0.0,
+                "own_label": own_series.group_label if own_series else "자사",
+                "own_growth_pct": round(float(own_series.growth_rate_pct), 1) if own_series else 0.0,
+                "gap_pct": 0.0,
+                "macro_points": [],
+                "own_points": list(own_series.points_json or []) if own_series else [],
+                "headline_hint": "거시 수요와 자사 검색 추이의 비교 표본 부족",
+            }
+
+        if macro_series is not None:
+            macro_label = macro_series.group_label
+            macro_growth_pct = round(float(macro_series.growth_rate_pct or 0.0), 1)
+            macro_points = [
+                {"period": str(pt.get("period", "")), "ratio": round(float(pt.get("ratio", 0.0)), 2)}
+                for pt in (macro_series.points_json or [])
+                if isinstance(pt, dict)
+            ]
+        else:
+            macro_label = "카테고리 전체 평균"
+            macro_growth_pct = round(
+                sum(float(s.growth_rate_pct or 0.0) for s in non_own) / len(non_own), 1
+            )
+            by_period: dict[str, list[float]] = {}
+            for s in non_own:
+                for pt in (s.points_json or []):
+                    if isinstance(pt, dict) and pt.get("period"):
+                        by_period.setdefault(str(pt["period"]), []).append(float(pt.get("ratio", 0.0)))
+            macro_points = [
+                {"period": p, "ratio": round(sum(vals) / len(vals), 2)}
+                for p, vals in sorted(by_period.items(), key=lambda x: x[0])
+            ]
+
+        own_growth_pct = round(float(own_series.growth_rate_pct or 0.0), 1)
+        gap_pct = round(own_growth_pct - macro_growth_pct, 1)
+        is_decoupled = bool(
+            (macro_growth_pct > 2.0 and own_growth_pct < -2.0)
+            or (macro_growth_pct < -2.0 and own_growth_pct > 2.0)
+            or abs(gap_pct) >= 12.0
+        )
+
+        own_points = [
+            {"period": str(pt.get("period", "")), "ratio": round(float(pt.get("ratio", 0.0)), 2)}
+            for pt in (own_series.points_json or [])
+            if isinstance(pt, dict)
+        ]
+
+        if is_decoupled and gap_pct < 0:
+            headline_hint = (
+                f"거시 수요({macro_label} {macro_growth_pct:+.1f}%) 대비 자사({own_growth_pct:+.1f}%) "
+                f"역행 디커플링({gap_pct:+.1f}%p) 발생 — 시장 확대 수혜 이탈 점검 필요"
+            )
+        elif is_decoupled and gap_pct > 0:
+            headline_hint = (
+                f"거시 정체·하락({macro_label} {macro_growth_pct:+.1f}%) 속 자사({own_growth_pct:+.1f}%) "
+                f"역주행 성장({gap_pct:+.1f}%p) 기록"
+            )
+        else:
+            headline_hint = (
+                f"{macro_label}({macro_growth_pct:+.1f}%)와 자사({own_growth_pct:+.1f}%) "
+                f"동조 흐름(격차 {gap_pct:+.1f}%p)"
+            )
+
+        return {
+            "is_decoupled": is_decoupled,
+            "macro_label": macro_label,
+            "macro_growth_pct": macro_growth_pct,
+            "own_label": own_series.group_label,
+            "own_growth_pct": own_growth_pct,
+            "gap_pct": gap_pct,
+            "macro_points": macro_points,
+            "own_points": own_points,
+            "headline_hint": headline_hint,
+        }

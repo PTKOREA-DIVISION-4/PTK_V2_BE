@@ -94,18 +94,21 @@ def build_perplexity_queries(project: Project) -> list[ResearchQuerySpec]:
         [
             ResearchQuerySpec(
                 section_code=SectionCode.CONSUMER.value,
-                title=f"{brand} {product} 핵심 타깃·구매 기준(KBF) 및 선택/이탈 요인",
+                title=f"{brand} {product} 핵심 타깃·사용 장면별 제약 및 선택/이탈 요인",
                 prompt=(
-                    f"한국 '{product}' 시장의 핵심 타깃 세그먼트(연령·구매 목적·이용 상황별 요구 스펙), "
-                    f"소비자가 '{brand}'를 선택하는 이유(KBF) vs 경쟁사로 이탈하거나 구매를 망설이는 불만/허들 요인(가격·무게·디자인·소재·AS·보증 등)을 출처 URL과 함께 정리해줘."
+                    f"한국 '{product}' 시장의 핵심 타깃을 단순 인구통계가 아니라 구체적 '사용 장면(Usage Scenario)'별로 나누고, "
+                    "각 장면에서 요구되는 물리적·규정 제약 조건(규격·무게·용량·성분·사용 시간/보관 기준 등)과 "
+                    "특정 기능 선택 시 발생하는 득과 실(Trade-off: 얻는 효익 vs 포기해야 하는 단점), "
+                    f"그리고 소비자가 '{brand}'를 선택하는 KBF vs 경쟁사 이탈·허들 요인을 출처 URL과 함께 정리해줘."
                 ),
             ),
             ResearchQuerySpec(
                 section_code=SectionCode.CONSUMER.value,
-                title=f"{industry}({product}) 소셜·소비 트렌드·주요 해시태그 및 고성과 콘텐츠 포맷",
+                title=f"{industry}({product}) 해시태그 3갈래 비교·소셜 트렌드 및 고성과 콘텐츠 포맷",
                 prompt=(
-                    f"{period} 기준 한국 '{industry}'·'{product}' 시장의 소비 트렌드(가성비 vs 프리미엄 양극화, 경량화/기능성, 실사용 검증 등), "
-                    "인스타그램/유튜브/커뮤니티에서 주목받는 콘텐츠 포맷(하울·언박싱·내구성 테스트·스타일링 등)과 주요 검색 키워드 특성을 출처 URL과 함께 정리해줘."
+                    f"{period} 기준 한국 '{industry}'·'{product}' 시장의 해시태그를 3갈래(자사 브랜드 태그 vs 경쟁사 태그 vs 소비자 행동·상황 태그)로 구분해 비교하고, "
+                    "단순 제품 추천형 대비 실사용 장면형 숏폼(언박싱·사용 노하우·내구성 테스트 등)의 콘텐츠 포맷 이동 추이와 "
+                    "가성비·프리미엄 소비 양극화 신호를 출처 URL과 함께 정리해줘."
                 ),
             ),
             ResearchQuerySpec(

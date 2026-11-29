@@ -264,6 +264,8 @@ def build_deterministic_deck(
         sources=sources,
         facts_by_sec=facts_by_sec,
         start_order=order,
+        own_sns=own_sns,
+        comp_sns=comp_sns,
     )
     slides.extend(cons_slides)
 
