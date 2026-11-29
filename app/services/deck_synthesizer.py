@@ -14,7 +14,10 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import Project
 from app.schemas.common import SectionCode, SummarySplitMode
+from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.deck_sections import drop_mostly_empty_columns
+from app.services.press_metrics_service import PressMetricsService
+from app.services.sns_ranking_service import SnsRankingService
 from app.services.deck_blueprint import (
     attach_verified_source_urls,
     build_deterministic_deck,
@@ -34,7 +37,10 @@ PPT_STYLE_PROMPT_RULES = (
     "3) 글자 수 하드 리밋 (말줄임표 '…' 원천 차단): headcopy 44자 이내, bullet claim 45자 이내(핵심 제목 22자 + 부연 23자 형태 권장), 표 셀 32자 이내 완결 어구로 작성.\n"
     "4) 핵심 결론(So What) 압축: 표·차트가 있는 장표는 이미 표에 나온 숫자를 하단 bullet에서 단순 반복하지 말고, '그래서 무엇을 의미하는가(So What)' 핵심 시사점 2개만 압축 작성.\n"
     "5) 노이즈 필터링 & 결측 표기: 브랜드·카테고리 핵심과 무관한 대행사 수상·단순 언급 뉴스/게시물은 인용 제외. 확인 불가 수치는 창작 금지, 표 셀은 '-'만 표기.\n"
-    "6) 소수점 통일 & 포맷: 모든 '%' 수치는 소수점 1자리(예: 11.9%)로 통일. 마크다운(**), 각주([1]), 큰따옴표 대신 작은따옴표(')만 사용, 음수 '-' 유지."
+    "6) 소수점 통일 & 포맷: 모든 '%' 수치는 소수점 1자리(예: 11.9%)로 통일. 마크다운(**), 각주([1]), 큰따옴표 대신 작은따옴표(')만 사용, 음수 '-' 유지.\n"
+    "7) 지표 착시·비율 진단: 조회수가 높더라도 좋아요+댓글 참여율(ER)이 0.1% 미만이면 유료 광고·부스팅 노출 비중 높음으로 판별하며 팔로워 대비 조회 배수·협업 편중도를 함께 짚어줌.\n"
+    "8) 장표 간 내비게이션 브릿지: 후속 파트가 이어지는 핵심 슬라이드(자사/시장/경쟁 6분류/트렌드)의 마지막 3번째 인사이트 슬롯에는 '상세 경쟁 비교는 PART 3에서 확인' 등 다음 파트 연결 문구 포함.\n"
+    "9) 읽는 법(reading_guide) 생성: 비교 기준·집계 주의점이 필요한 장표(가격·히트맵·보도 클러스터링·수요 비교)는 'reading_guide'(<=60자) 필드로 집계 기준 안내를 반환."
 )
 
 SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
@@ -494,6 +500,41 @@ class DeckSynthesizer:
             }
             for p in sns_posts[:16]
         ]
+        own_posts = [p for p in sns_posts if p.owner_type == "OWN"]
+        comp_posts = [p for p in sns_posts if p.owner_type == "COMPETITOR"]
+        ig_followers = max(
+            (int((s.metadata_json or {}).get("followers") or 0) for s in sources if (s.metadata_json or {}).get("is_account_profile") and (s.metadata_json or {}).get("owner_type") == "OWN" and str((s.metadata_json or {}).get("platform") or "").upper() == "INSTAGRAM"),
+            default=0,
+        ) or None
+        yt_followers = max(
+            (int((s.metadata_json or {}).get("followers") or 0) for s in sources if (s.metadata_json or {}).get("is_account_profile") and (s.metadata_json or {}).get("owner_type") == "OWN" and str((s.metadata_json or {}).get("platform") or "").upper() == "YOUTUBE"),
+            default=0,
+        ) or None
+
+        sns_anomalies = {
+            "instagram": SnsRankingService.analyze_sns_anomalies(
+                [p for p in own_posts if p.platform.upper() == "INSTAGRAM"],
+                follower_count=ig_followers,
+            ),
+            "youtube": SnsRankingService.analyze_sns_anomalies(
+                [p for p in own_posts if p.platform.upper() == "YOUTUBE"],
+                follower_count=yt_followers,
+            ),
+        }
+        press_clustering = PressMetricsService.summarize_press(
+            sources=sources,
+            brand_names=[project.brand_name, *[c.brand_name for c in project.competitors[:3]]],
+        )
+        macro_own_decoupling = DataLabMetricsService.detect_macro_own_decoupling(datalab_series)
+        hashtag_3way = SnsRankingService.analyze_three_way_hashtags(
+            own_posts=own_posts,
+            comp_posts=comp_posts,
+            sources=sources,
+            brand_name=project.brand_name,
+            competitor_names=[c.brand_name for c in project.competitors],
+            product_name=project.product_name,
+        )
+
         return {
             "target": f"{project.brand_name} / {project.product_name} ({project.industry_category})",
             "period": f"{project.period_start}~{project.period_end}",
@@ -504,6 +545,24 @@ class DeckSynthesizer:
             "sns_profiles": sns_profiles,
             "sns_posts": sns_items,
             "consumer_voc": voc_items,
+            "sns_anomalies": sns_anomalies,
+            "press_clustering": {
+                "total_articles": press_clustering["total_articles"],
+                "unique_issue_count": press_clustering["unique_issue_count"],
+                "syndicated_article_count": press_clustering["syndicated_article_count"],
+                "pr_release_ratio_pct": press_clustering["pr_release_ratio_pct"],
+                "editorial_ratio_pct": press_clustering["editorial_ratio_pct"],
+                "top_clusters": press_clustering["top_clusters"],
+            },
+            "macro_own_decoupling": {
+                "is_decoupled": macro_own_decoupling["is_decoupled"],
+                "macro_label": macro_own_decoupling["macro_label"],
+                "macro_growth_pct": macro_own_decoupling["macro_growth_pct"],
+                "own_growth_pct": macro_own_decoupling["own_growth_pct"],
+                "gap_pct": macro_own_decoupling["gap_pct"],
+                "headline_hint": macro_own_decoupling["headline_hint"],
+            },
+            "hashtag_3way": hashtag_3way,
         }
 
     async def _run_batch_overview_own_core(
@@ -514,6 +573,7 @@ class DeckSynthesizer:
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 자사·경쟁 리서치]\n{json.dumps(own_reports, ensure_ascii=False)}\n\n"
             f"[데이터랩]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
+            f"[거시 수요 vs 자사 디커플링 신호]\n{json.dumps(ctx.get('macro_own_decoupling', {}), ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 3개 자사 핵심 슬라이드 블록 JSON을 작성해줘.\n"
             "각 블록은 서로 다른 관점의 bullets 3개({claim, evidence_quote, source_name, source_url}) 포함.\n"
@@ -521,7 +581,7 @@ class DeckSynthesizer:
             "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개), table:{headers:['진단 영역','핵심 지표·현황','전략적 의미'], rows}, bullets(3개), footnote}\n"
             "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- own_products_price: {headcopy, table:{headers:['라인업 (규격·용도)','포지션·핵심 특징','정가 → 실판매가','할인율·성격'], rows(3~5행, 할인율 높은 순 또는 주력 순 정렬; '공식몰 행사 제품' 같은 무의미한 문구 금지)}, "
-            "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](표에 가격이 있으면 반드시 3~5개 모두 추출해 채울 것), bullets(3개), footnote}"
+            "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](표에 가격이 있으면 반드시 3~5개 모두 추출해 채울 것), reading_guide(가격 비교 기준 1줄 <=60자), bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -541,17 +601,19 @@ class DeckSynthesizer:
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']}\n\n"
             f"[자사 리서치]\n{json.dumps(own_reports, ensure_ascii=False)}\n\n"
             f"[SNS 계정/자사 게시물]\n{json.dumps({'profiles': ctx['sns_profiles'], 'posts': own_posts}, ensure_ascii=False)}\n\n"
-            f"[언론 보도 샘플]\n{json.dumps(ctx['news_items'][:10], ensure_ascii=False)}\n\n"
+            f"[SNS 참여율·착시 진단(ER/팔로워 배수/협업 비중)]\n{json.dumps(ctx.get('sns_anomalies', {}), ensure_ascii=False)}\n\n"
+            f"[언론 보도 클러스터링 & 샘플]\n{json.dumps({'clustering': ctx.get('press_clustering', {}), 'samples': ctx['news_items'][:10]}, ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 5개 자사 채널·PR 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
-            "특히 SNS TOP 5(own_instagram_top5, own_youtube_top5)는 단순 수치 나열이 아니라 "
-            "headcopy에 '왜 반응이 터졌는가' 핵심 결론 1줄(<=48자), bullets 3개에 [1) 바이럴 핵심 요인, 2) 고반응 포맷·소재 공통 패턴, 3) 자사 채널 적용 시사점]을 담아 작성.\n"
+            "특히 SNS TOP 5(own_instagram_top5, own_youtube_top5)는 단순 수치 나열이 아니라 참여율(ER%)·유료광고 착시 여부를 함께 해석해 "
+            "headcopy에 '왜 반응이 터졌는가 / 유료·협업 의존 실체' 핵심 결론 1줄(<=48자), bullets 3개에 [1) 바이럴/착시 원인, 2) 고반응 포맷·소재 패턴, 3) 자사 채널 적용 시사점] 작성.\n"
+            "own_press_analysis는 총 기사 건수(total_articles)와 동일 보도자료 클러스터링 고유 이슈 건수(unique_issue_count)를 반드시 구분해 PR 품질을 진단.\n"
             "반환 JSON 키:\n"
             "- own_channels: {headcopy, bullets(3개 — 공식 채널 팔로워·효율 진단), footnote}\n"
-            "- own_instagram_top5: {headcopy, bullets(3개 — 바이럴 원인·공통 패턴·적용 시사점), footnote}\n"
-            "- own_youtube_top5: {headcopy, bullets(3개 — 고조회 원인·영상 포맷 패턴·적용 시사점), footnote}\n"
+            "- own_instagram_top5: {headcopy, bullets(3개 — 바이럴·참여율 진단·패턴·시사점), footnote}\n"
+            "- own_youtube_top5: {headcopy, bullets(3개 — 고조회·참여율 진단·포맷 패턴·시사점), footnote}\n"
             "- own_creator_collabs: {headcopy, table:{headers:['게시일','협업·캠페인명','채널','조회·반응','성과 특징'], rows(3~5행)}, bullets(3개), footnote}\n"
-            "- own_press_analysis: {headcopy, bullets(3개 — 자사 언론 보도 시기별 이슈·핵심 PR 논조), footnote}"
+            "- own_press_analysis: {headcopy, reading_guide(보도자료 중복 클러스터링 기준 1줄), bullets(3개 — 총 보도 vs 고유 이슈 건수 및 PR 논조), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -571,13 +633,15 @@ class DeckSynthesizer:
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 시장·유통·플레이어 리서치]\n{json.dumps(mkt_reports, ensure_ascii=False)}\n\n"
             f"[데이터랩 요약]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
+            f"[거시 수요 vs 자사 디커플링 분석]\n{json.dumps(ctx.get('macro_own_decoupling', {}), ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 4개 시장 분석 슬라이드 블록 JSON을 작성해줘.\n"
+            "거시 수요와 자사 추이가 역행(is_decoupled=true)하면 market_demand_trend의 headcopy에 그 괴리 원인을 명시.\n"
             "반환 JSON 키:\n"
             "- market_overview: {headcopy, kpi_cards(실제 시장 규모·성장률 수치가 있을 때만 최대 3개, 없으면 []), table:{headers:['구분/기관','시장 수치','성장률·기준'], rows}, chart_items:[{label, value(숫자만), highlight(bool)}], chart_unit, chart_title, bullets(3개), footnote}\n"
-            "- market_demand_trend: {headcopy, table:{headers:['검색 그룹','구분','전후반기 증감','피크 시점'], rows}, bullets(3개 — 계절성·검색 피크 드라이버), footnote}\n"
+            "- market_demand_trend: {headcopy, table:{headers:['검색 그룹','구분','전후반기 증감','피크 시점'], rows}, reading_guide(상대지수·디커플링 판별 기준 1줄), bullets(3개 — 계절성·디커플링 원인 해석), footnote}\n"
             "- market_signals: {headcopy, table:{headers:['신호/규제 항목','변화 내용 및 근거 수치','전략적 시사점'], rows}, bullets(3개), footnote}\n"
-            "- market_players: {headcopy, table:{headers:['유형','브랜드','포지션 근거','가격대','주 채널'], rows}, bullets(3개), footnote}"
+            "- market_players: {headcopy, table:{headers:['유형','브랜드','포지션 근거','가격대','주 채널'], rows}, bullets(3개 — 마지막 슬롯은 PART 3 브릿지), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -654,8 +718,9 @@ class DeckSynthesizer:
             f"[실소비자 커뮤니티/블로그 VOC]\n{json.dumps(ctx['consumer_voc'], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 4개 소비자 분석 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
+            "consumer_target은 단순 인구통계가 아니라 구체적 '사용 장면(Usage Scenario)'별 물리·규정 제약 조건과 기능 선택의 득·실(Trade-off)을 반드시 도출할 것.\n"
             "반환 JSON 키:\n"
-            "- consumer_target: {headcopy, table:{headers:['타깃 페르소나','이용 장면','핵심 구매 기준(KBF)','불만/이탈 장벽'], rows(3~4행)}, bullets(3개), footnote}\n"
+            "- consumer_target: {headcopy, table:{headers:['사용 장면(Usage Scenario)','물리·환경 제약','기능 득(Gain)','기능 실(Trade-off)'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- consumer_voc: {headcopy, bullets(3개 — 감성 분포 및 채널별 발화 특성), footnote}\n"
             "- consumer_voc_voices: {headcopy, table:{headers:['믿고 사는 이유 (긍정 KBF 발화)','이탈·고민 요인 (우려/허들 발화)'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- consumer_brand_compare: {headcopy, table:{headers:['브랜드','핵심 호감·연상 키워드','우려·이탈 키워드','자사 시사점'], rows(3~4행)}, bullets(3개), footnote}"
@@ -677,11 +742,13 @@ class DeckSynthesizer:
         prompt = (
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']}\n\n"
             f"[소비자·소셜 트렌드 및 타 업종 벤치마크 리서치]\n{json.dumps(cons_reports, ensure_ascii=False)}\n\n"
+            f"[해시태그 3갈래 비교 & 포맷 갭 분석]\n{json.dumps(ctx.get('hashtag_3way', {}), ensure_ascii=False)}\n\n"
             f"[SNS 고반응 포맷 참고]\n{json.dumps(ctx['sns_posts'][:8], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 3개 트렌드·벤치마크 블록 JSON을 작성해줘. 구체적 사례 브랜드와 메커니즘을 명시하고 미확인 수치는 '-' 처리.\n"
+            "consumer_trends_social은 자사 vs 경쟁사 vs 행동·장면 태그 3갈래와 자사 Owned 채널의 포맷 일치율 갭을 반드시 진단할 것.\n"
             "반환 JSON 키:\n"
-            "- consumer_trends_social: {headcopy, table:{headers:['트렌드 영역','최근 소비·콘텐츠 변화','캠페인 적용 기회'], rows(3~4행)}, bullets(3개), footnote}\n"
+            "- consumer_trends_social: {headcopy, table:{headers:['해시태그·포맷 그룹','대표 상위 키워드·신호','자사 포맷 연계 시사점'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- consumer_benchmarks: {headcopy, table:{headers:['벤치마크 영역','선도 브랜드·사례','성과/반응 메커니즘','적용 가능성'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- consumer_benchmark_detail: {headcopy, table:{headers:['이식 과제','현재 공백(AS-IS)','실행 이식 방향(TO-BE)','기대 KPI'], rows(3~4행)}, bullets(3개), footnote}"
         )
@@ -817,6 +884,26 @@ class DeckSynthesizer:
                         if hm_rows:
                             first["metadata"] = {"brands": brands, "rows": hm_rows}
                             slide.visual_assets_json = [first, *assets[1:]]
+
+                # Preserve LLM reading_guide metadata if supplied
+                guide_text = clean_slide_text(block.get("reading_guide"))[:90]
+                if guide_text:
+                    cur_assets = list(slide.visual_assets_json or [])
+                    if cur_assets:
+                        top_asset = dict(cur_assets[0])
+                        meta = dict(top_asset.get("metadata") or {})
+                        meta["reading_guide"] = guide_text
+                        top_asset["metadata"] = meta
+                        slide.visual_assets_json = [top_asset, *cur_assets[1:]]
+                    else:
+                        slide.visual_assets_json = [
+                            {
+                                "asset_type": "READING_GUIDE",
+                                "title": "읽는 법",
+                                "caption": guide_text,
+                                "metadata": {"reading_guide": guide_text},
+                            }
+                        ]
 
             elif slide.slide_type == "COMPETITOR_DETAIL":
                 if comp_detail_idx < len(comp_details) and isinstance(comp_details[comp_detail_idx], dict):
