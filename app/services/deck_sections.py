@@ -9,6 +9,12 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
+from app.services.localization import (
+    is_empty_kpi_value,
+    localize_system_tokens,
+    normalize_percentage_precision,
+    trim_to_complete_phrase,
+)
 from app.services.press_metrics_service import PressMetricsService
 
 PART_LABELS: dict[str, tuple[str, str]] = {
@@ -143,16 +149,38 @@ def polish_korean_ppt_style(text: str | None, *, convert_endings: bool = True) -
 
 
 def smart_truncate(text: str | None, max_len: int) -> str:
-    """Truncate text cleanly at word boundary without leaving trailing orphan fragments."""
+    """Trim text cleanly at a sentence/clause/word boundary without leaving awkward ellipsis fragments."""
     t = clean_slide_text(text)
     if len(t) <= max_len:
         return t
-    if max_len <= 3:
-        return t[:max_len]
-    cut = t[: max_len - 1]
-    if " " in cut and cut.rfind(" ") >= int(max_len * 0.55):
-        cut = cut[: cut.rfind(" ")]
-    return cut.rstrip(" ,·;/(-") + "…"
+    return trim_to_complete_phrase(t, max_len)
+
+
+def drop_mostly_empty_columns(
+    table: dict[str, Any] | None, *, threshold: float = 0.80, is_appendix: bool = False
+) -> dict[str, Any] | None:
+    """Drop columns (other than the first key column) whose missing/empty ratio exceeds threshold."""
+    if is_appendix or not isinstance(table, dict):
+        return table
+    headers = list(table.get("headers") or [])
+    rows = [r for r in (table.get("rows") or []) if isinstance(r, list)]
+    if len(headers) < 3 or not rows:
+        return table
+    keep_indices = [0]
+    for c_idx in range(1, len(headers)):
+        missing = sum(
+            1
+            for r in rows
+            if c_idx >= len(r) or str(r[c_idx] or "").strip() in {"", "-", "확인 못 함", "미확인", "없음"}
+        )
+        if (missing / len(rows)) < threshold:
+            keep_indices.append(c_idx)
+    if len(keep_indices) == len(headers) or len(keep_indices) < 2:
+        return table
+    return {
+        "headers": [headers[i] for i in keep_indices],
+        "rows": [[r[i] if i < len(r) else "-" for i in keep_indices] for r in rows],
+    }
 
 
 def format_post_metrics_caption(p: SnsTopPost) -> str:
@@ -199,33 +227,53 @@ def facts_to_bullets(
     return bullets
 
 
+def _clean_and_localize(text: str | None, *, convert_endings: bool = True) -> str:
+    s = polish_korean_ppt_style(text, convert_endings=convert_endings)
+    s = localize_system_tokens(s)
+    return normalize_percentage_precision(s)
+
+
 def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
-    """Apply clean_slide_text and Korean PPT tone polish to slide titles, copy, KPIs, and tables."""
-    slide.title = smart_truncate(polish_korean_ppt_style(slide.title, convert_endings=False), 120)
-    slide.headcopy = polish_korean_ppt_style(slide.headcopy)[:220]
-    slide.footnote = clean_slide_text(slide.footnote)[:480] if slide.footnote else None
+    """Apply clean_slide_text, localization, precision normalization, and empty-KPI/column hygiene."""
+    slide.title = smart_truncate(_clean_and_localize(slide.title, convert_endings=False), 120)
+    slide.headcopy = _clean_and_localize(slide.headcopy)[:220]
+    slide.footnote = (
+        normalize_percentage_precision(localize_system_tokens(clean_slide_text(slide.footnote)))[:480]
+        if slide.footnote
+        else None
+    )
     if slide.bullets_json:
         slide.bullets_json = [
             {
                 **b,
-                "claim": smart_truncate(polish_korean_ppt_style(b.get("claim")), 135),
-                "evidence_quote": smart_truncate(b.get("evidence_quote"), 115) or None,
-                "source_name": smart_truncate(b.get("source_name"), 44) or None,
+                "claim": smart_truncate(_clean_and_localize(b.get("claim")), 110),
+                "evidence_quote": smart_truncate(
+                    normalize_percentage_precision(localize_system_tokens(clean_slide_text(b.get("evidence_quote")))),
+                    100,
+                )
+                or None,
+                "source_name": smart_truncate(localize_system_tokens(b.get("source_name")), 40) or None,
             }
             for b in slide.bullets_json
         ]
     if slide.kpi_cards_json:
-        slide.kpi_cards_json = [
-            {
-                **k,
-                "label": polish_korean_ppt_style(k.get("label"), convert_endings=False)[:28],
-                "value": clean_slide_text(k.get("value"))[:26],
-                "delta": clean_slide_text(k.get("delta"))[:34] or None,
-                "basis": clean_slide_text(k.get("basis"))[:34] or None,
-            }
-            for k in slide.kpi_cards_json
-        ]
-    if slide.table_json and isinstance(slide.table_json, dict) and slide.slide_type != "APPENDIX_SOURCES":
+        filtered_kpis: list[dict[str, Any]] = []
+        for k in slide.kpi_cards_json:
+            val = normalize_percentage_precision(localize_system_tokens(clean_slide_text(k.get("value"))))[:26]
+            if is_empty_kpi_value(val):
+                continue
+            filtered_kpis.append(
+                {
+                    **k,
+                    "label": _clean_and_localize(k.get("label"), convert_endings=False)[:28],
+                    "value": val,
+                    "delta": normalize_percentage_precision(localize_system_tokens(clean_slide_text(k.get("delta"))))[:34] or None,
+                    "basis": localize_system_tokens(clean_slide_text(k.get("basis")))[:34] or None,
+                }
+            )
+        slide.kpi_cards_json = filtered_kpis
+    if slide.table_json and isinstance(slide.table_json, dict):
+        is_app = slide.slide_type == "APPENDIX_SOURCES"
         rows = slide.table_json.get("rows") or []
         polished_rows = []
         for row in rows:
@@ -233,20 +281,24 @@ def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
                 continue
             polished_rows.append(
                 [
-                    polish_korean_ppt_style(str(cell), convert_endings=False)
+                    _clean_and_localize(str(cell), convert_endings=False)
                     if not (str(cell).startswith("http://") or str(cell).startswith("https://"))
                     else str(cell)
                     for cell in row
                 ]
             )
-        slide.table_json = {**slide.table_json, "rows": polished_rows}
+        normalized_tbl = {
+            "headers": [localize_system_tokens(str(h)) for h in (slide.table_json.get("headers") or [])],
+            "rows": polished_rows,
+        }
+        slide.table_json = drop_mostly_empty_columns(normalized_tbl, is_appendix=is_app)
     if slide.as_is_to_be_json and isinstance(slide.as_is_to_be_json, dict):
         a2b = slide.as_is_to_be_json
         slide.as_is_to_be_json = {
             **a2b,
-            "as_is_points": [polish_korean_ppt_style(x) for x in (a2b.get("as_is_points") or []) if clean_slide_text(x)],
-            "key_issues": [polish_korean_ppt_style(x) for x in (a2b.get("key_issues") or []) if clean_slide_text(x)],
-            "to_be_directions": [polish_korean_ppt_style(x) for x in (a2b.get("to_be_directions") or []) if clean_slide_text(x)],
+            "as_is_points": [_clean_and_localize(x) for x in (a2b.get("as_is_points") or []) if clean_slide_text(x)],
+            "key_issues": [_clean_and_localize(x) for x in (a2b.get("key_issues") or []) if clean_slide_text(x)],
+            "to_be_directions": [_clean_and_localize(x) for x in (a2b.get("to_be_directions") or []) if clean_slide_text(x)],
         }
     return slide
 
@@ -1062,22 +1114,42 @@ def build_competitor_section_slides(
     )
     order += 1
 
-    # 3-2. 검색 관심도 추이 & 가격 포지션
+    # 3-2. 검색 포지셔닝 2x2 맵 & 가격 포지션
+    pos_points = [
+        {
+            "label": d.group_label,
+            "sos": round(float(d.share_of_search_pct or 0.0), 1),
+            "growth": round(float(d.growth_rate_pct or 0.0), 1),
+            "is_own": d.owner_type == "OWN",
+        }
+        for d in search_dl[:6]
+    ]
     slides.append(
         SlideDraft(
             project_id=project.id,
             section_code=SectionCode.COMPETITOR.value,
             slide_order=order,
             slide_type="COMPETITOR_PRICE_TREND",
-            title="3-2. 경쟁사 분석 — 주간 검색 관심도 추이 및 가격 포지션",
-            headcopy=f"조사 기간({project.period_start}~{project.period_end}) 주간 검색 지수 흐름과 동일 규격 기준 가격대 격차 분석",
-            visual_assets_json=[
-                {
-                    "asset_type": "DATALAB_TREND_CHART",
-                    "title": "자사·경쟁사 주간 검색 관심도 추이",
-                    "caption": dl_note,
-                }
-            ],
+            title="3-2. 경쟁사 분석 — 검색 점유율·성장률 2x2 포지셔닝 및 가격 격차",
+            headcopy=f"자사({project.brand_name}) 대비 경쟁 브랜드별 검색 점유율·모멘텀 사분면 및 가격 포지션 비교",
+            visual_assets_json=(
+                [
+                    {
+                        "asset_type": "POSITIONING_MAP_2X2",
+                        "title": "검색 점유율(SoS) × 성장률(%) 2x2 포지셔닝 맵",
+                        "caption": dl_note,
+                        "metadata": {"points": pos_points},
+                    }
+                ]
+                if len(pos_points) >= 2
+                else [
+                    {
+                        "asset_type": "DATALAB_TREND_CHART",
+                        "title": "자사·경쟁사 주간 검색 관심도 추이",
+                        "caption": dl_note,
+                    }
+                ]
+            ),
             table_json={
                 "headers": ["브랜드/대표 모델", "가격/구분", "포지셔닝 특징"],
                 "rows": [
@@ -1536,9 +1608,9 @@ def build_section5_slides(
                 "데이터 공백 명시 및 검증된 고유 출처 URL 부록",
             ],
             kpi_chips=[
-                {"label": "요약 분할 모드", "value": split_mode.value, "delta": "2~4장 분할", "basis": "과밀 방지"},
+                {"label": "요약 구성", "value": "요약 4장" if split_mode == SummarySplitMode.SPLIT_4 else "요약 2장", "delta": "영역별 압축", "basis": "가독성 우선"},
                 {"label": "검증 팩트 풀", "value": f"{len(facts)}건", "delta": "추적 가능", "basis": "1~4장 기반"},
-                {"label": "전체 원천 자료", "value": f"{len(sources)}건", "delta": "부록 URL 연결", "basis": "Source Pool"},
+                {"label": "전체 원천 자료", "value": f"{len(sources)}건", "delta": "부록 URL 연결", "basis": "수집 원문 풀"},
             ],
             footnote=f"PART 5 범위: {project.brand_name} 종합 전략 도출 및 출처 무결성 인덱스",
         )
@@ -1667,44 +1739,7 @@ def build_section5_slides(
     )
     order += 1
 
-    # DATA GAP
-    gap_rows: list[list[str]] = []
-    if len(project.sns_accounts) < 4:
-        gap_rows.append(["일부 경쟁사 공식 SNS TOP 5", "계정 URL 미등록 또는 비공개", "경쟁사 인스타그램/유튜브 URL 추가 등록 후 재수집"])
-    if not any(s.metric_type == "SHOPPING_INSIGHT" for s in (datalab_series or [])):
-        gap_rows.append(["네이버 쇼핑 클릭 인사이트", "일부 비표준/잡화 세부 카테고리 제한", "적합 네이버 쇼핑 카테고리 ID 매핑 후 재수집"])
-    gap_rows.append(["오프라인·유통사 실판매 점유율", "공개 API 및 웹 자료 내 미공개", "클라이언트 내부 POS/매출 자료 및 유료 리포트 대조 필요"])
-    gap_rows.append(["비공개 네이버 카페 본문 원문", "회원 로그인 제한으로 일부 제목·스니펫만 수집", "오픈 커뮤니티 및 공식 리뷰 채널 교차 검증 권장"])
-
-    result.append(
-        sanitize_slide_draft(
-            SlideDraft(
-                project_id=project.id,
-                section_code=SectionCode.SUMMARY_CONCLUSION.value,
-                slide_order=order,
-                slide_type="DATA_GAP",
-                title="5-4. 데이터 공백 및 추가 확인 과제",
-                headcopy="수집 범위·공개 자료 한계로 미확보된 항목은 임의 추정 없이 공백 사유와 후속 보완 과제 분리",
-                table_json={
-                    "headers": ["미확인(공백) 항목", "미수집 사유", "보완 방법 및 다음 과제"],
-                    "rows": gap_rows[:5],
-                },
-                bullets_json=[
-                    {
-                        "claim": "공개 자료로 확인되지 않은 점유율·실매출 등은 임의 추정 없이 추가 조사 과제로 분리",
-                        "evidence_quote": None,
-                        "source_name": "팩트북 신뢰성 기준",
-                        "source_url": None,
-                        "fact_id": None,
-                    }
-                ],
-                footnote="출처: 다중 API 수집 로그 및 사전 QC 데이터 공백 점검 결과",
-            )
-        )
-    )
-    order += 1
-
-    # APPENDIX SOURCES — preserve full un-truncated URLs so FE/PPTX hyperlinks never break
+    # APPENDIX SOURCES (placed BEFORE DATA_GAP so DATA_GAP is always the very last slide)
     all_unique_urls: set[str] = set()
     by_sec_sources: dict[str, list[RawSourceItem]] = {}
     for src in sources:
@@ -1727,7 +1762,12 @@ def build_section5_slides(
         if src.source_url and src.source_url not in picked_urls:
             picked_urls.add(src.source_url)
             app_rows.append(
-                [src.section_code, src.channel, smart_truncate(src.title, 36), src.source_url.strip()]
+                [
+                    localize_system_tokens(src.section_code),
+                    localize_system_tokens(src.channel),
+                    smart_truncate(src.title, 36),
+                    src.source_url.strip(),
+                ]
             )
         if len(app_rows) >= 12:
             break
@@ -1741,22 +1781,59 @@ def build_section5_slides(
                 section_code=SectionCode.SUMMARY_CONCLUSION.value,
                 slide_order=order,
                 slide_type="APPENDIX_SOURCES",
-                title="부록. 주요 출처 및 검증 URL 목록",
-                headcopy=f"수집 원문 및 인용 근거에서 확인된 총 {len(all_unique_urls)}건의 고유 출처 URL을 섹션·채널별로 연결해 검증 가능성을 확보함",
+                title="부록 1. 주요 출처 및 검증 URL 목록",
+                headcopy=f"수집 원문 및 인용 근거에서 확인된 총 {len(all_unique_urls)}건의 고유 출처 URL을 섹션·채널별로 연결함",
                 table_json={
                     "headers": ["섹션", "채널", "자료명 (대표 샘플)", "출처 URL"],
                     "rows": app_rows,
                 },
                 bullets_json=[
                     {
-                        "claim": f"전체 수집 원문 {len(sources)}건 및 리서치 인용에서 고유 URL {len(all_unique_urls)}건이 자료·수집 풀(Source Pool)과 연결됨",
+                        "claim": f"전체 수집 원문 {len(sources)}건 중 검증된 고유 출처 URL {len(all_unique_urls)}건을 부록으로 정리함",
                         "evidence_quote": None,
                         "source_name": "출처 검증 인덱스",
                         "source_url": next(iter(picked_urls), None),
                         "fact_id": None,
                     }
                 ],
-                footnote="출처: 자료·수집 풀(Source Pool) 전체 URL 및 Perplexity 인용 출처 인덱스",
+                footnote="출처: 수집 원문 풀 전체 URL 및 리서치 인용 출처 인덱스",
+            )
+        )
+    )
+    order += 1
+
+    # DATA GAP — ALWAYS the very last slide in the deck (Appendix 2)
+    gap_rows: list[list[str]] = []
+    if len(project.sns_accounts) < 4:
+        gap_rows.append(["일부 경쟁사 공식 SNS TOP 5", "계정 URL 미등록 또는 비공개", "경쟁사 인스타그램/유튜브 URL 추가 등록 후 재수집"])
+    if not any(s.metric_type == "SHOPPING_INSIGHT" for s in (datalab_series or [])):
+        gap_rows.append(["네이버 쇼핑 클릭 인사이트", "일부 비표준/잡화 세부 카테고리 제한", "적합 네이버 쇼핑 카테고리 ID 매핑 후 재수집"])
+    gap_rows.append(["오프라인·유통사 실판매 점유율", "공개 API 및 웹 자료 내 미공개", "클라이언트 내부 POS/매출 자료 및 유료 리포트 대조 필요"])
+    gap_rows.append(["비공개 네이버 카페 본문 원문", "회원 로그인 제한으로 일부 제목·스니펫만 수집", "오픈 커뮤니티 및 공식 리뷰 채널 교차 검증 권장"])
+
+    result.append(
+        sanitize_slide_draft(
+            SlideDraft(
+                project_id=project.id,
+                section_code=SectionCode.SUMMARY_CONCLUSION.value,
+                slide_order=order,
+                slide_type="DATA_GAP",
+                title="부록 2. 데이터 공백 및 추가 확인 과제",
+                headcopy="수집 범위·공개 자료 한계로 미확보된 항목은 임의 추정 없이 공백 사유와 후속 보완 과제 분리",
+                table_json={
+                    "headers": ["미확인(공백) 항목", "미수집 사유", "보완 방법 및 다음 과제"],
+                    "rows": gap_rows[:5],
+                },
+                bullets_json=[
+                    {
+                        "claim": "공개 자료로 확인되지 않은 점유율·실매출 등은 임의 추정 없이 추가 조사 과제로 분리",
+                        "evidence_quote": None,
+                        "source_name": "팩트북 신뢰성 기준",
+                        "source_url": None,
+                        "fact_id": None,
+                    }
+                ],
+                footnote="출처: 다중 API 수집 로그 및 사전 QC 데이터 공백 점검 결과",
             )
         )
     )
