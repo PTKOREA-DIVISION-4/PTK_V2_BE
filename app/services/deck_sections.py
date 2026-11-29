@@ -313,6 +313,7 @@ def make_section_divider(
     kpi_chips: list[dict[str, Any]],
     footnote: str,
 ) -> SlideDraft:
+    del slide_topics, kpi_chips
     return SlideDraft(
         project_id=project_id,
         section_code=section_code,
@@ -320,17 +321,8 @@ def make_section_divider(
         slide_type="SECTION_DIVIDER",
         title=part_title,
         headcopy=subtitle,
-        kpi_cards_json=kpi_chips[:4],
-        bullets_json=[
-            {
-                "claim": topic,
-                "evidence_quote": None,
-                "source_name": "섹션 구성 안내",
-                "source_url": None,
-                "fact_id": None,
-            }
-            for topic in slide_topics[:4]
-        ],
+        kpi_cards_json=[],
+        bullets_json=[],
         footnote=footnote,
     )
 

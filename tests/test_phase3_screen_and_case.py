@@ -422,14 +422,18 @@ def test_hygiene_evidence_and_slide_style_persistence(tmp_path: Path) -> None:
     assert prod_slide.visual_assets_json[0]["asset_type"] == "SLIDE_STYLE"
     assert resp.visual_assets[0].asset_type == "SLIDE_STYLE"
 
+    dividers = [s for s in deck if s.slide_type == "SECTION_DIVIDER"]
+    assert len(dividers) >= 1
+    assert all((d.kpi_cards_json or []) == [] and (d.bullets_json or []) == [] for d in dividers)
+
     out_pptx = tmp_path / "hygiene_and_style.pptx"
     rendered = PPTXRenderer().render(
         project=proj,
-        slides=[prod_slide, voc_slide, press_slide],
+        slides=[dividers[0], prod_slide, voc_slide, press_slide],
         datalab_series=[],
         output_path=out_pptx,
     )
-    assert rendered == 4
+    assert rendered == 5
     prs = Presentation(str(out_pptx))
     sub_9pt = 0
     for s in prs.slides:
@@ -445,7 +449,7 @@ def test_hygiene_evidence_and_slide_style_persistence(tmp_path: Path) -> None:
                             sub_9pt += 1
     assert sub_9pt == 0
     prod_slide_texts = "\n".join(
-        sh.text for sh in prs.slides[1].shapes if getattr(sh, "has_text_frame", False)
+        sh.text for sh in prs.slides[2].shapes if getattr(sh, "has_text_frame", False)
     )
     assert "타깃·포지션" not in prod_slide_texts
 

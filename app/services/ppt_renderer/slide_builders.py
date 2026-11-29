@@ -366,6 +366,8 @@ class SlideBuilder:
         self, prs: Presentation, draft: SlideDraft, *, slide_number: int, total_slides: int
     ) -> None:
         slide = prs.slides.add_slide(prs.slide_layouts[6])
+        style_map = _extract_slide_style_map(list(draft.visual_assets_json or []))
+
         bg = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), SLIDE_WIDTH, SLIDE_HEIGHT)
         bg.fill.solid()
         bg.fill.fore_color.rgb = COLOR_BLACK
@@ -376,21 +378,7 @@ class SlideBuilder:
         top_edge.fill.fore_color.rgb = COLOR_ORANGE
         top_edge.line.fill.background()
 
-        badge = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.85), Inches(0.75), Inches(2.6), Inches(0.36))
-        badge.adjustments[0] = 0.14
-        badge.fill.solid()
-        badge.fill.fore_color.rgb = COLOR_ORANGE
-        badge.line.fill.background()
-        btf = badge.text_frame
-        btf.vertical_anchor = MSO_ANCHOR.MIDDLE
-        bp = btf.paragraphs[0]
-        bp.text = SECTION_BADGE_LABELS.get(draft.section_code, draft.section_code)
-        bp.font.name = FONT_FAMILY
-        bp.font.size = TYPO_LABEL
-        bp.font.bold = True
-        bp.font.color.rgb = COLOR_WHITE
-
-        num_box = slide.shapes.add_textbox(Inches(11.6), Inches(0.75), Inches(1.2), Inches(0.36))
+        num_box = slide.shapes.add_textbox(Inches(11.6), Inches(0.68), Inches(1.2), Inches(0.36))
         np = num_box.text_frame.paragraphs[0]
         np.text = f"{slide_number:02d} / {total_slides:02d}" if total_slides else f"{slide_number:02d}"
         np.font.name = FONT_FAMILY
@@ -398,20 +386,32 @@ class SlideBuilder:
         np.font.bold = True
         np.font.color.rgb = COLOR_TEXT_MUTED
 
-        stripe = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.85), Inches(1.45), Inches(0.10), Inches(2.25))
+        stripe = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.85), Inches(2.15), Inches(0.10), Inches(2.55))
         stripe.fill.solid()
         stripe.fill.fore_color.rgb = COLOR_ORANGE
         stripe.line.fill.background()
 
-        title_box = slide.shapes.add_textbox(Inches(1.18), Inches(1.42), Inches(11.3), Inches(2.4))
+        label_box = slide.shapes.add_textbox(Inches(1.18), Inches(2.12), Inches(11.3), Inches(0.42))
+        ltf = label_box.text_frame
+        ltf.margin_left = Inches(0.0)
+        lp = ltf.paragraphs[0]
+        lp.text = SECTION_BADGE_LABELS.get(draft.section_code, draft.section_code)
+        lp.font.name = FONT_FAMILY
+        lp.font.size = Pt(13)
+        lp.font.bold = True
+        lp.font.color.rgb = COLOR_ORANGE
+
+        title_box = slide.shapes.add_textbox(Inches(1.18), Inches(2.58), Inches(11.3), Inches(2.2))
         ttf = title_box.text_frame
         ttf.word_wrap = True
+        ttf.margin_left = Inches(0.0)
         tp = ttf.paragraphs[0]
         tp.text = clean_slide_text(draft.title)[:80]
         tp.font.name = FONT_FAMILY
         tp.font.size = TYPO_SECTION
         tp.font.bold = True
         tp.font.color.rgb = COLOR_WHITE
+        _apply_style_to_paragraph(tp, style_map.get("title"), apply_runs=False)
 
         sp = ttf.add_paragraph()
         sp.space_before = Pt(14)
@@ -419,44 +419,7 @@ class SlideBuilder:
         sp.font.name = FONT_FAMILY
         sp.font.size = TYPO_HEADCOPY
         sp.font.color.rgb = RGBColor(229, 229, 229)
-
-        kpis = list(draft.kpi_cards_json or [])[:3]
-        if kpis:
-            card_w = (11.6 - 0.24 * (len(kpis) - 1)) / len(kpis)
-            for idx, kpi in enumerate(kpis):
-                cx = 0.85 + idx * (card_w + 0.24)
-                card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx), Inches(4.15), Inches(card_w), Inches(1.15))
-                card.adjustments[0] = 0.08
-                card.fill.solid()
-                card.fill.fore_color.rgb = RGBColor(28, 28, 28)
-                card.line.color.rgb = RGBColor(64, 64, 64)
-                ctf = card.text_frame
-                ctf.word_wrap = True
-                ctf.margin_left = Inches(0.16)
-                cp1 = ctf.paragraphs[0]
-                cp1.text = str(kpi.get("label") or "")[:24]
-                cp1.font.name = FONT_FAMILY
-                cp1.font.size = TYPO_LABEL
-                cp1.font.color.rgb = RGBColor(163, 163, 163)
-                cp2 = ctf.add_paragraph()
-                cp2.text = str(kpi.get("value") or "-")[:22]
-                cp2.font.name = FONT_FAMILY
-                cp2.font.size = TYPO_KPI_VALUE
-                cp2.font.bold = True
-                cp2.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_WHITE
-
-        bullets = list(draft.bullets_json or [])[:3]
-        if bullets:
-            bx_box = slide.shapes.add_textbox(Inches(0.85), Inches(5.55), Inches(11.6), Inches(1.2))
-            bt = bx_box.text_frame
-            bt.word_wrap = True
-            for idx, b in enumerate(bullets):
-                p = bt.paragraphs[0] if idx == 0 else bt.add_paragraph()
-                p.space_before = Pt(2 if idx > 0 else 0)
-                p.text = f"• {clean_slide_text(str(b.get('claim') or ''))[:110]}"
-                p.font.name = FONT_FAMILY
-                p.font.size = TYPO_BODY
-                p.font.color.rgb = RGBColor(212, 212, 212)
+        _apply_style_to_paragraph(sp, style_map.get("headcopy"), apply_runs=False)
 
         fn_box = slide.shapes.add_textbox(Inches(0.85), Inches(6.95), Inches(11.6), Inches(0.36))
         fp = fn_box.text_frame.paragraphs[0]
@@ -464,6 +427,7 @@ class SlideBuilder:
         fp.font.name = FONT_FAMILY
         fp.font.size = TYPO_FOOTNOTE
         fp.font.color.rgb = COLOR_TEXT_MUTED
+        _apply_style_to_paragraph(fp, style_map.get("footnote"), apply_runs=False)
 
     def _build_index_slide(
         self, prs: Presentation, draft: SlideDraft, *, slide_number: int, total_slides: int

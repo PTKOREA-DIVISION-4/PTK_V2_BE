@@ -79,21 +79,26 @@ class QcService:
         # Gate 2: No Empty Slides (every slide must have headcopy & concrete body content)
         empty_found = False
         for s in slides:
+            is_cover_or_divider = s.slide_type in {"COVER", "SECTION_DIVIDER"}
             has_headcopy = bool((s.headcopy or "").strip())
-            has_body = any(
-                [
-                    bool(s.bullets_json),
-                    bool(s.kpi_cards_json),
-                    bool(s.table_json and (s.table_json.get("rows") or [])),
-                    bool(s.visual_assets_json),
-                    bool(
-                        s.as_is_to_be_json
-                        and (
-                            s.as_is_to_be_json.get("as_is_points")
-                            or s.as_is_to_be_json.get("to_be_directions")
-                        )
-                    ),
-                ]
+            has_body = (
+                bool((s.title or "").strip())
+                if is_cover_or_divider
+                else any(
+                    [
+                        bool(s.bullets_json),
+                        bool(s.kpi_cards_json),
+                        bool(s.table_json and (s.table_json.get("rows") or [])),
+                        bool(s.visual_assets_json),
+                        bool(
+                            s.as_is_to_be_json
+                            and (
+                                s.as_is_to_be_json.get("as_is_points")
+                                or s.as_is_to_be_json.get("to_be_directions")
+                            )
+                        ),
+                    ]
+                )
             )
             if not has_headcopy or not has_body:
                 empty_found = True
