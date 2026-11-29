@@ -88,6 +88,64 @@ def _add_hyperlink_run(
     run.hyperlink.address = url
 
 
+_ALIGN_MAP = {
+    "left": PP_ALIGN.LEFT,
+    "center": PP_ALIGN.CENTER,
+    "right": PP_ALIGN.RIGHT,
+}
+
+
+def _extract_slide_style_map(raw_assets: list[Any]) -> dict[str, dict[str, Any]]:
+    for ast in raw_assets:
+        if isinstance(ast, dict) and ast.get("asset_type") == "SLIDE_STYLE":
+            meta = ast.get("metadata") or {}
+            styles = meta.get("styles")
+            if isinstance(styles, dict):
+                return {str(k): dict(v) for k, v in styles.items() if isinstance(v, dict)}
+    return {}
+
+
+def _parse_hex_rgb(hex_val: Any) -> RGBColor | None:
+    if not isinstance(hex_val, str):
+        return None
+    s = hex_val.strip().lstrip("#")
+    if len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s):
+        return RGBColor.from_string(s.upper())
+    return None
+
+
+def _apply_style_to_paragraph(
+    paragraph: Any,
+    style: dict[str, Any] | None,
+    *,
+    apply_runs: bool = True,
+) -> None:
+    if not style:
+        return
+    align = _ALIGN_MAP.get(str(style.get("align") or "").lower())
+    if align is not None:
+        paragraph.alignment = align
+    targets = list(paragraph.runs) if (apply_runs and paragraph.runs) else [paragraph]
+    raw_size = style.get("fontSize")
+    pt_size = (
+        max(9.0, min(42.0, round(float(raw_size) * 0.85, 1)))
+        if isinstance(raw_size, (int, float))
+        else None
+    )
+    rgb = _parse_hex_rgb(style.get("color"))
+    for t in targets:
+        if pt_size is not None:
+            t.font.size = Pt(pt_size)
+        if "bold" in style and isinstance(style["bold"], bool):
+            t.font.bold = style["bold"]
+        if "italic" in style and isinstance(style["italic"], bool):
+            t.font.italic = style["italic"]
+        if "underline" in style and isinstance(style["underline"], bool):
+            t.font.underline = style["underline"]
+        if rgb is not None:
+            t.font.color.rgb = rgb
+
+
 class SlideBuilder:
     """Renders Division 4 Black/White/Orange 16:9 Factbook slides with Pretendard >=9pt, icons, and hyperlinks."""
 
@@ -187,12 +245,13 @@ class SlideBuilder:
             return
 
         slide = prs.slides.add_slide(prs.slide_layouts[6])
-        self._draw_chrome(slide, draft, slide_number, total_slides)
-        self._draw_headcopy(slide, draft.headcopy)
+        raw_assets = list(draft.visual_assets_json or [])
+        style_map = _extract_slide_style_map(raw_assets)
+        self._draw_chrome(slide, draft, slide_number, total_slides, title_style=style_map.get("title"))
+        self._draw_headcopy(slide, draft.headcopy, style=style_map.get("headcopy"))
 
         kpis = list(draft.kpi_cards_json or [])
         bullets = list(draft.bullets_json or [])
-        raw_assets = list(draft.visual_assets_json or [])
         reading_guide = ""
         for ast in raw_assets:
             if not isinstance(ast, dict):
@@ -206,7 +265,8 @@ class SlideBuilder:
                 break
         visual_assets = [
             ast for ast in raw_assets
-            if isinstance(ast, dict) and ast.get("asset_type") != "READING_GUIDE"
+            if isinstance(ast, dict)
+            and ast.get("asset_type") not in {"READING_GUIDE", "SLIDE_STYLE", "EVIDENCE_INDEX"}
         ]
 
         sns_types = {"OWN_SNS_TOP5", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "COMPETITOR_SNS_TOP5"}
@@ -298,9 +358,9 @@ class SlideBuilder:
             )
 
         if show_insight_strip:
-            self._draw_bottom_insight_strip(slide, bullets, top=5.52, height=1.32)
+            self._draw_bottom_insight_strip(slide, bullets, top=5.52, height=1.32, style_map=style_map)
 
-        self._draw_footnote(slide, draft.footnote or "")
+        self._draw_footnote(slide, draft.footnote or "", style=style_map.get("footnote"))
 
     def _build_section_divider_slide(
         self, prs: Presentation, draft: SlideDraft, *, slide_number: int, total_slides: int
@@ -491,7 +551,13 @@ class SlideBuilder:
         self._draw_footnote(slide, draft.footnote or "")
 
     def _draw_chrome(
-        self, slide: Slide, draft: SlideDraft, slide_number: int, total_slides: int
+        self,
+        slide: Slide,
+        draft: SlideDraft,
+        slide_number: int,
+        total_slides: int,
+        *,
+        title_style: dict[str, Any] | None = None,
     ) -> None:
         top_edge = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), SLIDE_WIDTH, Inches(0.025))
         top_edge.fill.solid()
@@ -520,6 +586,18 @@ class SlideBuilder:
         r2.font.size = TYPO_BREADCRUMB
         r2.font.bold = False
         r2.font.color.rgb = COLOR_TEXT_MUTED
+        if title_style:
+            if "fontSize" in title_style and isinstance(title_style["fontSize"], (int, float)):
+                r2.font.size = Pt(max(9.0, min(28.0, round(float(title_style["fontSize"]) * 0.85, 1))))
+            if isinstance(title_style.get("bold"), bool):
+                r2.font.bold = title_style["bold"]
+            if isinstance(title_style.get("italic"), bool):
+                r2.font.italic = title_style["italic"]
+            if isinstance(title_style.get("underline"), bool):
+                r2.font.underline = title_style["underline"]
+            t_rgb = _parse_hex_rgb(title_style.get("color"))
+            if t_rgb is not None:
+                r2.font.color.rgb = t_rgb
 
         num_box = slide.shapes.add_textbox(Inches(11.75), Inches(0.13), Inches(1.03), Inches(0.26))
         ntf = num_box.text_frame
@@ -532,7 +610,9 @@ class SlideBuilder:
         np.font.bold = True
         np.font.color.rgb = COLOR_TEXT_MUTED
 
-    def _draw_headcopy(self, slide: Slide, headcopy: str) -> None:
+    def _draw_headcopy(
+        self, slide: Slide, headcopy: str, *, style: dict[str, Any] | None = None
+    ) -> None:
         cleaned = smart_truncate(polish_korean_ppt_style(headcopy), 130)
         tb = slide.shapes.add_textbox(Inches(0.55), Inches(0.38), Inches(12.23), Inches(0.72))
         tf = tb.text_frame
@@ -547,6 +627,7 @@ class SlideBuilder:
         p.font.size = TYPO_ACTION_TITLE if len(cleaned) <= 44 else TYPO_ACTION_TITLE_LONG
         p.font.bold = True
         p.font.color.rgb = COLOR_TEXT_MAIN
+        _apply_style_to_paragraph(p, style, apply_runs=False)
 
         divider = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(1.14), Inches(12.23), Inches(0.012))
         divider.fill.solid()
@@ -662,7 +743,8 @@ class SlideBuilder:
         shopping_series = [s for s in datalab_series if s.metric_type == "SHOPPING_INSIGHT"]
         assets = [
             a for a in (draft.visual_assets_json or [])
-            if isinstance(a, dict) and a.get("asset_type") != "READING_GUIDE"
+            if isinstance(a, dict)
+            and a.get("asset_type") not in {"READING_GUIDE", "SLIDE_STYLE", "EVIDENCE_INDEX"}
         ]
         if not assets:
             return None
@@ -1051,7 +1133,13 @@ class SlideBuilder:
             r_txt.font.color.rgb = COLOR_TEXT_MAIN
 
     def _draw_bottom_insight_strip(
-        self, slide: Slide, bullets: list[dict[str, Any]], *, top: float, height: float
+        self,
+        slide: Slide,
+        bullets: list[dict[str, Any]],
+        *,
+        top: float,
+        height: float,
+        style_map: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         """Clean borderless bottom 3-column insight summary without web boxes or inline hyperlinks."""
         items = bullets[:3]
@@ -1122,6 +1210,23 @@ class SlideBuilder:
             txt_run.font.size = Pt(10.0)
             txt_run.font.bold = True
             txt_run.font.color.rgb = COLOR_TEXT_MAIN
+            b_style = (style_map or {}).get(f"bullet.{idx}.claim")
+            if b_style:
+                b_align = _ALIGN_MAP.get(str(b_style.get("align") or "").lower())
+                if b_align is not None:
+                    p.alignment = b_align
+                raw_sz = b_style.get("fontSize")
+                if isinstance(raw_sz, (int, float)):
+                    txt_run.font.size = Pt(max(9.0, min(32.0, round(float(raw_sz) * 0.85, 1))))
+                if isinstance(b_style.get("bold"), bool):
+                    txt_run.font.bold = b_style["bold"]
+                if isinstance(b_style.get("italic"), bool):
+                    txt_run.font.italic = b_style["italic"]
+                if isinstance(b_style.get("underline"), bool):
+                    txt_run.font.underline = b_style["underline"]
+                b_rgb = _parse_hex_rgb(b_style.get("color"))
+                if b_rgb is not None:
+                    txt_run.font.color.rgb = b_rgb
 
     def _draw_asis_tobe(
         self, slide: Slide, data: dict[str, Any], *, top: float, height: float
@@ -1845,32 +1950,6 @@ class SlideBuilder:
         sp.font.size = Pt(10.5)
         sp.font.color.rgb = COLOR_TEXT_SUB
 
-        # Anchor pins 1, 2, 3 directly onto Zones 1, 2, 3
-        pin_coords = [
-            (left_x + left_w - 0.50, zone1_y + 0.04),
-            (left_x + left_w - 0.56, zone2_y + 0.14),
-            (left_x + left_w - 0.56, zone3_y + 0.10),
-        ]
-        for p_idx, (px, py) in enumerate(pin_coords[: max(1, len(annotations))], start=1):
-            pin = slide.shapes.add_shape(
-                MSO_SHAPE.OVAL, Inches(px), Inches(py), Inches(0.28), Inches(0.28)
-            )
-            pin.fill.solid()
-            pin.fill.fore_color.rgb = COLOR_ORANGE
-            pin.line.color.rgb = COLOR_WHITE
-            pin.line.width = Pt(1.0)
-            ptf = pin.text_frame
-            ptf.vertical_anchor = MSO_ANCHOR.MIDDLE
-            ptf.margin_left = Inches(0.0)
-            ptf.margin_right = Inches(0.0)
-            pp = ptf.paragraphs[0]
-            pp.alignment = PP_ALIGN.CENTER
-            pp.text = str(p_idx)
-            pp.font.name = FONT_FAMILY
-            pp.font.size = Pt(10)
-            pp.font.bold = True
-            pp.font.color.rgb = COLOR_WHITE
-
         # Right 40%: 3 vertically balanced explanation cards
         n_ann = max(1, len(annotations))
         ann_gap = 0.12
@@ -1945,9 +2024,15 @@ class SlideBuilder:
         top: float,
         height: float,
     ) -> None:
-        rows = [r for r in ((table_json or {}).get("rows") or []) if isinstance(r, list) and r][:4]
-        if not rows:
+        raw_rows = [r for r in ((table_json or {}).get("rows") or []) if isinstance(r, list) and r]
+        if not raw_rows:
             return
+        hollow_markers = {"", "-", "확인 못 함", "미확인", "n/a", "none", "null"}
+        filtered_rows = [
+            r for r in raw_rows
+            if len(r) > 1 and clean_slide_text(str(r[1] or "")).strip().lower() not in hollow_markers
+        ]
+        rows = (filtered_rows or raw_rows)[:4]
         n_cols = len(rows)
         gap = 0.22 if n_cols > 1 else 0.0
         card_w = (12.23 - gap * max(0, n_cols - 1)) / n_cols
@@ -2038,26 +2123,27 @@ class SlideBuilder:
             up2.font.color.rgb = COLOR_TEXT_MAIN
 
             target_txt = clean_slide_text(str(row[2] if len(row) > 2 else "-"))
-            tgt_tb = slide.shapes.add_textbox(
-                Inches(cx + 0.16),
-                Inches(usp_y + usp_h + 0.10),
-                Inches(card_w - 0.32),
-                Inches(0.72),
-            )
-            gtf = tgt_tb.text_frame
-            gtf.word_wrap = True
-            gp1 = gtf.paragraphs[0]
-            gp1.text = "타깃·포지션"
-            gp1.font.name = FONT_FAMILY
-            gp1.font.size = Pt(9.5)
-            gp1.font.bold = True
-            gp1.font.color.rgb = COLOR_TEXT_MUTED
-            gp2 = gtf.add_paragraph()
-            gp2.space_before = Pt(2)
-            gp2.text = smart_truncate(polish_korean_ppt_style(target_txt), 54)
-            gp2.font.name = FONT_FAMILY
-            gp2.font.size = Pt(10.5)
-            gp2.font.color.rgb = COLOR_TEXT_SUB
+            if target_txt.strip().lower() not in hollow_markers:
+                tgt_tb = slide.shapes.add_textbox(
+                    Inches(cx + 0.16),
+                    Inches(usp_y + usp_h + 0.10),
+                    Inches(card_w - 0.32),
+                    Inches(0.72),
+                )
+                gtf = tgt_tb.text_frame
+                gtf.word_wrap = True
+                gp1 = gtf.paragraphs[0]
+                gp1.text = "타깃·포지션"
+                gp1.font.name = FONT_FAMILY
+                gp1.font.size = Pt(9.5)
+                gp1.font.bold = True
+                gp1.font.color.rgb = COLOR_TEXT_MUTED
+                gp2 = gtf.add_paragraph()
+                gp2.space_before = Pt(2)
+                gp2.text = smart_truncate(polish_korean_ppt_style(target_txt), 54)
+                gp2.font.name = FONT_FAMILY
+                gp2.font.size = Pt(10.5)
+                gp2.font.color.rgb = COLOR_TEXT_SUB
 
     @staticmethod
     def _draw_case_study_board(
@@ -2269,7 +2355,9 @@ class SlideBuilder:
             bp2.font.color.rgb = COLOR_TEXT_MAIN
 
     @staticmethod
-    def _draw_footnote(slide: Slide, footnote: str) -> None:
+    def _draw_footnote(
+        slide: Slide, footnote: str, *, style: dict[str, Any] | None = None
+    ) -> None:
         if not footnote:
             return
         tb = slide.shapes.add_textbox(Inches(0.55), Inches(6.92), Inches(12.23), Inches(0.38))
@@ -2280,3 +2368,4 @@ class SlideBuilder:
         p.font.name = FONT_FAMILY
         p.font.size = TYPO_FOOTNOTE
         p.font.color.rgb = COLOR_TEXT_MUTED
+        _apply_style_to_paragraph(p, style, apply_runs=False)

@@ -82,6 +82,7 @@ class SlideDraftUpdateRequest(BaseModel):
     table: SlideTable | None = None
     as_is_to_be: AsIsToBeContent | None = None
     footnote: str | None = Field(default=None, max_length=500)
+    visual_assets: list[SlideVisualAsset] | None = None
     review_status: SlideReviewStatus | None = None
 
 

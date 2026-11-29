@@ -982,7 +982,7 @@ def build_own_section_slides(
         else None
     )
     collab_visuals: list[dict[str, Any]] = []
-    if top_collab is not None and (c_path or int(top_collab.views or 0) > 0):
+    if top_collab is not None and bool(c_path):
         c_views = max(0, int(top_collab.views or 0))
         c_likes = max(0, int(top_collab.likes or 0))
         c_comments = max(0, int(top_collab.comments or 0))
@@ -1058,25 +1058,6 @@ def build_own_section_slides(
             ],
             press_guide,
         )
-    elif press_summary["sample_rows"]:
-        top_art = press_summary["sample_rows"][0]
-        press_visuals = [
-            _build_screen_annotated_asset(
-                title=f"{project.brand_name} 대표 언론 보도 원문 화면",
-                channel_type="NEWS",
-                source_url=top_art[4] if len(top_art) > 4 else None,
-                screen_title=str(top_art[3] if len(top_art) > 3 else "자사 언론 보도"),
-                published_at=str(top_art[0] if len(top_art) > 0 else "-"),
-                screen_snippet=f"주제 분류: {top_art[2] if len(top_art) > 2 else '일반'} · 총 {press_summary['total_articles']}건 중 고유 이슈 {press_summary['unique_issue_count']}건 집계",
-                metrics_badges=[f"보도 {press_summary['total_articles']}건", f"고유 이슈 {press_summary['unique_issue_count']}건", f"보도자료 {press_summary['pr_release_ratio_pct']:.1f}%"],
-                annotations=[
-                    {"num": 1, "zone": "visual", "label": "① 핵심 보도 논조", "detail": f"{top_art[2] if len(top_art) > 2 else '일반'} 중심 대외 커뮤니케이션 전개"},
-                    {"num": 2, "zone": "metrics", "label": "② 고유 이슈 클러스터", "detail": f"유사 보도자료 재배포 묶음 기준 실제 이슈 {press_summary['unique_issue_count']}건"},
-                    {"num": 3, "zone": "caption", "label": "③ PR 시사점", "detail": f"기획 기사 비중 {press_summary['editorial_ratio_pct']:.1f}% 보강 필요"},
-                ],
-                reading_guide=press_guide,
-            )
-        ]
     else:
         press_visuals = _attach_reading_guide([], press_guide)
 
@@ -1767,12 +1748,39 @@ def build_consumer_section_slides(
         mixed_quotes = [s for s in consumer_sources if s.sentiment == "MIXED" and s not in neg_quotes]
         neg_quotes.extend(mixed_quotes[: max(0, 3 - len(neg_quotes))])
     voice_rows: list[list[str]] = []
+    voc_evidence_items: list[dict[str, Any]] = []
     for i in range(max(len(pos_quotes), len(neg_quotes), 1)):
-        pq = smart_truncate(pos_quotes[i].evidence_quote or pos_quotes[i].title, 62) if i < len(pos_quotes) else "추가 긍정 원문 확인 필요"
-        nq = smart_truncate(neg_quotes[i].evidence_quote or neg_quotes[i].title, 62) if i < len(neg_quotes) else "부정/이탈 원문 보완 수집 필요"
+        pq = smart_truncate(pos_quotes[i].evidence_quote or pos_quotes[i].title, 110) if i < len(pos_quotes) else "추가 긍정 원문 확인 필요"
+        nq = smart_truncate(neg_quotes[i].evidence_quote or neg_quotes[i].title, 110) if i < len(neg_quotes) else "부정/이탈 원문 보완 수집 필요"
         src_p = pos_quotes[i].channel if i < len(pos_quotes) else "-"
         src_n = neg_quotes[i].channel if i < len(neg_quotes) else "-"
         voice_rows.append([f"[{src_p}] {pq}", f"[{src_n}] {nq}"])
+        if i < len(pos_quotes):
+            ps = pos_quotes[i]
+            voc_evidence_items.append(
+                {
+                    "sentiment": "POSITIVE",
+                    "channel": ps.channel,
+                    "title": clean_slide_text(ps.title)[:100],
+                    "quote": pq,
+                    "full_content": clean_slide_text(ps.evidence_quote or ps.content or ps.title)[:360],
+                    "source_url": ps.source_url,
+                    "published_at": ps.published_at.strftime("%Y-%m-%d") if ps.published_at else None,
+                }
+            )
+        if i < len(neg_quotes):
+            ns = neg_quotes[i]
+            voc_evidence_items.append(
+                {
+                    "sentiment": "NEGATIVE",
+                    "channel": ns.channel,
+                    "title": clean_slide_text(ns.title)[:100],
+                    "quote": nq,
+                    "full_content": clean_slide_text(ns.evidence_quote or ns.content or ns.title)[:360],
+                    "source_url": ns.source_url,
+                    "published_at": ns.published_at.strftime("%Y-%m-%d") if ns.published_at else None,
+                }
+            )
 
     slides.append(
         SlideDraft(
@@ -1783,6 +1791,17 @@ def build_consumer_section_slides(
             title="4-3. 소비자 분석 — 실발화 원문: 선택 이유 vs 불만·이탈 요인",
             headcopy="커뮤니티·블로그·리뷰 실사용 원문에서 검증된 핵심 추천 근거와 이탈·불만 트리거 대조",
             table_json={"headers": ["믿고 사는 이유 (긍정 KBF 발화)", "이탈·고민 요인 (부정/허들 발화)"], "rows": voice_rows[:4]},
+            visual_assets_json=(
+                [
+                    {
+                        "asset_type": "EVIDENCE_INDEX",
+                        "title": "VOC 원문 근거 인덱스",
+                        "metadata": {"items": voc_evidence_items},
+                    }
+                ]
+                if voc_evidence_items
+                else []
+            ),
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="실사용 후기 내 반복 등장 키워드 및 원문 신뢰 요인"),
             footnote="출처: Apify 수집 커뮤니티·블로그·카페 원문 및 하이라이트 추출 문장",
         )

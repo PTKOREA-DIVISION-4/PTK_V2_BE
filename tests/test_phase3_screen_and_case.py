@@ -292,3 +292,160 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
     assert "타깃·포지션" in joined
     assert "진행 방식" in joined
     assert "소비자 반응 (VOC)" in joined
+
+
+def test_hygiene_evidence_and_slide_style_persistence(tmp_path: Path) -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.schemas.review import SlideDraftUpdateRequest, SlideVisualAsset
+    from app.services.review_service import ReviewService
+
+    proj = _make_project()
+    now = datetime(2026, 11, 20, 10, 0)
+    long_pos = "세럼이 정말 촉촉하고 흡수가 빨라서 환절기 내내 당김 없이 하루 종일 보습이 유지되어 재구매 의사 백퍼센트입니다"
+    sources = [
+        RawSourceItem(
+            id="news-1",
+            project_id=proj.id,
+            section_code=SectionCode.OWN.value,
+            provider="APIFY",
+            channel="naver_news",
+            title="알파브랜드 수분 세럼 리뉴얼 출시",
+            content="보습 라인 강화",
+            evidence_quote="보습 라인 강화",
+            source_url="https://news.example.com/1",
+            published_at=now,
+            sentiment="NEUTRAL",
+        ),
+        RawSourceItem(
+            id="voc-long-pos",
+            project_id=proj.id,
+            section_code=SectionCode.CONSUMER.value,
+            provider="APIFY",
+            channel="naver_cafe",
+            title="세럼 한 달 실사용 후기",
+            content=long_pos,
+            evidence_quote=long_pos,
+            source_url="https://cafe.example.com/123",
+            published_at=now,
+            sentiment="POSITIVE",
+        ),
+    ]
+    facts = [
+        FactItem(
+            id="f-own",
+            project_id=proj.id,
+            section_code=SectionCode.OWN.value,
+            claim_text="주력 세럼 리뉴얼",
+            evidence_quote="보습 라인 강화",
+            source_name="네이버 뉴스",
+            source_url="https://news.example.com/1",
+        )
+    ]
+
+    deck = build_deterministic_deck(
+        project=proj,
+        facts=facts,
+        sources=sources,
+        datalab_series=[],
+        sns_posts=[],
+        media_assets=[],
+        split_mode=SummarySplitMode.SPLIT_2,
+    )
+    by_type = {s.slide_type: s for s in deck}
+
+    # 1. OWN_PRESS_ANALYSIS must not emit fake SCREEN_ANNOTATED
+    press_slide = by_type["OWN_PRESS_ANALYSIS"]
+    assert all(
+        (a.get("asset_type") if isinstance(a, dict) else None) != "SCREEN_ANNOTATED"
+        for a in (press_slide.visual_assets_json or [])
+    )
+
+    # 2. CONSUMER_VOC_VOICES emits EVIDENCE_INDEX and keeps >62 char quotes up to 110 chars
+    voc_slide = by_type["CONSUMER_VOC_VOICES"]
+    voc_assets = [a for a in (voc_slide.visual_assets_json or []) if isinstance(a, dict)]
+    assert any(a.get("asset_type") == "EVIDENCE_INDEX" for a in voc_assets)
+    ev_index = next(a for a in voc_assets if a.get("asset_type") == "EVIDENCE_INDEX")
+    assert ev_index["metadata"]["items"][0]["source_url"] == "https://cafe.example.com/123"
+    assert len(voc_slide.table_json["rows"][0][0]) > 65
+
+    # 3. OWN_NEW_PRODUCTS drops hollow '-' USP rows in synthesis & omits '-' target footer in PPTX
+    DeckSynthesizer._apply_synthesis(
+        deck,
+        {
+            "own_new_products": {
+                "headcopy": "유효 USP 보유 신제품 중심 포트폴리오 재편",
+                "table": {
+                    "headers": ["라인업", "핵심 스펙·차별점(USP)", "타깃·포지션"],
+                    "rows": [
+                        ["2세대 세럼", "5중 히알루론산 고보습 포뮬러", "-"],
+                        ["미확인 라인", "-", "엔트리급"],
+                    ],
+                },
+                "bullets": [{"claim": "검증된 USP 보유 라인 중심 집중"}],
+            }
+        },
+        SummarySplitMode.SPLIT_2,
+        proj,
+    )
+    prod_slide = by_type["OWN_NEW_PRODUCTS"]
+    assert len(prod_slide.table_json["rows"]) == 1
+    assert prod_slide.table_json["rows"][0][0] == "2세대 세럼"
+
+    # 4. SlideDraftUpdateRequest accepts visual_assets and ReviewService.update_slide persists SLIDE_STYLE
+    req = SlideDraftUpdateRequest(
+        headcopy="편집된 헤드카피",
+        visual_assets=[
+            SlideVisualAsset(
+                asset_type="SLIDE_STYLE",
+                title="사용자 서식 오버라이드",
+                metadata={
+                    "styles": {
+                        "headcopy": {"fontSize": 18, "bold": True, "color": "#E9501F"},
+                        "footnote": {"fontSize": 8, "italic": True},
+                    }
+                },
+            )
+        ],
+    )
+    prod_slide.visual_assets_json = []
+
+    mock_db = MagicMock()
+    mock_db.commit = AsyncMock()
+    svc = ReviewService(mock_db)
+    svc.slide_repo.get_by_id = AsyncMock(return_value=prod_slide)  # type: ignore[method-assign]
+    prod_slide.id = "slide-prod-1"
+    prod_slide.review_status = "NEEDS_REVIEW"
+    prod_slide.updated_at = now
+    resp = asyncio.run(svc.update_slide(proj.id, "slide-prod-1", req))
+    assert prod_slide.visual_assets_json[0]["asset_type"] == "SLIDE_STYLE"
+    assert resp.visual_assets[0].asset_type == "SLIDE_STYLE"
+
+    out_pptx = tmp_path / "hygiene_and_style.pptx"
+    rendered = PPTXRenderer().render(
+        project=proj,
+        slides=[prod_slide, voc_slide, press_slide],
+        datalab_series=[],
+        output_path=out_pptx,
+    )
+    assert rendered == 4
+    prs = Presentation(str(out_pptx))
+    sub_9pt = 0
+    for s in prs.slides:
+        for sh in s.shapes:
+            if getattr(sh, "has_text_frame", False):
+                for p in sh.text_frame.paragraphs:
+                    ps = p.font.size.pt if (p.font and p.font.size) else None
+                    if ps is not None and ps < 8.95:
+                        sub_9pt += 1
+                    for r in p.runs:
+                        rs = (r.font.size.pt if (r.font and r.font.size) else None) or ps
+                        if rs is not None and rs < 8.95:
+                            sub_9pt += 1
+    assert sub_9pt == 0
+    prod_slide_texts = "\n".join(
+        sh.text for sh in prs.slides[1].shapes if getattr(sh, "has_text_frame", False)
+    )
+    assert "타깃·포지션" not in prod_slide_texts
+
