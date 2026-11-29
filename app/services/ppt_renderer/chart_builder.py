@@ -91,7 +91,7 @@ def build_datalab_trend_chart(
         plt.close(fig)
         return None
 
-    ax.set_title(title, fontsize=10.5, fontweight="bold", color="#111111", pad=8)
+    ax.set_title(title, fontsize=10.5, fontweight="bold", color="#111111", pad=24, loc="left")
     ax.set_ylabel("상대 검색지수 (최대=100)", fontsize=8.5, color="#4A4A4A")
     ax.set_ylim(0, 108)
     ax.grid(axis="y", linestyle="--", alpha=0.35, color="#E5E5E5")
@@ -103,7 +103,7 @@ def build_datalab_trend_chart(
         ax.xaxis.set_major_locator(MaxNLocator(nbins=8))
     ax.tick_params(axis="x", labelsize=7.5, rotation=20, colors="#4A4A4A")
     ax.tick_params(axis="y", labelsize=8, colors="#4A4A4A")
-    ax.legend(fontsize=7.5, frameon=False, loc="upper left", ncol=2)
+    ax.legend(fontsize=7.8, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=3)
 
     fig.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -177,7 +177,7 @@ def build_share_of_search_chart(
                 fontweight="bold",
                 color="#E9501F",
             )
-        ax.legend(fontsize=7.8, frameon=False, loc="lower right")
+        ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
     else:
         colors = [
             "#E9501F" if getattr(s, "owner_type", "") == "OWN" else "#262626"
@@ -199,7 +199,7 @@ def build_share_of_search_chart(
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels, fontsize=8.5, color="#111111")
     ax.invert_yaxis()
-    ax.set_title(title[:42], fontsize=9.8, fontweight="bold", color="#111111", pad=8)
+    ax.set_title(title[:42], fontsize=9.8, fontweight="bold", color="#111111", pad=24 if has_shopping else 10, loc="left")
     ax.set_xlabel("구간 합산 점유율 (%)", fontsize=8, color="#4A4A4A")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
@@ -352,9 +352,9 @@ def build_price_discount_chart(
     ax.set_yticks(y_pos)
     ax.set_yticklabels(labels, fontsize=8.8, color="#111111")
     ax.invert_yaxis()
-    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=8)
+    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=24, loc="left")
     ax.set_xlabel(f"단위: {unit}", fontsize=8.5, color="#4A4A4A")
-    ax.legend(fontsize=8, frameon=False, loc="lower right")
+    ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.grid(axis="x", linestyle="--", alpha=0.35, color="#E5E5E5")
@@ -486,6 +486,79 @@ def build_marketing_heatmap_chart(
         sp.set_visible(False)
     ax.tick_params(length=0)
     ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=20)
+
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=200, facecolor="#FFFFFF")
+    plt.close(fig)
+    return output_path
+
+
+def build_positioning_map_chart(
+    *,
+    points: list[dict[str, Any]],
+    title: str = "검색 점유율(SoS) × 성장률(%) 2x2 포지셔닝 맵",
+    output_path: Path,
+) -> Path | None:
+    """Render a 2x2 strategic quadrant scatter plot with non-overlapping brand labels."""
+    valid = [p for p in points if isinstance(p, dict) and str(p.get("label") or "").strip()]
+    if len(valid) < 2:
+        return None
+    _configure_korean_font()
+    sos_vals = [float(p.get("sos") or 0.0) for p in valid]
+    growth_vals = [float(p.get("growth") or 0.0) for p in valid]
+
+    mid_x = sum(sos_vals) / len(sos_vals)
+    mid_y = 0.0
+    max_x = max(sos_vals + [10.0]) * 1.25
+    min_y = min(growth_vals + [-10.0]) - 8.0
+    max_y = max(growth_vals + [10.0]) + 10.0
+
+    fig, ax = plt.subplots(figsize=(5.8, 3.3), dpi=200)
+    ax.axvline(mid_x, color="#D4D4D4", linestyle="--", linewidth=1.1, zorder=1)
+    ax.axhline(mid_y, color="#D4D4D4", linestyle="--", linewidth=1.1, zorder=1)
+
+    for idx, p in enumerate(valid):
+        x = float(p.get("sos") or 0.0)
+        y = float(p.get("growth") or 0.0)
+        is_own = bool(p.get("is_own", False))
+        lbl = str(p.get("label") or "")[:16]
+        ax.scatter(
+            [x],
+            [y],
+            s=170 if is_own else 105,
+            color="#E9501F" if is_own else "#111111",
+            alpha=0.92,
+            edgecolors="#FFFFFF",
+            linewidth=1.5,
+            zorder=4 if is_own else 3,
+            label="자사" if is_own else ("경쟁사" if idx == 1 else None),
+        )
+        dy = 7 if idx % 2 == 0 else -12
+        ax.annotate(
+            f"{lbl} ({x:.1f}%)",
+            (x, y),
+            xytext=(0, dy),
+            textcoords="offset points",
+            ha="center",
+            fontsize=8.0,
+            fontweight="bold" if is_own else "normal",
+            color="#E9501F" if is_own else "#111111",
+        )
+
+    ax.set_xlim(0, max_x)
+    ax.set_ylim(min_y, max_y)
+    ax.text(max_x * 0.97, max_y - 2.0, "고점유·성장 우위", ha="right", va="top", fontsize=7.5, color="#1F8A5B", fontweight="bold")
+    ax.text(max_x * 0.03, min_y + 2.0, "저점유·정체 구간", ha="left", va="bottom", fontsize=7.5, color="#8C8C8C")
+    ax.set_title(title[:46], fontsize=9.8, fontweight="bold", color="#111111", pad=22, loc="left")
+    ax.set_xlabel("검색 점유율 (SoS, %)", fontsize=8.2, color="#4A4A4A")
+    ax.set_ylabel("전기 대비 증감률 (%)", fontsize=8.2, color="#4A4A4A")
+    ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_color("#D4D4D4")
+    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.grid(linestyle=":", alpha=0.35, color="#E5E5E5")
 
     fig.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)

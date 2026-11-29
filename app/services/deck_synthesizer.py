@@ -14,6 +14,7 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import Project
 from app.schemas.common import SectionCode, SummarySplitMode
+from app.services.deck_sections import drop_mostly_empty_columns
 from app.services.deck_blueprint import (
     attach_verified_source_urls,
     build_deterministic_deck,
@@ -30,11 +31,10 @@ PPT_STYLE_PROMPT_RULES = (
     "[작성 규칙 — PTKOREA 실무 보고서 기준]\n"
     "1) 어미 통일: 모든 headcopy·bullet claim은 반드시 명사형 종결(~함, ~음, ~증가, ~우위, ~필요, ~집중)로 끝냄. '~다.', '~입니다.', '~됩니다.' 서술형 절대 금지.\n"
     "2) AI 말투/메타 용어 금지: '단일 분석 타겟', '비교 경쟁 세트', '수집·검증 원천', '관찰된 특징', '트랙 분기', '제공된 자료에 따르면', 당연한 배경 설명('분석 대상은 OOO다') 사용 금지.\n"
-    "3) 3초 룰 Action Title(headcopy): 공백 포함 48자 이내로 이 장표에서 가장 중요한 핵심 결론·수치·원인 1줄만 직관적으로 제시.\n"
-    "4) 표 가독성·의미 중심 원칙: 영문 SKU·규격 코드(예: '55/20 EXP')에는 한국어 규격·용도 해석(예: '20인치 기내용')을 병기하고, '공식몰 주력 라인'·'공식몰 행사 제품'·'공식몰 신제품 표시' 같은 무의미한 상태 복붙 대신 실제 소재·타깃·가격 포지션('프리미엄 기내용·상시 고할인', '신제품 정가 방어')을 서술함. 모든 행에 동일한 '출처' 열을 중복 추가하지 않음(출처는 footnote/부록 표기).\n"
-    "5) 잘림 방지 길이 제한: bullet claim은 공백 포함 55자 이내 완결 문장, 표 셀은 36자 이내 완결 어구로 작성해 '...' 생략이 생기지 않게 함.\n"
-    "6) 결측 표기: 확인 불가 수치는 창작하지 말고 표 셀에는 '-'만 표기('확인 못 함' 도배 금지).\n"
-    "7) 포맷: 마크다운(**), 각주([1]), 문자열 내 큰따옴표 대신 작은따옴표(')만 사용, 음수 '-' 유지."
+    "3) 글자 수 하드 리밋 (말줄임표 '…' 원천 차단): headcopy 44자 이내, bullet claim 45자 이내(핵심 제목 22자 + 부연 23자 형태 권장), 표 셀 32자 이내 완결 어구로 작성.\n"
+    "4) 핵심 결론(So What) 압축: 표·차트가 있는 장표는 이미 표에 나온 숫자를 하단 bullet에서 단순 반복하지 말고, '그래서 무엇을 의미하는가(So What)' 핵심 시사점 2개만 압축 작성.\n"
+    "5) 노이즈 필터링 & 결측 표기: 브랜드·카테고리 핵심과 무관한 대행사 수상·단순 언급 뉴스/게시물은 인용 제외. 확인 불가 수치는 창작 금지, 표 셀은 '-'만 표기.\n"
+    "6) 소수점 통일 & 포맷: 모든 '%' 수치는 소수점 1자리(예: 11.9%)로 통일. 마크다운(**), 각주([1]), 큰따옴표 대신 작은따옴표(')만 사용, 음수 '-' 유지."
 )
 
 SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
@@ -141,7 +141,9 @@ def _sanitize_table(
         if len(set(col_vals)) <= 1:
             headers = headers[:-1]
             clean_rows = [row[:-1] for row in clean_rows]
-    return {"headers": headers, "rows": clean_rows}
+    # Drop columns where >=80% of cells are missing/'-'
+    cleaned_tbl = drop_mostly_empty_columns({"headers": headers, "rows": clean_rows}, is_appendix=is_appendix)
+    return cleaned_tbl
 
 
 def _parse_kr_price_token(num_str: str, unit: str) -> float | None:
@@ -353,7 +355,7 @@ class DeckSynthesizer:
         )
 
         merge_lock = asyncio.Lock()
-        runners = [
+        stage1_runners = [
             ("batch_overview_own", "자사 프로필·신제품·가격", self._run_batch_overview_own_core(project, ctx)),
             ("batch_own_channels", "자사 채널·인스타·유튜브·언론", self._run_batch_own_channels_press(project, ctx)),
             ("batch_market", "시장 규모·수요·유통·플레이어", self._run_batch_market(project, ctx)),
@@ -361,7 +363,6 @@ class DeckSynthesizer:
             ("batch_comp_mkt", "경쟁 SNS·언론·마케팅 6분류", self._run_batch_comp_sns_press_mkt(project, ctx)),
             ("batch_consumer_voc", "소비자 타깃·VOC·브랜드 인식", self._run_batch_consumer_voc(project, ctx)),
             ("batch_consumer_bench", "소셜 트렌드·벤치마크", self._run_batch_consumer_trends_bench(project, ctx)),
-            ("batch_summary_qc", "Executive Summary·3C 요약·AS-IS→TO-BE", self._run_batch_summary_conclusion(project, ctx, split_mode)),
         ]
 
         async def _execute_batch(key: str, label: str, coro: Awaitable[dict[str, Any]]) -> None:
@@ -385,7 +386,31 @@ class DeckSynthesizer:
             if on_batch_complete is not None:
                 await on_batch_complete(key, label, snapshot, err)
 
-        await asyncio.gather(*(_execute_batch(k, lbl, coro) for k, lbl, coro in runners))
+        # Stage 1: Synthesize Part 1~4 evidence & slides concurrently
+        await asyncio.gather(*(_execute_batch(k, lbl, coro) for k, lbl, coro in stage1_runners))
+
+        # Stage 2: Build compact cross-slide context digest so Executive Summary & TO-BE link Part 1~4 causes
+        stage1_digest = [
+            {
+                "section": s.section_code,
+                "title": s.title,
+                "headcopy": s.headcopy,
+                "insights": [str(b.get("claim") or "") for b in (s.bullets_json or [])[:2] if b.get("claim")],
+            }
+            for s in deck
+            if s.section_code in {
+                SectionCode.OWN.value,
+                SectionCode.MARKET.value,
+                SectionCode.COMPETITOR.value,
+                SectionCode.CONSUMER.value,
+            }
+            and s.slide_type != "SECTION_DIVIDER"
+        ]
+        await _execute_batch(
+            "batch_summary_qc",
+            "Executive Summary·3C 요약·AS-IS→TO-BE",
+            self._run_batch_summary_conclusion(project, ctx, split_mode, stage1_digest=stage1_digest),
+        )
         return [sanitize_slide_draft(s) for s in deck]
 
     @staticmethod
@@ -669,20 +694,28 @@ class DeckSynthesizer:
         )
 
     async def _run_batch_summary_conclusion(
-        self, project: Project, ctx: dict[str, Any], split_mode: SummarySplitMode
+        self,
+        project: Project,
+        ctx: dict[str, Any],
+        split_mode: SummarySplitMode,
+        *,
+        stage1_digest: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         summary_count = 4 if split_mode == SummarySplitMode.SPLIT_4 else 2
+        digest_block = json.dumps(stage1_digest or [], ensure_ascii=False)
         prompt = (
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
-            f"[Perplexity 요약]\n{json.dumps([{'section': r['section'], 'title': r['title'], 'excerpt': r['content'][:800]} for r in ctx['perplexity_reports']], ensure_ascii=False)}\n\n"
+            f"[1~4장 장표별 핵심 결론 요약(인과 연결용)]\n{digest_block}\n\n"
+            f"[Perplexity 요약]\n{json.dumps([{'section': r['section'], 'title': r['title'], 'excerpt': r['content'][:700]} for r in ctx['perplexity_reports']], ensure_ascii=False)}\n\n"
             f"[데이터랩]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
             f"[SNS·뉴스 요약]\n{json.dumps({'profiles': ctx['sns_profiles'], 'top_posts': ctx['sns_posts'][:6], 'press_count': len(ctx['news_items'])}, ensure_ascii=False)}\n\n"
             f"[VOC 샘플]\n{json.dumps(ctx['consumer_voc'][:10], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
-            "아래 4개 섹션 JSON을 작성해줘.\n"
-            "- overview: Executive Summary 장표용. {headcopy(전체 핵심 결론 1줄 <=48자), table:{headers:['핵심 영역','주요 현황 및 인사이트'], rows(정확히 4행: '1. 자사', '2. 시장', '3. 경쟁', '4. 소비자' — 각 행 인사이트 <=56자)}, bullets:[{claim, evidence_quote, source_name}](전략적 시사점 3개 <=55자)}\n"
-            f"- summary_parts: 길이 {summary_count} 배열. 각 원소={{headcopy, table:{{headers:['영역','확인된 핵심 사실','전략적 의미'], rows}}, bullets:[{{claim, evidence_quote, source_name}}] (반드시 3개)}}\n"
-            "- as_is_to_be: {headcopy, as_is_points(3개 명사형 완결 문장), key_issues(3개 명사형 완결 문장), to_be_directions(3개 명사형 완결 문장)}\n"
+            "아래 4개 섹션 JSON을 작성해줘. 특히 as_is_to_be와 overview는 1~4장 팩트를 독립 나열하지 말고 "
+            "'A 현상(예: 상시 고할인/SNS 성과 편차) → B 결과(소비자 신뢰 의심/전환 저조) → C 전략 필요'처럼 장표 간 인과관계를 직접 연결해 작성.\n"
+            "- overview: Executive Summary 장표용. {headcopy(전체 핵심 결론 1줄 <=44자), table:{headers:['핵심 영역','주요 현황 및 인사이트'], rows(정확히 4행: '1. 자사', '2. 시장', '3. 경쟁', '4. 소비자' — 각 행 인사이트 <=52자)}, bullets:[{claim, evidence_quote, source_name}](서로 다른 파트를 엮는 인과적 시사점 2~3개 <=45자)}\n"
+            f"- summary_parts: 길이 {summary_count} 배열. 각 원소={{headcopy, table:{{headers:['영역','확인된 핵심 사실','전략적 의미'], rows}}, bullets:[{{claim, evidence_quote, source_name}}] (So What 핵심 시사점 2개)}}\n"
+            "- as_is_to_be: {headcopy, as_is_points(1·3장 근거 기반 현재 진단 3개), key_issues(4장 VOC·시장 결과와 연결된 핵심 원인 3개), to_be_directions(인과를 해결할 실행 전략 3개)}\n"
             "- data_gaps: {headcopy, table:{headers:['미확인(공백) 항목','미수집 사유','보완 과제'], rows(4~5행)}, bullets:[{{claim, evidence_quote, source_name}}] (2개)}"
         )
         return await self.claude.complete_json(

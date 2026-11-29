@@ -16,6 +16,28 @@ def _extract_year_month(raw: Any) -> str | None:
     return None
 
 
+_NOISE_AWARD_TOKENS = ("수상", "어워드", "대행사", "대상 선정", "소비자만족지수", "올해의 브랜드 대상")
+
+
+def _is_relevant_press_item(item: Any, brand_names: list[str]) -> bool:
+    """Filter out unrelated press articles (e.g. agency award blurbs) that lack brand focus."""
+    title = (getattr(item, "title", "") or "").strip()
+    content_head = (getattr(item, "content", "") or "")[:240]
+    lower_title = title.lower()
+    lower_head = f"{title} {content_head}".lower()
+    clean_brands = [b.strip().lower() for b in brand_names if b and b.strip()]
+    if not clean_brands:
+        return True
+    in_title = any(b in lower_title for b in clean_brands)
+    if any(tok in title for tok in _NOISE_AWARD_TOKENS) and not in_title:
+        return False
+    if in_title or any(b in lower_head for b in clean_brands):
+        return True
+    meta = getattr(item, "metadata_json", None) or {}
+    meta_brand = str(meta.get("brand_name") or "").strip().lower()
+    return bool(meta_brand and meta_brand in clean_brands and not any(tok in title for tok in _NOISE_AWARD_TOKENS))
+
+
 class PressMetricsService:
     """Computes verified monthly counts, topic mix, and brand shares from collected news sources."""
 
@@ -33,6 +55,7 @@ class PressMetricsService:
                 getattr(s, "channel", "") == "news_press"
                 or "보도" in (getattr(s, "title", "") or "")
             )
+            and _is_relevant_press_item(s, brand_names)
         ]
 
         monthly: Counter[str] = Counter()
