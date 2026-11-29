@@ -82,7 +82,7 @@ class PressMetricsService:
         ]
         sample_rows = [
             [
-                str((getattr(it, "metadata_json", None) or {}).get("published_date_raw") or "확인 못 함")[:12],
+                str((getattr(it, "metadata_json", None) or {}).get("published_date_raw") or "-")[:12],
                 str((getattr(it, "metadata_json", None) or {}).get("brand_name") or "-"),
                 str((getattr(it, "metadata_json", None) or {}).get("topic_tag") or "보도"),
                 (getattr(it, "title", "") or "")[:60],

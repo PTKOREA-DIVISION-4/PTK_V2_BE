@@ -294,7 +294,7 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
             if getattr(shape, "has_text_frame", False)
         )
         for required_marker in [
-            "0. 분석 개요",
+            "Executive Summary",
             "1. 자사 분석",
             "2. 시장 분석",
             "3. 경쟁사 분석",

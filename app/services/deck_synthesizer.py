@@ -63,7 +63,7 @@ def _sanitize_bullets(raw_list: Any, fallback: list[dict[str, Any]]) -> list[dic
     seen_claims: set[str] = set()
     for item in raw_list[:4]:
         if isinstance(item, str):
-            claim = smart_truncate(item, 150)
+            claim = smart_truncate(polish_korean_ppt_style(item), 110)
             if not claim or claim in seen_claims:
                 continue
             seen_claims.add(claim)
@@ -79,7 +79,7 @@ def _sanitize_bullets(raw_list: Any, fallback: list[dict[str, Any]]) -> list[dic
             continue
         if not isinstance(item, dict):
             continue
-        claim = smart_truncate(item.get("claim"), 150)
+        claim = smart_truncate(polish_korean_ppt_style(item.get("claim")), 110)
         if not claim or claim in seen_claims:
             continue
         seen_claims.add(claim)
@@ -87,7 +87,7 @@ def _sanitize_bullets(raw_list: Any, fallback: list[dict[str, Any]]) -> list[dic
         cleaned.append(
             {
                 "claim": claim,
-                "evidence_quote": smart_truncate(item.get("evidence_quote"), 130) or None,
+                "evidence_quote": smart_truncate(item.get("evidence_quote"), 110) or None,
                 "source_name": smart_truncate(item.get("source_name"), 40) or None,
                 "source_url": raw_url if raw_url.startswith("http") else None,
                 "fact_id": item.get("fact_id"),
@@ -108,21 +108,33 @@ def _sanitize_table(raw_tbl: Any, fallback: dict[str, Any] | None) -> dict[str, 
     for r in rows_raw[:7]:
         if not isinstance(r, list):
             continue
-        padded = [smart_truncate(str(r[i]), 82) if i < len(r) else "-" for i in range(n_cols)]
+        padded = []
+        for i in range(n_cols):
+            val = smart_truncate(polish_korean_ppt_style(str(r[i]), convert_endings=False), 72) if i < len(r) else "-"
+            if val in {"확인 못 함", "미확인", "확인 불가", "N/A", "없음"}:
+                val = "-"
+            padded.append(val or "-")
         clean_rows.append(padded)
     return {"headers": headers, "rows": clean_rows} if clean_rows else fallback
 
 
+_META_KPI_LABELS = ("단일 분석 타겟", "비교 경쟁 세트", "수집·검증 원천", "분석 트랙", "시장 확보 자료")
+
+
 def _sanitize_kpis(raw_kpis: Any, fallback: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not isinstance(raw_kpis, list) or not raw_kpis:
+    if not isinstance(raw_kpis, list):
         return fallback
+    if len(raw_kpis) == 0:
+        return []
     out: list[dict[str, Any]] = []
     for item in raw_kpis[:4]:
         if not isinstance(item, dict):
             continue
-        label = clean_slide_text(item.get("label"))[:26]
+        label = polish_korean_ppt_style(item.get("label"), convert_endings=False)[:26]
         val = clean_slide_text(item.get("value"))[:24]
-        if not label or not val:
+        if not label or not val or any(meta in label for meta in _META_KPI_LABELS):
+            continue
+        if val in {"확인 못 함", "미확인", "-"}:
             continue
         out.append(
             {
@@ -132,7 +144,7 @@ def _sanitize_kpis(raw_kpis: Any, fallback: list[dict[str, Any]]) -> list[dict[s
                 "basis": clean_slide_text(item.get("basis"))[:32] or None,
             }
         )
-    return out or fallback
+    return out
 
 
 def _sanitize_bar_items(raw_items: Any) -> list[dict[str, Any]]:
@@ -256,14 +268,14 @@ class DeckSynthesizer:
 
         merge_lock = asyncio.Lock()
         runners = [
-            ("batch_overview_own", "개요·자사 프로필·가격", self._run_batch_overview_own_core(project, ctx)),
+            ("batch_overview_own", "자사 프로필·신제품·가격", self._run_batch_overview_own_core(project, ctx)),
             ("batch_own_channels", "자사 채널·인스타·유튜브·언론", self._run_batch_own_channels_press(project, ctx)),
             ("batch_market", "시장 규모·수요·유통·플레이어", self._run_batch_market(project, ctx)),
             ("batch_comp_core", "경쟁 매트릭스·1:1 심층", self._run_batch_comp_matrix_detail(project, ctx)),
             ("batch_comp_mkt", "경쟁 SNS·언론·마케팅 6분류", self._run_batch_comp_sns_press_mkt(project, ctx)),
             ("batch_consumer_voc", "소비자 타깃·VOC·브랜드 인식", self._run_batch_consumer_voc(project, ctx)),
             ("batch_consumer_bench", "소셜 트렌드·벤치마크", self._run_batch_consumer_trends_bench(project, ctx)),
-            ("batch_summary_qc", "3C 요약·AS-IS→TO-BE·공백 감사", self._run_batch_summary_conclusion(project, ctx, split_mode)),
+            ("batch_summary_qc", "Executive Summary·3C 요약·AS-IS→TO-BE", self._run_batch_summary_conclusion(project, ctx, split_mode)),
         ]
 
         async def _execute_batch(key: str, label: str, coro: Awaitable[dict[str, Any]]) -> None:
@@ -388,26 +400,25 @@ class DeckSynthesizer:
     ) -> dict[str, Any]:
         own_reports = [r for r in ctx["perplexity_reports"] if r["section"] in {"1_OWN", "3_COMPETITOR"}]
         prompt = (
-            f"타겟: {ctx['target']} | 기간: {ctx['period']} | 경쟁: {', '.join(ctx['competitors']) or '없음'}\n\n"
+            f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 자사·경쟁 리서치]\n{json.dumps(own_reports, ensure_ascii=False)}\n\n"
             f"[데이터랩]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
-            "아래 4개 슬라이드 블록 JSON을 작성해줘. 근거 없는 숫자 창작 금지(없으면 '확인 못 함').\n"
-            "중요: 음수('-') 부호 유지, 마크다운(**)/각주([1]) 금지, 문자열 내 큰따옴표 대신 작은따옴표(') 사용.\n"
-            "각 블록은 서로 다른 관점의 bullets 3개({claim, evidence_quote, source_name, source_url}) 포함. 각 claim은 공백 포함 55자 이내의 완결된 한국어 1문장으로 작성(중간 절단 금지).\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
+            "아래 3개 자사 핵심 슬라이드 블록 JSON을 작성해줘.\n"
+            "각 블록은 서로 다른 관점의 bullets 3개({claim, evidence_quote, source_name, source_url}) 포함.\n"
             "반환 JSON 키:\n"
-            "- overview: {headcopy, bullets(3개), footnote}\n"
-            "- own_profile: {headcopy, kpi_cards(최대4개), table:{headers:['진단 구분','핵심 지표','출처'], rows}, bullets(3개), footnote}\n"
+            "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개), table:{headers:['진단 구분','핵심 지표','출처'], rows}, bullets(3개), footnote}\n"
             "- own_new_products: {headcopy, table:{headers:['라인업/신제품','핵심 스펙·USP','타겟 용도','출처'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- own_products_price: {headcopy, table:{headers:['라인업/규격','특징·소재','정가 / 할인가(할인율)','출처'], rows(3~5행)}, "
             "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](3~5개, 원문 가격 확인 시만), bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a senior strategy director at PTKOREA Division 4 building a verified Korean Factbook. "
-                "Never invent statistics or strip negative '-' signs. Return valid RFC8259 JSON only."
+                "You are a senior strategy director at PTKOREA Division 4 building an executive Korean Factbook. "
+                "Write crisp Korean PPT noun-ending headlines and bullets (~함, ~음, ~필요). Never use '~다.' endings or invent statistics. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
-            max_tokens=5200,
+            max_tokens=5000,
         )
 
     async def _run_batch_own_channels_press(
@@ -416,23 +427,25 @@ class DeckSynthesizer:
         own_reports = [r for r in ctx["perplexity_reports"] if r["section"] == "1_OWN"]
         own_posts = [p for p in ctx["sns_posts"] if p["owner"] == "OWN"]
         prompt = (
-            f"타겟: {ctx['target']} | 기간: {ctx['period']}\n\n"
+            f"분석 대상: {ctx['target']} | 기간: {ctx['period']}\n\n"
             f"[자사 리서치]\n{json.dumps(own_reports, ensure_ascii=False)}\n\n"
             f"[SNS 계정/자사 게시물]\n{json.dumps({'profiles': ctx['sns_profiles'], 'posts': own_posts}, ensure_ascii=False)}\n\n"
             f"[언론 보도 샘플]\n{json.dumps(ctx['news_items'][:10], ensure_ascii=False)}\n\n"
-            "아래 5개 자사 채널·PR 블록 JSON을 작성해줘. 마크다운(**)/각주([1]) 금지, 문자열 내 작은따옴표(')만 사용.\n"
-            "각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수. 각 claim은 55자 이내 완결된 한국어 1문장으로 작성.\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
+            "아래 5개 자사 채널·PR 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
+            "특히 SNS TOP 5(own_instagram_top5, own_youtube_top5)는 단순 수치 나열이 아니라 "
+            "headcopy에 '왜 반응이 터졌는가' 핵심 결론 1줄(<=48자), bullets 3개에 [1) 바이럴 핵심 요인, 2) 고반응 포맷·소재 공통 패턴, 3) 자사 채널 적용 시사점]을 담아 작성.\n"
             "반환 JSON 키:\n"
             "- own_channels: {headcopy, bullets(3개 — 공식 채널 팔로워·효율 진단), footnote}\n"
-            "- own_instagram_top5: {headcopy, bullets(3개 — 자사 인스타그램 고반응 콘텐츠 패턴·시사점), footnote}\n"
-            "- own_youtube_top5: {headcopy, bullets(3개 — 자사 유튜브 영상 조회·시청 지속 요인), footnote}\n"
+            "- own_instagram_top5: {headcopy, bullets(3개 — 바이럴 원인·공통 패턴·적용 시사점), footnote}\n"
+            "- own_youtube_top5: {headcopy, bullets(3개 — 고조회 원인·영상 포맷 패턴·적용 시사점), footnote}\n"
             "- own_creator_collabs: {headcopy, table:{headers:['게시일','협업·캠페인명','채널','조회·반응','성과 특징'], rows(3~5행)}, bullets(3개), footnote}\n"
             "- own_press_analysis: {headcopy, bullets(3개 — 자사 언론 보도 시기별 이슈·핵심 PR 논조), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior digital & PR director at PTKOREA Division 4. "
-                "Analyze owned IG, YT, creator collaborations, and Korean news press strictly from provided data. "
+                "For SNS TOP 5 slides, lead with why content went viral and actionable creative patterns using concise Korean PPT noun endings (~함, ~음). "
                 "Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
@@ -444,20 +457,21 @@ class DeckSynthesizer:
     ) -> dict[str, Any]:
         mkt_reports = [r for r in ctx["perplexity_reports"] if r["section"] == "2_MARKET"]
         prompt = (
-            f"타겟: {ctx['target']} | 기간: {ctx['period']} | 경쟁: {', '.join(ctx['competitors']) or '없음'}\n\n"
+            f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 시장·유통·플레이어 리서치]\n{json.dumps(mkt_reports, ensure_ascii=False)}\n\n"
             f"[데이터랩 요약]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
-            "아래 4개 시장 분석 슬라이드 블록 JSON을 작성해줘. 근거 없는 숫자 금지(없으면 '확인 못 함').\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
+            "아래 4개 시장 분석 슬라이드 블록 JSON을 작성해줘.\n"
             "반환 JSON 키:\n"
-            "- market_overview: {headcopy, kpi_cards(최대4개), table:{headers:['구분/기관','시장 수치','성장률·기준'], rows}, chart_items:[{label, value(숫자만), highlight(bool)}], chart_unit, chart_title, bullets(3개), footnote}\n"
+            "- market_overview: {headcopy, kpi_cards(실제 시장 규모·성장률 수치가 있을 때만 최대 3개, 없으면 []), table:{headers:['구분/기관','시장 수치','성장률·기준'], rows}, chart_items:[{label, value(숫자만), highlight(bool)}], chart_unit, chart_title, bullets(3개), footnote}\n"
             "- market_demand_trend: {headcopy, table:{headers:['검색 그룹','구분','전후반기 증감','피크 시점'], rows}, bullets(3개 — 계절성·검색 피크 드라이버), footnote}\n"
-            "- market_signals: {headcopy, table:{headers:['신호/규제 항목','관찰 내용 및 근거 수치','전략적 시사점'], rows}, bullets(3개), footnote}\n"
+            "- market_signals: {headcopy, table:{headers:['신호/규제 항목','변화 내용 및 근거 수치','전략적 시사점'], rows}, bullets(3개), footnote}\n"
             "- market_players: {headcopy, table:{headers:['유형','브랜드','포지션 근거','가격대','주 채널'], rows}, bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior market research director at PTKOREA Division 4. "
-                "Synthesize macro market sizing, seasonal demand, retail signals, and player landscape strictly from verified sources. Return valid JSON only."
+                "Synthesize macro market sizing, seasonal demand, retail signals, and player landscape using crisp Korean PPT noun endings (~함, ~음). Return valid JSON only."
             ),
             user_prompt=prompt,
             max_tokens=5000,
@@ -470,11 +484,11 @@ class DeckSynthesizer:
         n_comp = min(4, len(project.competitors))
         comp_list_desc = ", ".join(f"{c.brand_name} {c.product_name}" for c in project.competitors[:4]) or "없음"
         prompt = (
-            f"타겟: {ctx['target']} | 비교 경쟁사({n_comp}개): {comp_list_desc}\n\n"
+            f"분석 대상: {ctx['target']} | 주요 경쟁사({n_comp}개): {comp_list_desc}\n\n"
             f"[경쟁·자사 리서치]\n{json.dumps(comp_reports, ensure_ascii=False)}\n\n"
             f"[데이터랩]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 3개 키(경쟁 매트릭스·가격 추이·경쟁사 1:1 상세 배열) JSON을 작성해줘.\n"
-            "마크다운(**)/각주([1]) 금지, 문자열 내 작은따옴표(') 사용.\n"
             "반환 JSON 키:\n"
             "- competitor_matrix: {headcopy, table:{headers:['구분','자사','경쟁1','경쟁2','경쟁3'], rows(최대5행)}, bullets(3개), footnote}\n"
             "- competitor_price_trend: {headcopy, table:{headers:['브랜드/모델','규격·기준 가격','포지션 특징'], rows}, bullets(3개), footnote}\n"
@@ -483,7 +497,7 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior competitive intelligence director at PTKOREA Division 4. "
-                "Produce sharp 1:1 competitor deep dives strictly grounded in collected research and DataLab metrics. Return valid JSON only."
+                "Produce sharp 1:1 competitor deep dives with Korean PPT noun endings (~함, ~음, ~우위). Return valid JSON only."
             ),
             user_prompt=prompt,
             max_tokens=5800,
@@ -495,13 +509,15 @@ class DeckSynthesizer:
         comp_reports = [r for r in ctx["perplexity_reports"] if r["section"] in {"3_COMPETITOR", "1_OWN"}]
         brands = [project.brand_name, *[c.brand_name for c in project.competitors[:3]]]
         prompt = (
-            f"타겟: {ctx['target']} | 브랜드 비교축: {', '.join(brands)}\n\n"
+            f"분석 대상: {ctx['target']} | 브랜드 비교축: {', '.join(brands)}\n\n"
             f"[경쟁 리서치]\n{json.dumps(comp_reports, ensure_ascii=False)}\n\n"
             f"[SNS 게시물]\n{json.dumps(ctx['sns_posts'], ensure_ascii=False)}\n\n"
             f"[언론 보도]\n{json.dumps(ctx['news_items'], ensure_ascii=False)}\n\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 4개 경쟁사 SNS·언론보도·마케팅 6분류 블록 JSON을 작성해줘. 각 블록 bullets 3개(55자 이내 완결 1문장) 필수.\n"
+            "competitor_sns_top5는 headcopy에 경쟁사 콘텐츠 성공 요인 1줄, bullets 3개에 [바이럴 원인 / 고반응 포맷 패턴 / 자사 차별화 과제]를 작성.\n"
             "반환 JSON 키:\n"
-            "- competitor_sns_top5: {headcopy, bullets(3개 — 경쟁사 콘텐츠 강점·자사 대비 차이), footnote}\n"
+            "- competitor_sns_top5: {headcopy, bullets(3개 — 경쟁사 콘텐츠 바이럴 원인·패턴·자사 차별화), footnote}\n"
             "- competitor_press: {headcopy, bullets(3개 — 자사 vs 경쟁사 언론 보도량 및 PR 메시지 차이), footnote}\n"
             "- competitor_marketing_6: {headcopy, table:{headers:['활동 분류','자사','경쟁1','경쟁2','경쟁3'], "
             "rows(정확히 6행: 디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업, 바이럴·커뮤니티, 미디어·PR — 각 셀 <=34자 완결형)}, "
@@ -511,7 +527,7 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a marketing strategist at PTKOREA Division 4 auditing competitor SNS, PR coverage, and 6-axis marketing intensity. "
-                "Score heatmap cells 1-5 strictly based on collected evidence. Return valid JSON only."
+                "Write concise Korean PPT noun endings (~함, ~음). Score heatmap cells 1-5 strictly based on collected evidence. Return valid JSON only."
             ),
             user_prompt=prompt,
             max_tokens=5600,
@@ -522,10 +538,11 @@ class DeckSynthesizer:
     ) -> dict[str, Any]:
         cons_reports = [r for r in ctx["perplexity_reports"] if r["section"] in {"4_CONSUMER", "1_OWN"}]
         prompt = (
-            f"타겟: {ctx['target']} | 경쟁: {', '.join(ctx['competitors']) or '없음'}\n\n"
+            f"분석 대상: {ctx['target']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 소비자 리서치]\n{json.dumps(cons_reports, ensure_ascii=False)}\n\n"
             f"[실소비자 커뮤니티/블로그 VOC]\n{json.dumps(ctx['consumer_voc'], ensure_ascii=False)}\n\n"
-            "아래 4개 소비자 분석 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}, 55자 이내 완결 1문장) 필수.\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
+            "아래 4개 소비자 분석 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
             "반환 JSON 키:\n"
             "- consumer_target: {headcopy, table:{headers:['타깃 페르소나','이용 장면','핵심 구매 기준(KBF)','불만/이탈 장벽'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- consumer_voc: {headcopy, bullets(3개 — 감성 분포 및 채널별 발화 특성), footnote}\n"
@@ -535,7 +552,7 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior consumer insights director at PTKOREA Division 4. "
-                "Extract real KBF triggers, friction points, and brand perception differences strictly from Korean VOC & reports. "
+                "Extract real KBF triggers, friction points, and brand perception differences with Korean PPT noun endings (~함, ~음). "
                 "Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
@@ -547,10 +564,11 @@ class DeckSynthesizer:
     ) -> dict[str, Any]:
         cons_reports = [r for r in ctx["perplexity_reports"] if r["section"] in {"4_CONSUMER", "2_MARKET"}]
         prompt = (
-            f"타겟: {ctx['target']} | 기간: {ctx['period']}\n\n"
+            f"분석 대상: {ctx['target']} | 기간: {ctx['period']}\n\n"
             f"[소비자·소셜 트렌드 및 타 업종 벤치마크 리서치]\n{json.dumps(cons_reports, ensure_ascii=False)}\n\n"
             f"[SNS 고반응 포맷 참고]\n{json.dumps(ctx['sns_posts'][:8], ensure_ascii=False)}\n\n"
-            "아래 3개 트렌드·벤치마크 블록 JSON을 작성해줘. 구체적 사례 브랜드와 메커니즘이 확인되면 명시하고, 없으면 '확인 못 함'.\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
+            "아래 3개 트렌드·벤치마크 블록 JSON을 작성해줘. 구체적 사례 브랜드와 메커니즘을 명시하고 미확인 수치는 '-' 처리.\n"
             "반환 JSON 키:\n"
             "- consumer_trends_social: {headcopy, table:{headers:['트렌드 영역','최근 소비·콘텐츠 변화','캠페인 적용 기회'], rows(3~4행)}, bullets(3개), footnote}\n"
             "- consumer_benchmarks: {headcopy, table:{headers:['벤치마크 영역','선도 브랜드·사례','성과/반응 메커니즘','적용 가능성'], rows(3~4행)}, bullets(3개), footnote}\n"
@@ -558,7 +576,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a creative & trend strategist at PTKOREA Division 4 translating social trends and cross-industry benchmarks into actionable plans. Return valid JSON only."
+                "You are a creative & trend strategist at PTKOREA Division 4 translating social trends and cross-industry benchmarks into actionable plans with crisp Korean PPT noun endings. Return valid JSON only."
             ),
             user_prompt=prompt,
             max_tokens=4800,
@@ -569,23 +587,25 @@ class DeckSynthesizer:
     ) -> dict[str, Any]:
         summary_count = 4 if split_mode == SummarySplitMode.SPLIT_4 else 2
         prompt = (
-            f"타겟: {ctx['target']} | 기간: {ctx['period']} | 경쟁: {', '.join(ctx['competitors']) or '없음'}\n\n"
+            f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 요약]\n{json.dumps([{'section': r['section'], 'title': r['title'], 'excerpt': r['content'][:800]} for r in ctx['perplexity_reports']], ensure_ascii=False)}\n\n"
             f"[데이터랩]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
             f"[SNS·뉴스 요약]\n{json.dumps({'profiles': ctx['sns_profiles'], 'top_posts': ctx['sns_posts'][:6], 'press_count': len(ctx['news_items'])}, ensure_ascii=False)}\n\n"
             f"[VOC 샘플]\n{json.dumps(ctx['consumer_voc'][:10], ensure_ascii=False)}\n\n"
-            "아래 3개 섹션 JSON을 작성해줘. 마크다운(**), 각주([1]) 금지, 문자열 내부 작은따옴표(') 사용.\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
+            "아래 4개 섹션 JSON을 작성해줘.\n"
+            "- overview: Executive Summary 장표용. {headcopy(전체 핵심 결론 1줄 <=48자), table:{headers:['핵심 영역','주요 현황 및 인사이트'], rows(정확히 4행: '1. 자사', '2. 시장', '3. 경쟁', '4. 소비자' — 각 행 인사이트 <=56자)}, bullets:[{claim, evidence_quote, source_name}](전략적 시사점 3개 <=55자)}\n"
             f"- summary_parts: 길이 {summary_count} 배열. 각 원소={{headcopy, table:{{headers:['영역','확인된 핵심 사실','전략적 의미'], rows}}, bullets:[{{claim, evidence_quote, source_name}}] (반드시 3개)}}\n"
-            "- as_is_to_be: {headcopy, as_is_points(3개 완결 문장), key_issues(3개 완결 문장), to_be_directions(3개 완결 문장)}\n"
-            "- data_gaps: {headcopy, table:{headers:['확인 불가(공백) 항목','미수집 사유','보완 과제'], rows(4~5행)}, bullets:[{{claim, evidence_quote, source_name}}] (2개)}"
+            "- as_is_to_be: {headcopy, as_is_points(3개 명사형 완결 문장), key_issues(3개 명사형 완결 문장), to_be_directions(3개 명사형 완결 문장)}\n"
+            "- data_gaps: {headcopy, table:{headers:['미확인(공백) 항목','미수집 사유','보완 과제'], rows(4~5행)}, bullets:[{{claim, evidence_quote, source_name}}] (2개)}"
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You synthesize executive 3C recaps, AS-IS->TO-BE strategy, and transparent data-gap audits for PTKOREA Division 4. "
+                "You synthesize Executive Summary, 3C recaps, AS-IS->TO-BE strategy, and data-gap audits for PTKOREA Division 4 using concise Korean PPT noun endings (~함, ~음, ~필요). "
                 "Return valid JSON only without markdown."
             ),
             user_prompt=prompt,
-            max_tokens=5000,
+            max_tokens=5800,
         )
 
     @staticmethod
@@ -638,9 +658,9 @@ class DeckSynthesizer:
                 block = res.get(key_map[slide.slide_type])
                 if not isinstance(block, dict):
                     continue
-                hc = clean_slide_text(block.get("headcopy"))
+                hc = polish_korean_ppt_style(block.get("headcopy"))
                 if hc:
-                    slide.headcopy = hc[:360]
+                    slide.headcopy = hc[:180]
                 if "kpi_cards" in block and slide.slide_type not in (sns_slides | press_slides):
                     slide.kpi_cards_json = _sanitize_kpis(block.get("kpi_cards"), list(slide.kpi_cards_json or []))
                 if "table" in block and slide.slide_type not in press_slides:
@@ -680,9 +700,9 @@ class DeckSynthesizer:
             elif slide.slide_type == "COMPETITOR_DETAIL":
                 if comp_detail_idx < len(comp_details) and isinstance(comp_details[comp_detail_idx], dict):
                     block = comp_details[comp_detail_idx]
-                    hc = clean_slide_text(block.get("headcopy"))
+                    hc = polish_korean_ppt_style(block.get("headcopy"))
                     if hc:
-                        slide.headcopy = hc[:360]
+                        slide.headcopy = hc[:180]
                     slide.table_json = _sanitize_table(block.get("table"), slide.table_json)
                     slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
                 comp_detail_idx += 1
@@ -690,9 +710,9 @@ class DeckSynthesizer:
             elif slide.slide_type == "SUMMARY_PART":
                 if summary_idx < len(summary_parts) and isinstance(summary_parts[summary_idx], dict):
                     block = summary_parts[summary_idx]
-                    hc = clean_slide_text(block.get("headcopy"))
+                    hc = polish_korean_ppt_style(block.get("headcopy"))
                     if hc:
-                        slide.headcopy = hc[:360]
+                        slide.headcopy = hc[:180]
                     slide.table_json = _sanitize_table(block.get("table"), slide.table_json)
                     slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
                 summary_idx += 1
@@ -700,23 +720,23 @@ class DeckSynthesizer:
             elif slide.slide_type == "CONCLUSION_ASIS_TOBE":
                 a2b = res.get("as_is_to_be")
                 if isinstance(a2b, dict):
-                    hc = clean_slide_text(a2b.get("headcopy"))
+                    hc = polish_korean_ppt_style(a2b.get("headcopy"))
                     if hc:
-                        slide.headcopy = hc[:360]
+                        slide.headcopy = hc[:180]
                     existing_a2b = slide.as_is_to_be_json or {}
                     slide.as_is_to_be_json = {
                         "as_is_points": [
-                            clean_slide_text(x)[:135]
+                            polish_korean_ppt_style(x)[:120]
                             for x in (a2b.get("as_is_points") or existing_a2b.get("as_is_points", []))
                             if clean_slide_text(x)
                         ][:3],
                         "key_issues": [
-                            clean_slide_text(x)[:135]
+                            polish_korean_ppt_style(x)[:120]
                             for x in (a2b.get("key_issues") or existing_a2b.get("key_issues", []))
                             if clean_slide_text(x)
                         ][:3],
                         "to_be_directions": [
-                            clean_slide_text(x)[:135]
+                            polish_korean_ppt_style(x)[:120]
                             for x in (a2b.get("to_be_directions") or existing_a2b.get("to_be_directions", []))
                             if clean_slide_text(x)
                         ][:3],
