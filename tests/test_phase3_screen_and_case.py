@@ -182,14 +182,14 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
     )
     by_type = {s.slide_type: s for s in deck}
 
-    # Verify SCREEN_ANNOTATED emitted on OWN_NEW_PRODUCTS & OWN_CREATOR_COLLABS
-    prod_asset = by_type["OWN_NEW_PRODUCTS"].visual_assets_json[0]
-    assert prod_asset["asset_type"] == "SCREEN_ANNOTATED"
-    assert len(prod_asset["metadata"]["annotations"]) == 3
+    # Verify OWN_NEW_PRODUCTS does NOT emit SCREEN_ANNOTATED (uses showcase cards),
+    # while OWN_CREATOR_COLLABS emits zone-anchored SCREEN_ANNOTATED
+    assert by_type["OWN_NEW_PRODUCTS"].visual_assets_json == []
 
     collab_asset = by_type["OWN_CREATOR_COLLABS"].visual_assets_json[0]
     assert collab_asset["asset_type"] == "SCREEN_ANNOTATED"
     assert collab_asset["local_path"] == str(card_own)
+    assert [a.get("zone") for a in collab_asset["metadata"]["annotations"]] == ["visual", "metrics", "caption"]
 
     # Verify CASE_STUDY_BOARD emitted on COMPETITOR_MARKETING_DETAIL & CONSUMER_BENCHMARK_DETAIL
     comp_case = by_type["COMPETITOR_MARKETING_DETAIL"].visual_assets_json[0]
@@ -202,10 +202,18 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
     assert bench_case["asset_type"] == "CASE_STUDY_BOARD"
     assert len(bench_case["metadata"]["execution_points"]) == 3
 
-    # Verify _apply_synthesis syncs table rows into SCREEN_ANNOTATED and CASE_STUDY_BOARD
+    # Verify _apply_synthesis preserves zone-anchored labels for SCREEN_ANNOTATED and syncs CASE_STUDY_BOARD
     DeckSynthesizer._apply_synthesis(
         deck,
         {
+            "own_creator_collabs": {
+                "headcopy": "크리에이터 아침 루틴 협업 릴스 32만 조회 달성",
+                "bullets": [
+                    {"claim": "실사용 숏폼 포맷이 초반 시선 이탈 방지에 기여함"},
+                    {"claim": "조회 32만 대비 참여율 0.81%로 오가닉 반응 양호"},
+                    {"claim": "해시태그 검색 유입 연계 캠페인 확대 필요"},
+                ],
+            },
             "own_new_products": {
                 "headcopy": "저분자 보습 USP 강화로 핵심 타깃 전환 확대",
                 "table": {
@@ -215,7 +223,7 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
                         ["미니 앰플", "휴대용 트래블 규격", "2030 첫 구매층"],
                     ],
                 },
-                "bullets": [{"claim": "보습 지속력 임상 근거 강조"}],
+                "bullets": [{"claim": "보습 지속력 임상 근거 강조", "evidence_quote": "전면에 내세웠다."}],
             },
             "competitor_marketing_detail": {
                 "headcopy": "경쟁사 숏폼 챌린지 기반 바이럴 성과 극대화",
@@ -232,14 +240,21 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
         SummarySplitMode.SPLIT_2,
         project,
     )
-    synced_ann = by_type["OWN_NEW_PRODUCTS"].visual_assets_json[0]["metadata"]["annotations"]
-    assert synced_ann[0]["label"] == "2세대 세럼"
-    assert "5중 히알루론산" in synced_ann[0]["detail"]
+    from app.services.deck_sections import sanitize_slide_draft
+
+    sanitize_slide_draft(by_type["OWN_NEW_PRODUCTS"])
+    eq_cleaned = by_type["OWN_NEW_PRODUCTS"].bullets_json[0]["evidence_quote"] or ""
+    assert not eq_cleaned.endswith("내세웠다.")
+
+    synced_ann = by_type["OWN_CREATOR_COLLABS"].visual_assets_json[0]["metadata"]["annotations"]
+    assert synced_ann[0]["zone"] == "visual"
+    assert synced_ann[0]["label"] == "① 콘텐츠·포맷"
+    assert "실사용 숏폼 포맷" in synced_ann[0]["detail"]
 
     synced_exec = by_type["COMPETITOR_MARKETING_DETAIL"].visual_assets_json[0]["metadata"]["execution_points"]
     assert any("릴스 챌린지" in pt for pt in synced_exec)
 
-    # Render full PPTX including SCREEN_ANNOTATED + CASE_STUDY_BOARD slides and verify 0 sub_9pt_runs
+    # Render full PPTX including Showcase Cards + SCREEN_ANNOTATED + CASE_STUDY_BOARD and verify 0 sub_9pt_runs
     out_pptx = tmp_path / "phase3_screen_and_case.pptx"
     rendered = PPTXRenderer().render(
         project=project,
@@ -273,5 +288,7 @@ def test_phase3_screen_annotated_and_case_board_generation_sync_and_pptx(tmp_pat
                             sub_9pt_runs += 1
     assert sub_9pt_runs == 0
     joined = "\n".join(texts)
+    assert "핵심 USP" in joined
+    assert "타깃·포지션" in joined
     assert "진행 방식" in joined
     assert "소비자 반응 (VOC)" in joined

@@ -261,6 +261,8 @@ class SlideBuilder:
             )
         elif is_asis_tobe:
             self._draw_asis_tobe(slide, draft.as_is_to_be_json or {}, top=body_top, height=6.84 - body_top)
+        elif draft.slide_type == "OWN_NEW_PRODUCTS" and draft.table_json:
+            self._draw_product_showcase_cards(slide, draft.table_json, top=body_top, height=body_height)
         elif screen_asset is not None:
             self._draw_screen_annotated(slide, screen_asset, top=body_top, height=body_height)
         elif case_asset is not None:
@@ -1121,15 +1123,6 @@ class SlideBuilder:
             txt_run.font.bold = True
             txt_run.font.color.rgb = COLOR_TEXT_MAIN
 
-            quote = smart_truncate(clean_slide_text(str(b.get("evidence_quote") or "")), 42)
-            if quote and quote not in claim:
-                qp = tf.add_paragraph()
-                qp.space_before = Pt(3)
-                qp.text = quote
-                qp.font.name = FONT_FAMILY
-                qp.font.size = TYPO_FOOTNOTE
-                qp.font.color.rgb = COLOR_TEXT_SUB
-
     def _draw_asis_tobe(
         self, slide: Slide, data: dict[str, Any], *, top: float, height: float
     ) -> None:
@@ -1752,65 +1745,67 @@ class SlideBuilder:
         cp.font.color.rgb = COLOR_TEXT_SUB
 
         has_img = bool(local_path and Path(str(local_path)).exists())
-        content_y = top + 0.48
+        zone1_y = top + 0.46
+        zone1_h = min(1.55, height * 0.40)
+
+        # Zone ①: Headline / Thumbnail Band with anchored pin 1
         if has_img:
-            img_w = 2.65
-            img_h = min(1.85, max(1.0, height - 1.15))
+            img_w = 2.40
+            img_h = max(0.85, zone1_h - 0.08)
             try:
                 slide.shapes.add_picture(
                     str(local_path),
                     Inches(left_x + 0.22),
-                    Inches(content_y),
+                    Inches(zone1_y),
                     width=Inches(img_w),
                     height=Inches(img_h),
                 )
             except Exception:
                 has_img = False
 
-        txt_x = left_x + (3.05 if has_img else 0.22)
-        txt_w = left_w - (3.25 if has_img else 0.44)
+        txt_x = left_x + (2.78 if has_img else 0.22)
+        txt_w = left_w - (3.18 if has_img else 0.68)
 
         tb_title = slide.shapes.add_textbox(
-            Inches(txt_x), Inches(content_y), Inches(txt_w), Inches(0.55)
+            Inches(txt_x), Inches(zone1_y), Inches(txt_w), Inches(zone1_h - 0.06)
         )
         ttf = tb_title.text_frame
         ttf.word_wrap = True
         tp = ttf.paragraphs[0]
         tp.text = smart_truncate(screen_title, 70)
         tp.font.name = FONT_FAMILY
-        tp.font.size = Pt(12)
+        tp.font.size = Pt(12.5)
         tp.font.bold = True
         tp.font.color.rgb = COLOR_BLACK
 
-        tb_snip = slide.shapes.add_textbox(
-            Inches(txt_x),
-            Inches(content_y + 0.56),
-            Inches(txt_w),
-            Inches(max(0.65, height - 1.55)),
+        # Zone ②: Metrics Band directly beneath headline/thumbnail
+        zone2_y = zone1_y + zone1_h + 0.12
+        zone2_h = 0.56
+        metrics_bg = slide.shapes.add_shape(
+            MSO_SHAPE.ROUNDED_RECTANGLE,
+            Inches(left_x + 0.22),
+            Inches(zone2_y),
+            Inches(left_w - 0.44),
+            Inches(zone2_h),
         )
-        stf = tb_snip.text_frame
-        stf.word_wrap = True
-        sp = stf.paragraphs[0]
-        sp.text = smart_truncate(snippet, 135)
-        sp.font.name = FONT_FAMILY
-        sp.font.size = Pt(10)
-        sp.font.color.rgb = COLOR_TEXT_SUB
-
+        metrics_bg.adjustments[0] = 0.12
+        metrics_bg.fill.solid()
+        metrics_bg.fill.fore_color.rgb = COLOR_SURFACE
+        metrics_bg.line.color.rgb = COLOR_BORDER
         if badges:
-            pill_y = top + height - 0.46
-            pill_w = min(2.05, (left_w - 0.60) / len(badges))
+            pill_w = min(2.00, (left_w - 1.05) / len(badges))
             for b_i, b_txt in enumerate(badges):
-                px = left_x + 0.22 + b_i * (pill_w + 0.12)
+                px = left_x + 0.34 + b_i * (pill_w + 0.10)
                 pill = slide.shapes.add_shape(
                     MSO_SHAPE.ROUNDED_RECTANGLE,
                     Inches(px),
-                    Inches(pill_y),
+                    Inches(zone2_y + 0.12),
                     Inches(pill_w),
-                    Inches(0.30),
+                    Inches(0.32),
                 )
                 pill.adjustments[0] = 0.2
                 pill.fill.solid()
-                pill.fill.fore_color.rgb = COLOR_SURFACE if b_i > 0 else RGBColor(0xFF, 0xF4, 0xEE)
+                pill.fill.fore_color.rgb = COLOR_WHITE if b_i > 0 else RGBColor(0xFF, 0xF4, 0xEE)
                 pill.line.color.rgb = COLOR_ORANGE if b_i == 0 else COLOR_BORDER
                 ptf = pill.text_frame
                 ptf.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -1822,15 +1817,43 @@ class SlideBuilder:
                 pp.font.bold = True
                 pp.font.color.rgb = COLOR_ORANGE if b_i == 0 else COLOR_TEXT_MAIN
 
-        # Anchor 3 numbered callout pins on the evidence screen
+        # Zone ③: Caption / Excerpt Box
+        zone3_y = zone2_y + zone2_h + 0.12
+        zone3_h = max(0.70, (top + height - 0.16) - zone3_y)
+        snip_bg = slide.shapes.add_shape(
+            MSO_SHAPE.ROUNDED_RECTANGLE,
+            Inches(left_x + 0.22),
+            Inches(zone3_y),
+            Inches(left_w - 0.44),
+            Inches(zone3_h),
+        )
+        snip_bg.adjustments[0] = 0.06
+        snip_bg.fill.solid()
+        snip_bg.fill.fore_color.rgb = COLOR_WHITE
+        snip_bg.line.color.rgb = COLOR_BORDER
+        tb_snip = slide.shapes.add_textbox(
+            Inches(left_x + 0.36),
+            Inches(zone3_y + 0.08),
+            Inches(left_w - 1.05),
+            Inches(zone3_h - 0.16),
+        )
+        stf = tb_snip.text_frame
+        stf.word_wrap = True
+        sp = stf.paragraphs[0]
+        sp.text = smart_truncate(snippet, 135)
+        sp.font.name = FONT_FAMILY
+        sp.font.size = Pt(10.5)
+        sp.font.color.rgb = COLOR_TEXT_SUB
+
+        # Anchor pins 1, 2, 3 directly onto Zones 1, 2, 3
         pin_coords = [
-            (left_x + left_w - 0.36, content_y - 0.02),
-            (txt_x - 0.14 if has_img else left_x + left_w - 0.36, content_y + 0.62),
-            (left_x + left_w - 0.36, top + height - 0.46),
+            (left_x + left_w - 0.50, zone1_y + 0.04),
+            (left_x + left_w - 0.56, zone2_y + 0.14),
+            (left_x + left_w - 0.56, zone3_y + 0.10),
         ]
         for p_idx, (px, py) in enumerate(pin_coords[: max(1, len(annotations))], start=1):
             pin = slide.shapes.add_shape(
-                MSO_SHAPE.OVAL, Inches(px), Inches(py), Inches(0.26), Inches(0.26)
+                MSO_SHAPE.OVAL, Inches(px), Inches(py), Inches(0.28), Inches(0.28)
             )
             pin.fill.solid()
             pin.fill.fore_color.rgb = COLOR_ORANGE
@@ -1848,7 +1871,7 @@ class SlideBuilder:
             pp.font.bold = True
             pp.font.color.rgb = COLOR_WHITE
 
-        # Right 40%: 3 stacked explanation cards
+        # Right 40%: 3 vertically balanced explanation cards
         n_ann = max(1, len(annotations))
         ann_gap = 0.12
         ann_h = max(0.75, (height - ann_gap * (n_ann - 1)) / n_ann)
@@ -1869,10 +1892,10 @@ class SlideBuilder:
 
             badge = slide.shapes.add_shape(
                 MSO_SHAPE.OVAL,
-                Inches(right_x + 0.14),
-                Inches(ay + 0.14),
-                Inches(0.28),
-                Inches(0.28),
+                Inches(right_x + 0.16),
+                Inches(ay + max(0.12, (ann_h - 0.30) / 2.0)),
+                Inches(0.30),
+                Inches(0.30),
             )
             badge.fill.solid()
             badge.fill.fore_color.rgb = COLOR_ORANGE
@@ -1885,33 +1908,156 @@ class SlideBuilder:
             bp.alignment = PP_ALIGN.CENTER
             bp.text = str(ann.get("num") or idx + 1)
             bp.font.name = FONT_FAMILY
-            bp.font.size = Pt(10)
+            bp.font.size = Pt(10.5)
             bp.font.bold = True
             bp.font.color.rgb = COLOR_WHITE
 
             atb = slide.shapes.add_textbox(
-                Inches(right_x + 0.52),
-                Inches(ay + 0.10),
-                Inches(right_w - 0.66),
-                Inches(ann_h - 0.18),
+                Inches(right_x + 0.56),
+                Inches(ay + 0.08),
+                Inches(right_w - 0.70),
+                Inches(ann_h - 0.16),
             )
             atf = atb.text_frame
             atf.word_wrap = True
+            atf.vertical_anchor = MSO_ANCHOR.MIDDLE
             p1 = atf.paragraphs[0]
             p1.text = smart_truncate(str(ann.get("label") or f"포인트 {idx + 1}"), 26)
             p1.font.name = FONT_FAMILY
-            p1.font.size = Pt(11)
+            p1.font.size = Pt(12)
             p1.font.bold = True
             p1.font.color.rgb = COLOR_BLACK
             p2 = atf.add_paragraph()
             p2.space_before = Pt(3)
             p2.text = smart_truncate(str(ann.get("detail") or ""), 78)
             p2.font.name = FONT_FAMILY
-            p2.font.size = Pt(10)
+            p2.font.size = Pt(10.5)
             p2.font.color.rgb = COLOR_TEXT_SUB
 
         SlideBuilder._draw_baseline_rule(slide, left=left_x, top=top + height, width=left_w)
         SlideBuilder._draw_baseline_rule(slide, left=right_x, top=top + height, width=right_w)
+
+    @staticmethod
+    def _draw_product_showcase_cards(
+        slide: Slide,
+        table_json: dict[str, Any] | None,
+        *,
+        top: float,
+        height: float,
+    ) -> None:
+        rows = [r for r in ((table_json or {}).get("rows") or []) if isinstance(r, list) and r][:4]
+        if not rows:
+            return
+        n_cols = len(rows)
+        gap = 0.22 if n_cols > 1 else 0.0
+        card_w = (12.23 - gap * max(0, n_cols - 1)) / n_cols
+
+        for idx, row in enumerate(rows):
+            cx = 0.55 + idx * (card_w + gap)
+            is_primary = idx == 0
+            accent = COLOR_ORANGE if is_primary else COLOR_BLACK
+
+            card = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(cx),
+                Inches(top),
+                Inches(card_w),
+                Inches(height),
+            )
+            card.adjustments[0] = 0.03
+            card.fill.solid()
+            card.fill.fore_color.rgb = COLOR_WHITE
+            card.line.color.rgb = COLOR_ORANGE if is_primary else COLOR_BORDER
+            card.line.width = Pt(1.25 if is_primary else 0.75)
+
+            top_bar = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE,
+                Inches(cx + 0.02),
+                Inches(top + 0.02),
+                Inches(card_w - 0.04),
+                Inches(0.06),
+            )
+            top_bar.fill.solid()
+            top_bar.fill.fore_color.rgb = accent
+            top_bar.line.fill.background()
+
+            num_tb = slide.shapes.add_textbox(
+                Inches(cx + 0.16), Inches(top + 0.14), Inches(card_w - 0.32), Inches(0.24)
+            )
+            np = num_tb.text_frame.paragraphs[0]
+            np.text = f"{idx + 1:02d}"
+            np.font.name = FONT_FAMILY
+            np.font.size = Pt(11)
+            np.font.bold = True
+            np.font.color.rgb = COLOR_ORANGE if is_primary else COLOR_TEXT_MUTED
+
+            prod_name = clean_slide_text(str(row[0] or "-"))
+            title_tb = slide.shapes.add_textbox(
+                Inches(cx + 0.16), Inches(top + 0.38), Inches(card_w - 0.32), Inches(0.55)
+            )
+            ttf = title_tb.text_frame
+            ttf.word_wrap = True
+            tp = ttf.paragraphs[0]
+            tp.text = smart_truncate(prod_name, 34)
+            tp.font.name = FONT_FAMILY
+            tp.font.size = Pt(14)
+            tp.font.bold = True
+            tp.font.color.rgb = COLOR_BLACK
+
+            usp_txt = clean_slide_text(str(row[1] if len(row) > 1 else "-"))
+            usp_y = top + 1.00
+            usp_h = max(0.85, height - 1.92)
+            usp_box = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(cx + 0.16),
+                Inches(usp_y),
+                Inches(card_w - 0.32),
+                Inches(usp_h),
+            )
+            usp_box.adjustments[0] = 0.06
+            usp_box.fill.solid()
+            usp_box.fill.fore_color.rgb = COLOR_SURFACE
+            usp_box.line.color.rgb = COLOR_BORDER
+            utf = usp_box.text_frame
+            utf.word_wrap = True
+            utf.margin_left = Inches(0.10)
+            utf.margin_right = Inches(0.10)
+            utf.margin_top = Inches(0.08)
+            up1 = utf.paragraphs[0]
+            up1.text = "핵심 USP"
+            up1.font.name = FONT_FAMILY
+            up1.font.size = Pt(9.5)
+            up1.font.bold = True
+            up1.font.color.rgb = accent
+            up2 = utf.add_paragraph()
+            up2.space_before = Pt(4)
+            up2.text = smart_truncate(polish_korean_ppt_style(usp_txt), 72)
+            up2.font.name = FONT_FAMILY
+            up2.font.size = Pt(11.5)
+            up2.font.bold = True
+            up2.font.color.rgb = COLOR_TEXT_MAIN
+
+            target_txt = clean_slide_text(str(row[2] if len(row) > 2 else "-"))
+            tgt_tb = slide.shapes.add_textbox(
+                Inches(cx + 0.16),
+                Inches(usp_y + usp_h + 0.10),
+                Inches(card_w - 0.32),
+                Inches(0.72),
+            )
+            gtf = tgt_tb.text_frame
+            gtf.word_wrap = True
+            gp1 = gtf.paragraphs[0]
+            gp1.text = "타깃·포지션"
+            gp1.font.name = FONT_FAMILY
+            gp1.font.size = Pt(9.5)
+            gp1.font.bold = True
+            gp1.font.color.rgb = COLOR_TEXT_MUTED
+            gp2 = gtf.add_paragraph()
+            gp2.space_before = Pt(2)
+            gp2.text = smart_truncate(polish_korean_ppt_style(target_txt), 54)
+            gp2.font.name = FONT_FAMILY
+            gp2.font.size = Pt(10.5)
+            gp2.font.color.rgb = COLOR_TEXT_SUB
 
     @staticmethod
     def _draw_case_study_board(

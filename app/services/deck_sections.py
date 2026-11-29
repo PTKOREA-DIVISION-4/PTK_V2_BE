@@ -249,10 +249,7 @@ def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
             {
                 **b,
                 "claim": smart_truncate(_clean_and_localize(b.get("claim")), 110),
-                "evidence_quote": smart_truncate(
-                    normalize_percentage_precision(localize_system_tokens(clean_slide_text(b.get("evidence_quote")))),
-                    100,
-                )
+                "evidence_quote": smart_truncate(_clean_and_localize(b.get("evidence_quote")), 100)
                 or None,
                 "source_name": smart_truncate(localize_system_tokens(b.get("source_name")), 40) or None,
             }
@@ -771,31 +768,11 @@ def build_own_section_slides(
     )
     order += 1
 
-    # 1-2. 신제품 출시 동향 & USP
-    own_web_srcs = [s for s in sources if s.section_code == SectionCode.OWN.value and s.source_url]
-    top_own_web = next((s for s in own_web_srcs if s.provider == "PERPLEXITY"), own_web_srcs[0] if own_web_srcs else None)
+    # 1-2. 신제품 출시 동향 & USP (Dedicated Product Lineup Showcase Cards)
     new_prod_rows = [
         [f"{project.product_name} (주력)", "주력 기능·소재 차별점", "핵심 실사용 타깃"],
         ["신규 확장 라인업", "신제품 스펙·라인업 확장", "세분화 수요 공략"],
     ]
-    new_prod_screen = _build_screen_annotated_asset(
-        title=f"{project.brand_name} 제품·공식 소개 원문 화면",
-        channel_type="MALL",
-        source_url=top_own_web.source_url if top_own_web else None,
-        screen_title=(top_own_web.title if top_own_web else f"{project.brand_name} {project.product_name} 공식 스펙·USP"),
-        published_at=(top_own_web.published_at.strftime("%Y-%m-%d") if top_own_web and top_own_web.published_at else str(project.period_end)),
-        screen_snippet=(
-            (top_own_web.evidence_quote or top_own_web.content)
-            if top_own_web
-            else f"{project.brand_name} '{project.product_name}' 주력 기능·소재 USP 및 신규 라인업 포지셔닝 근거"
-        ),
-        metrics_badges=[f"주력: {project.product_name}", project.industry_category[:18]],
-        annotations=[
-            {"num": 1, "label": "주력 라인업 USP", "detail": f"{project.product_name} 핵심 차별 포인트 요약"},
-            {"num": 2, "label": "핵심 스펙·소재", "detail": clean_slide_text(own_facts[0].claim_text)[:64] if own_facts else "주력 스펙 및 기능 검증 포인트"},
-            {"num": 3, "label": "타깃 포지션", "detail": "핵심 실사용 타깃 및 세분화 수요 공략 방향"},
-        ],
-    )
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -808,7 +785,7 @@ def build_own_section_slides(
                 "headers": ["라인업·신제품 (규격/용도)", "핵심 스펙·차별점(USP)", "타깃 고객·포지션"],
                 "rows": new_prod_rows,
             },
-            visual_assets_json=[new_prod_screen],
+            visual_assets_json=[],
             bullets_json=facts_to_bullets(
                 own_facts[1:] or own_facts,
                 fallback_claim=f"{project.brand_name} 신규 출시 라인업 및 기술·디자인 USP 분석",
@@ -999,23 +976,23 @@ def build_own_section_slides(
     ] or [["기간 내 수집", "크리에이터 협업 탐지 건 부족", "-", "-", "-"]]
 
     top_collab = collab_sns[0] if collab_sns else (own_sns[0] if own_sns else None)
+    c_path = (
+        asset_by_id[top_collab.media_asset_id].local_path
+        if top_collab is not None and top_collab.media_asset_id in asset_by_id
+        else None
+    )
     collab_visuals: list[dict[str, Any]] = []
-    if top_collab is not None:
+    if top_collab is not None and (c_path or int(top_collab.views or 0) > 0):
         c_views = max(0, int(top_collab.views or 0))
         c_likes = max(0, int(top_collab.likes or 0))
         c_comments = max(0, int(top_collab.comments or 0))
         er_txt = f"ER {((c_likes + c_comments) / c_views) * 100:.2f}%" if c_views > 0 else "반응 집계"
-        c_path = (
-            asset_by_id[top_collab.media_asset_id].local_path
-            if top_collab.media_asset_id in asset_by_id
-            else None
-        )
         collab_visuals.append(
             _build_screen_annotated_asset(
                 title=f"대표 협업·고성과 콘텐츠 원문 ({top_collab.platform})",
                 channel_type=top_collab.platform.upper(),
                 source_url=top_collab.post_url,
-                screen_title=f"{top_collab.brand_label} · {top_collab.platform} 협업/시딩 사례",
+                screen_title=f"{top_collab.brand_label} · {top_collab.platform} 협업/시딩 대표 사례",
                 published_at=top_collab.published_at.strftime("%Y-%m-%d"),
                 screen_snippet=top_collab.caption or "협업·캠페인 원문 캡션",
                 metrics_badges=[
@@ -1024,9 +1001,9 @@ def build_own_section_slides(
                     er_txt,
                 ],
                 annotations=[
-                    {"num": 1, "label": "협업 포맷·소재", "detail": smart_truncate(top_collab.caption, 60) or "실사용 중심 크리에이터 협업 포맷"},
-                    {"num": 2, "label": "조회·참여율 실체", "detail": f"{er_txt} 기준 유료 노출 vs 오가닉 반응 밀도 점검"},
-                    {"num": 3, "label": "확산·전환 포인트", "detail": clean_slide_text(own_facts[0].claim_text)[:60] if own_facts else "시딩 연계 검색 유입 강화 필요"},
+                    {"num": 1, "zone": "visual", "label": "① 콘텐츠·포맷", "detail": smart_truncate(top_collab.caption, 60) or "실사용 중심 크리에이터 협업 포맷"},
+                    {"num": 2, "zone": "metrics", "label": "② 조회·참여율 실체", "detail": f"{er_txt} 기준 유료 노출 vs 오가닉 반응 밀도 점검"},
+                    {"num": 3, "zone": "caption", "label": "③ 본문·확산 포인트", "detail": clean_slide_text(own_facts[0].claim_text)[:60] if own_facts else "시딩 연계 검색 유입 강화 필요"},
                 ],
                 local_path=c_path,
             )
@@ -1093,9 +1070,9 @@ def build_own_section_slides(
                 screen_snippet=f"주제 분류: {top_art[2] if len(top_art) > 2 else '일반'} · 총 {press_summary['total_articles']}건 중 고유 이슈 {press_summary['unique_issue_count']}건 집계",
                 metrics_badges=[f"보도 {press_summary['total_articles']}건", f"고유 이슈 {press_summary['unique_issue_count']}건", f"보도자료 {press_summary['pr_release_ratio_pct']:.1f}%"],
                 annotations=[
-                    {"num": 1, "label": "핵심 보도 논조", "detail": f"{top_art[2] if len(top_art) > 2 else '일반'} 중심 대외 커뮤니케이션 전개"},
-                    {"num": 2, "label": "고유 이슈 클러스터", "detail": f"유사 보도자료 재배포 묶음 기준 실제 이슈 {press_summary['unique_issue_count']}건"},
-                    {"num": 3, "label": "PR 시사점", "detail": f"기획 기사 비중 {press_summary['editorial_ratio_pct']:.1f}% 보강 필요"},
+                    {"num": 1, "zone": "visual", "label": "① 핵심 보도 논조", "detail": f"{top_art[2] if len(top_art) > 2 else '일반'} 중심 대외 커뮤니케이션 전개"},
+                    {"num": 2, "zone": "metrics", "label": "② 고유 이슈 클러스터", "detail": f"유사 보도자료 재배포 묶음 기준 실제 이슈 {press_summary['unique_issue_count']}건"},
+                    {"num": 3, "zone": "caption", "label": "③ PR 시사점", "detail": f"기획 기사 비중 {press_summary['editorial_ratio_pct']:.1f}% 보강 필요"},
                 ],
                 reading_guide=press_guide,
             )

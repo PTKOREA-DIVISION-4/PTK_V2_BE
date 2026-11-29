@@ -886,28 +886,16 @@ class DeckSynthesizer:
                             slide.visual_assets_json = [first, *assets[1:]]
                     elif atype == "SCREEN_ANNOTATED":
                         meta = dict(first.get("metadata") or {})
-                        synth_rows = [
-                            r for r in ((slide.table_json or {}).get("rows") or [])
-                            if isinstance(r, list) and r
-                        ]
+                        existing_anns = [a for a in (meta.get("annotations") or []) if isinstance(a, dict)]
+                        default_labels = ("① 콘텐츠·포맷", "② 조회·참여율 실체", "③ 확산·시사점")
+                        default_zones = ("visual", "metrics", "caption")
                         synth_bullets = [b for b in (slide.bullets_json or []) if isinstance(b, dict) and b.get("claim")]
-                        if synth_rows:
+                        if synth_bullets:
                             meta["annotations"] = [
                                 {
                                     "num": idx + 1,
-                                    "label": smart_truncate(clean_slide_text(str(r[0])), 22),
-                                    "detail": smart_truncate(
-                                        polish_korean_ppt_style(" · ".join(clean_slide_text(str(c)) for c in r[1:] if clean_slide_text(str(c)) and str(c) != "-")),
-                                        72,
-                                    ) or smart_truncate(clean_slide_text(str(r[0])), 72),
-                                }
-                                for idx, r in enumerate(synth_rows[:3])
-                            ]
-                        elif synth_bullets:
-                            meta["annotations"] = [
-                                {
-                                    "num": idx + 1,
-                                    "label": f"핵심 포인트 0{idx + 1}",
+                                    "zone": str(existing_anns[idx].get("zone")) if idx < len(existing_anns) and existing_anns[idx].get("zone") else default_zones[idx],
+                                    "label": str(existing_anns[idx].get("label")) if idx < len(existing_anns) and existing_anns[idx].get("label") else default_labels[idx],
                                     "detail": smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 72),
                                 }
                                 for idx, b in enumerate(synth_bullets[:3])
