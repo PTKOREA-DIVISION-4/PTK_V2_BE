@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
 from pptx import Presentation
 
 from app.models.collection import DataLabSeries, RawSourceItem, SnsTopPost
@@ -10,6 +11,7 @@ from app.models.factbook import FactItem
 from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.deck_blueprint import build_deterministic_deck, polish_korean_ppt_style
+from app.services.deck_synthesizer import DeckSynthesizer, PPT_STYLE_PROMPT_RULES
 from app.services.ppt_renderer.renderer import PPTXRenderer
 
 
@@ -169,3 +171,94 @@ def test_executive_summary_and_pptx_polish(tmp_path: Path) -> None:
     assert found_varied_col_widths
     assert non_appendix_links == 0
     assert appendix_links >= 1
+
+
+@pytest.mark.asyncio
+async def test_deck_synthesizer_runs_all_8_batches_with_ppt_style_guard() -> None:
+    class _FakeClaude:
+        def __init__(self) -> None:
+            self.prompts: list[str] = []
+
+        async def complete_json(self, *, system_prompt: str, user_prompt: str, max_tokens: int = 4000):
+            del system_prompt, max_tokens
+            self.prompts.append(user_prompt)
+            if "overview: Executive Summary" in user_prompt:
+                return {
+                    "overview": {
+                        "headcopy": "브랜드A 검색 점유율 65% 우위를 유지하고 있다.",
+                        "table": {
+                            "headers": ["핵심 영역", "주요 현황 및 인사이트"],
+                            "rows": [
+                                ["1. 자사", "공식 유튜브 바이럴이 성장을 견인함"],
+                                ["2. 시장", "온라인 중심 수요 재편이 가속화됨"],
+                                ["3. 경쟁", "검색 점유율 격차 유지"],
+                                ["4. 소비자", "경량성·내구성 긍정 발화 다수"],
+                            ],
+                        },
+                        "bullets": [
+                            {"claim": "숏폼 중심 크리에이티브 확장이 필요하다.", "evidence_quote": None, "source_name": "종합"}
+                        ],
+                    },
+                    "summary_parts": [],
+                    "as_is_to_be": {
+                        "headcopy": "실사용 신뢰 기반 전환 전략이 필요하다.",
+                        "as_is_points": ["조회수 대비 구매 전환 근거가 부족하다."],
+                        "key_issues": ["가격 저항 완화가 시급하다."],
+                        "to_be_directions": ["실사용 숏폼 시리즈를 강화한다."],
+                    },
+                    "data_gaps": {"headcopy": "오프라인 매출 데이터는 미확보 상태다."},
+                }
+            if "own_profile" in user_prompt:
+                return {
+                    "own_profile": {
+                        "headcopy": "단일 분석 타겟: 브랜드A 점유율이 상승하고 있다.",
+                        "kpi_cards": [
+                            {"label": "분석 트랙", "value": "Track A"},
+                            {"label": "자사 검색 점유율", "value": "65.0%", "delta": "+24.5%", "basis": "데이터랩"},
+                        ],
+                        "bullets": [
+                            {"claim": "비교 경쟁 세트 대비 검색 모멘텀이 높다.", "evidence_quote": None, "source_name": "데이터랩"}
+                        ],
+                    }
+                }
+            return {}
+
+    proj = Project(
+        id="proj-synth-test",
+        name="브랜드A 팩트북",
+        brand_name="브랜드A",
+        product_name="히어로모델",
+        industry_category="소비재/리테일",
+        analysis_track="REVIEW_CENTRIC",
+        period_start=date(2026, 9, 1),
+        period_end=date(2026, 11, 25),
+        summary_split_mode=SummarySplitMode.SPLIT_2.value,
+    )
+    proj.competitors = []
+
+    fake_claude = _FakeClaude()
+    deck = await DeckSynthesizer(fake_claude).synthesize_deck(  # type: ignore[arg-type]
+        project=proj,
+        sources=[],
+        facts=[],
+        datalab_series=[],
+        sns_posts=[],
+        media_assets=[],
+        split_mode=SummarySplitMode.SPLIT_2,
+    )
+
+    assert len(fake_claude.prompts) == 8
+    assert all(PPT_STYLE_PROMPT_RULES in p for p in fake_claude.prompts)
+
+    overview = next(s for s in deck if s.slide_type == "OVERVIEW")
+    assert overview.headcopy == "브랜드A 검색 점유율 65% 우위를 유지하고 있음"
+    assert overview.bullets_json[0]["claim"] == "숏폼 중심 크리에이티브 확장이 필요"
+    assert len((overview.table_json or {}).get("rows", [])) == 4
+
+    own_prof = next(s for s in deck if s.slide_type == "OWN_PROFILE")
+    assert "단일 분석 타겟" not in own_prof.headcopy
+    assert own_prof.headcopy.endswith("있음")
+    assert all(k["label"] != "분석 트랙" for k in (own_prof.kpi_cards_json or []))
+    assert "주요 경쟁사" in own_prof.bullets_json[0]["claim"]
+    assert own_prof.bullets_json[0]["claim"].endswith("높음")
+

@@ -17,6 +17,7 @@ from app.services.deck_blueprint import (
     attach_verified_source_urls,
     build_deterministic_deck,
     clean_slide_text,
+    polish_korean_ppt_style,
     recompute_index_slide,
     sanitize_slide_draft,
     smart_truncate,
@@ -24,15 +25,25 @@ from app.services.deck_blueprint import (
 
 logger = logging.getLogger(__name__)
 
+PPT_STYLE_PROMPT_RULES = (
+    "[작성 규칙 — PTKOREA 실무 보고서 기준]\n"
+    "1) 어미 통일: 모든 headcopy·bullet claim은 반드시 명사형 종결(~함, ~음, ~증가, ~우위, ~필요, ~집중)로 끝냄. '~다.', '~입니다.', '~됩니다.' 서술형 절대 금지.\n"
+    "2) AI 말투/메타 용어 금지: '단일 분석 타겟', '비교 경쟁 세트', '수집·검증 원천', '관찰된 특징', '트랙 분기', '제공된 자료에 따르면', 당연한 배경 설명('분석 대상은 OOO다') 사용 금지.\n"
+    "3) 3초 룰 Action Title(headcopy): 공백 포함 48자 이내로 이 장표에서 가장 중요한 핵심 결론·수치·원인 1줄만 직관적으로 제시.\n"
+    "4) 잘림 방지 길이 제한: bullet claim은 공백 포함 55자 이내 완결 문장, 표 셀은 36자 이내 완결 어구로 작성해 '...' 생략이 생기지 않게 함.\n"
+    "5) 결측 표기: 확인 불가 수치는 창작하지 말고 표 셀에는 '-'만 표기('확인 못 함' 도배 금지).\n"
+    "6) 포맷: 마크다운(**), 각주([1]), 문자열 내 큰따옴표 대신 작은따옴표(')만 사용, 음수 '-' 유지."
+)
+
 SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
-    ("batch_overview_own", "개요·자사 프로필·가격 장표 AI 합성"),
+    ("batch_overview_own", "자사 프로필·신제품·가격 장표 AI 합성"),
     ("batch_own_channels", "자사 채널·인스타·유튜브·언론 장표 AI 합성"),
     ("batch_market", "시장 규모·수요·유통·플레이어 장표 AI 합성"),
     ("batch_comp_core", "경쟁 매트릭스·1:1 심층 비교 장표 AI 합성"),
     ("batch_comp_mkt", "경쟁 SNS·언론·6분류 히트맵 장표 AI 합성"),
     ("batch_consumer_voc", "소비자 타깃·VOC·브랜드 인식 장표 AI 합성"),
     ("batch_consumer_bench", "소셜 트렌드·크로스 벤치마크 장표 AI 합성"),
-    ("batch_summary_qc", "3C 종합 요약·AS-IS→TO-BE·공백 감사 장표 합성"),
+    ("batch_summary_qc", "Executive Summary·3C 요약·AS-IS→TO-BE 합성"),
 ]
 
 
