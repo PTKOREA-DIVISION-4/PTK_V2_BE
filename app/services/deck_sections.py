@@ -747,11 +747,8 @@ def build_own_section_slides(
     )
     order += 1
 
-    # 1-2. 신제품 출시 동향 & USP (Dedicated Product Lineup Showcase Cards)
-    new_prod_rows = [
-        [f"{project.product_name} (주력)", "주력 기능·소재 차별점", "핵심 실사용 타깃"],
-        ["신규 확장 라인업", "신제품 스펙·라인업 확장", "세분화 수요 공략"],
-    ]
+    # 1-2. 신제품 출시 동향 & USP — 제품별 핵심 스펙 2~3개(' / ' 구분)와 출시·가격을 LLM 이 근거로 채운다.
+    # 고정 일반론 행은 두지 않는다 (채우지 못하면 불릿만 남음).
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -760,10 +757,7 @@ def build_own_section_slides(
             slide_type="OWN_NEW_PRODUCTS",
             title="1-2. 자사 분석 — 신제품 출시 동향 및 주력 라인업 USP",
             headcopy=f"{project.brand_name} 최근 신제품 출시 방향성과 '{project.product_name}' 핵심 기능·소재 차별점 점검",
-            table_json={
-                "headers": ["라인업·신제품 (규격/용도)", "핵심 스펙·차별점(USP)", "타깃 고객·포지션"],
-                "rows": new_prod_rows,
-            },
+            table_json=None,
             visual_assets_json=[],
             bullets_json=facts_to_bullets(
                 own_facts[1:] or own_facts,

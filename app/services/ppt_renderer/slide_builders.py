@@ -98,6 +98,15 @@ _ALIGN_MAP = {
 }
 
 
+_SPEC_SPLIT_RE = re.compile(r"\s+/\s+|\n|;|\s\|\s")
+
+
+def split_spec_points(text: str) -> list[str]:
+    """Split a product spec cell ('A / B / C') into at most 3 trimmed points."""
+    parts = [p.strip(" ·-•") for p in _SPEC_SPLIT_RE.split(text or "")]
+    return [p for p in parts if p][:3]
+
+
 def _case_board_has_content(asset: dict[str, Any]) -> bool:
     meta = asset.get("metadata") or {}
     return bool(
@@ -2155,6 +2164,10 @@ class SlideBuilder:
         top: float,
         height: float,
     ) -> None:
+        """1-2: one full-width row per product — name | spec list | target·launch, sized to its content.
+
+        제품 수와 상관없이 같은 행 레이아웃을 쓰고, 회색 스펙 박스를 장표 높이에 맞춰 늘리지 않는다 (#41).
+        """
         raw_rows = [r for r in ((table_json or {}).get("rows") or []) if isinstance(r, list) and r]
         if not raw_rows:
             return
@@ -2164,117 +2177,113 @@ class SlideBuilder:
             if len(r) > 1 and clean_slide_text(str(r[1] or "")).strip().lower() not in hollow_markers
         ]
         rows = (filtered_rows or raw_rows)[:4]
-        n_cols = len(rows)
-        gap = 0.22 if n_cols > 1 else 0.0
-        card_w = (12.23 - gap * max(0, n_cols - 1)) / n_cols
+        gap = 0.16
+        row_h = min(1.75, (height - gap * (len(rows) - 1)) / len(rows))
+        name_w, side_w = 3.15, 3.05
+        spec_x = 0.55 + name_w + 0.18
+        spec_w = 12.23 - name_w - side_w - 0.36
+        side_x = spec_x + spec_w + 0.18
+
+        def _cell(row: list[Any], i: int) -> str:
+            val = clean_slide_text(str(row[i])) if len(row) > i else ""
+            return "" if val.strip().lower() in hollow_markers else val
 
         for idx, row in enumerate(rows):
-            cx = 0.55 + idx * (card_w + gap)
+            ry = top + idx * (row_h + gap)
             is_primary = idx == 0
             accent = COLOR_ORANGE if is_primary else COLOR_BLACK
 
-            card = slide.shapes.add_shape(
-                MSO_SHAPE.ROUNDED_RECTANGLE,
-                Inches(cx),
-                Inches(top),
-                Inches(card_w),
-                Inches(height),
-            )
-            card.adjustments[0] = 0.03
+            card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.55), Inches(ry), Inches(12.23), Inches(row_h))
+            card.adjustments[0] = 0.06
             card.fill.solid()
             card.fill.fore_color.rgb = COLOR_WHITE
             card.line.color.rgb = COLOR_ORANGE if is_primary else COLOR_BORDER
             card.line.width = Pt(1.25 if is_primary else 0.75)
 
-            top_bar = slide.shapes.add_shape(
-                MSO_SHAPE.RECTANGLE,
-                Inches(cx + 0.02),
-                Inches(top + 0.02),
-                Inches(card_w - 0.04),
-                Inches(0.06),
-            )
-            top_bar.fill.solid()
-            top_bar.fill.fore_color.rgb = accent
-            top_bar.line.fill.background()
+            bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.57), Inches(ry + 0.12), Inches(0.06), Inches(row_h - 0.24))
+            bar.fill.solid()
+            bar.fill.fore_color.rgb = accent
+            bar.line.fill.background()
 
-            num_tb = slide.shapes.add_textbox(
-                Inches(cx + 0.16), Inches(top + 0.14), Inches(card_w - 0.32), Inches(0.24)
-            )
-            np = num_tb.text_frame.paragraphs[0]
-            np.text = f"{idx + 1:02d}"
-            np.font.name = FONT_FAMILY
-            np.font.size = Pt(11)
-            np.font.bold = True
-            np.font.color.rgb = COLOR_ORANGE if is_primary else COLOR_TEXT_MUTED
+            # 제품명
+            ntb = slide.shapes.add_textbox(Inches(0.78), Inches(ry + 0.12), Inches(name_w - 0.30), Inches(row_h - 0.24))
+            ntf = ntb.text_frame
+            ntf.word_wrap = True
+            ntf.margin_left = Inches(0.0)
+            ntf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            p0 = ntf.paragraphs[0]
+            p0.text = f"{idx + 1:02d}" + ("  주력 라인업" if is_primary else "")
+            p0.font.name = FONT_FAMILY
+            p0.font.size = Pt(10)
+            p0.font.bold = True
+            p0.font.color.rgb = COLOR_ORANGE if is_primary else COLOR_TEXT_MUTED
+            p1 = ntf.add_paragraph()
+            p1.space_before = Pt(3)
+            p1.text = smart_truncate(_cell(row, 0) or "-", 34)
+            p1.font.name = FONT_FAMILY
+            p1.font.size = Pt(14)
+            p1.font.bold = True
+            p1.font.color.rgb = COLOR_BLACK
 
-            prod_name = clean_slide_text(str(row[0] or "-"))
-            title_tb = slide.shapes.add_textbox(
-                Inches(cx + 0.16), Inches(top + 0.38), Inches(card_w - 0.32), Inches(0.55)
+            # 핵심 스펙 목록 (' / ' 구분)
+            specs = split_spec_points(_cell(row, 1))
+            spec_box = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE, Inches(spec_x), Inches(ry + 0.12), Inches(spec_w), Inches(row_h - 0.24)
             )
-            ttf = title_tb.text_frame
-            ttf.word_wrap = True
-            tp = ttf.paragraphs[0]
-            tp.text = smart_truncate(prod_name, 34)
-            tp.font.name = FONT_FAMILY
-            tp.font.size = Pt(14)
-            tp.font.bold = True
-            tp.font.color.rgb = COLOR_BLACK
+            spec_box.adjustments[0] = 0.08
+            spec_box.fill.solid()
+            spec_box.fill.fore_color.rgb = COLOR_SURFACE
+            spec_box.line.fill.background()
+            stf = spec_box.text_frame
+            stf.word_wrap = True
+            stf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            stf.margin_left = Inches(0.16)
+            stf.margin_right = Inches(0.12)
+            sp0 = stf.paragraphs[0]
+            sp0.text = "핵심 스펙 · USP"
+            sp0.font.name = FONT_FAMILY
+            sp0.font.size = Pt(9.5)
+            sp0.font.bold = True
+            sp0.font.color.rgb = accent
+            spec_lines = [smart_truncate(polish_korean_ppt_style(x, convert_endings=False), 40) for x in (specs or ["-"])]
+            if row_h < 1.25:
+                # 제품이 많아 행이 낮으면 스펙을 한 줄로 이어 쓴다 (넘침 방지)
+                spec_lines = [" · ".join(spec_lines)]
+            for line in spec_lines:
+                sp = stf.add_paragraph()
+                sp.space_before = Pt(3)
+                sp.text = line if row_h < 1.25 else f"• {line}"
+                sp.font.name = FONT_FAMILY
+                sp.font.size = Pt(11.5 if row_h >= 1.25 else 10.5)
+                sp.font.bold = True
+                sp.font.color.rgb = COLOR_TEXT_MAIN
 
-            usp_txt = clean_slide_text(str(row[1] if len(row) > 1 else "-"))
-            usp_y = top + 1.00
-            usp_h = max(0.85, height - 1.92)
-            usp_box = slide.shapes.add_shape(
-                MSO_SHAPE.ROUNDED_RECTANGLE,
-                Inches(cx + 0.16),
-                Inches(usp_y),
-                Inches(card_w - 0.32),
-                Inches(usp_h),
-            )
-            usp_box.adjustments[0] = 0.06
-            usp_box.fill.solid()
-            usp_box.fill.fore_color.rgb = COLOR_SURFACE
-            usp_box.line.color.rgb = COLOR_BORDER
-            utf = usp_box.text_frame
-            utf.word_wrap = True
-            utf.margin_left = Inches(0.10)
-            utf.margin_right = Inches(0.10)
-            utf.margin_top = Inches(0.08)
-            up1 = utf.paragraphs[0]
-            up1.text = "핵심 USP"
-            up1.font.name = FONT_FAMILY
-            up1.font.size = Pt(9.5)
-            up1.font.bold = True
-            up1.font.color.rgb = accent
-            up2 = utf.add_paragraph()
-            up2.space_before = Pt(4)
-            up2.text = smart_truncate(polish_korean_ppt_style(usp_txt), 72)
-            up2.font.name = FONT_FAMILY
-            up2.font.size = Pt(11.5)
-            up2.font.bold = True
-            up2.font.color.rgb = COLOR_TEXT_MAIN
-
-            target_txt = clean_slide_text(str(row[2] if len(row) > 2 else "-"))
-            if target_txt.strip().lower() not in hollow_markers:
-                tgt_tb = slide.shapes.add_textbox(
-                    Inches(cx + 0.16),
-                    Inches(usp_y + usp_h + 0.10),
-                    Inches(card_w - 0.32),
-                    Inches(0.72),
-                )
-                gtf = tgt_tb.text_frame
-                gtf.word_wrap = True
-                gp1 = gtf.paragraphs[0]
-                gp1.text = "타깃·포지션"
-                gp1.font.name = FONT_FAMILY
-                gp1.font.size = Pt(9.5)
-                gp1.font.bold = True
-                gp1.font.color.rgb = COLOR_TEXT_MUTED
-                gp2 = gtf.add_paragraph()
-                gp2.space_before = Pt(2)
-                gp2.text = smart_truncate(polish_korean_ppt_style(target_txt), 54)
-                gp2.font.name = FONT_FAMILY
-                gp2.font.size = Pt(10.5)
-                gp2.font.color.rgb = COLOR_TEXT_SUB
+            # 타깃·출시
+            side_items = [(lbl, _cell(row, i)) for lbl, i in (("타깃·포지션", 2), ("출시 시기·가격대", 3))]
+            side_items = [(lbl, val) for lbl, val in side_items if val]
+            if side_items:
+                stb = slide.shapes.add_textbox(Inches(side_x), Inches(ry + 0.12), Inches(side_w - 0.18), Inches(row_h - 0.24))
+                ttf = stb.text_frame
+                ttf.word_wrap = True
+                ttf.margin_left = Inches(0.0)
+                ttf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                first = True
+                for lbl, val in side_items:
+                    lp = ttf.paragraphs[0] if first else ttf.add_paragraph()
+                    if not first:
+                        lp.space_before = Pt(6)
+                    first = False
+                    lp.text = lbl
+                    lp.font.name = FONT_FAMILY
+                    lp.font.size = Pt(9.5)
+                    lp.font.bold = True
+                    lp.font.color.rgb = COLOR_TEXT_MUTED
+                    vp = ttf.add_paragraph()
+                    vp.space_before = Pt(1)
+                    vp.text = smart_truncate(polish_korean_ppt_style(val, convert_endings=False), 40)
+                    vp.font.name = FONT_FAMILY
+                    vp.font.size = Pt(10.5)
+                    vp.font.color.rgb = COLOR_TEXT_MAIN
 
     def _draw_case_study_board(
         self,
