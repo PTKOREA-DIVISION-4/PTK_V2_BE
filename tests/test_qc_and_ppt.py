@@ -71,9 +71,9 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
 ) -> None:
     async with test_session_factory() as session:
         proj = Project(
-            name="설화수 윤조에센스 팩트북",
-            brand_name="설화수",
-            product_name="윤조에센스 6세대",
+            name="알파브랜드 알파에센스 팩트북",
+            brand_name="알파브랜드",
+            product_name="알파에센스 6세대",
             industry_category="뷰티/화장품",
             analysis_track="REVIEW_CENTRIC",
             period_start=date(2026, 9, 1),
@@ -85,8 +85,8 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
         session.add(
             CompetitorTarget(
                 project_id=proj.id,
-                brand_name="라네즈",
-                product_name="워터뱅크 크림",
+                brand_name="베타브랜드",
+                product_name="베타뱅크 크림",
                 display_order=0,
             )
         )
@@ -96,14 +96,14 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
         card = downloader.create_placeholder_card(
             project_id=proj.id,
             filename="own_top1.png",
-            title="설화수 Instagram TOP 1",
+            title="알파브랜드 Instagram TOP 1",
             subtitle="좋아요 12,400 / 댓글 320",
         )
         asset = MediaAsset(
             project_id=proj.id,
             asset_type="SNS_THUMBNAIL",
             local_path=card["local_path"],
-            caption="설화수 TOP 1",
+            caption="알파브랜드 TOP 1",
             width=card["width"],
             height=card["height"],
             is_valid=True,
@@ -118,8 +118,8 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
                     section_code=SectionCode.OWN.value,
                     provider="PERPLEXITY",
                     channel="perplexity_research",
-                    title="설화수 윤조에센스 6세대 포지셔닝",
-                    content="윤조에센스 6세대는 세안 후 첫 단계에 사용하는 퍼스트 에센스로 피부 장벽 개선을 강조합니다.",
+                    title="알파브랜드 알파에센스 6세대 포지셔닝",
+                    content="알파에센스 6세대는 세안 후 첫 단계에 사용하는 퍼스트 에센스로 피부 장벽 개선을 강조합니다.",
                     source_url="https://example.com/own",
                     evidence_quote="세안 후 첫 단계에 사용하는 퍼스트 에센스로 피부 장벽 개선을 강조합니다.",
                     review_status="APPROVED",
@@ -140,10 +140,10 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
                     section_code=SectionCode.COMPETITOR.value,
                     provider="PERPLEXITY",
                     channel="perplexity_research",
-                    title="라네즈 워터뱅크 비교",
-                    content="라네즈 워터뱅크는 2030 수분 장벽 타겟으로 가벼운 텍스처를 소구합니다.",
+                    title="베타브랜드 베타뱅크 비교",
+                    content="베타브랜드 베타뱅크는 2030 수분 장벽 타겟으로 가벼운 텍스처를 소구합니다.",
                     source_url="https://example.com/comp",
-                    evidence_quote="라네즈 워터뱅크는 2030 수분 장벽 타겟으로 가벼운 텍스처를 소구합니다.",
+                    evidence_quote="베타브랜드 베타뱅크는 2030 수분 장벽 타겟으로 가벼운 텍스처를 소구합니다.",
                     review_status="APPROVED",
                 ),
                 RawSourceItem(
@@ -151,7 +151,7 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
                     section_code=SectionCode.CONSUMER.value,
                     provider="APIFY",
                     channel="theqoo",
-                    title="더쿠 윤조에센스 실사용 후기",
+                    title="더쿠 알파에센스 실사용 후기",
                     content="환절기에 속건조 잡히는 느낌이 확실하고 다음 단계 크림 흡수가 잘 됩니다.",
                     source_url="https://theqoo.net/beauty/123",
                     evidence_quote="환절기에 속건조 잡히는 느낌이 확실하고 다음 단계 크림 흡수가 잘 됩니다.",
@@ -166,7 +166,7 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
                 DataLabSeries(
                     project_id=proj.id,
                     metric_type="SEARCH_TREND",
-                    group_label="설화수 윤조에센스",
+                    group_label="알파브랜드 알파에센스",
                     owner_type="OWN",
                     period_start=date(2026, 9, 1),
                     period_end=date(2026, 11, 25),
@@ -186,7 +186,7 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
                 DataLabSeries(
                     project_id=proj.id,
                     metric_type="SEARCH_TREND",
-                    group_label="라네즈 워터뱅크",
+                    group_label="베타브랜드 베타뱅크",
                     owner_type="COMPETITOR",
                     period_start=date(2026, 9, 1),
                     period_end=date(2026, 11, 25),
@@ -212,22 +212,22 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
                 section_code=SectionCode.OWN.value,
                 provider="APIFY",
                 channel="news_press",
-                title="설화수 윤조에센스 글로벌 캠페인 공개",
-                content="설화수가 윤조에센스 6세대 글로벌 캠페인을 통해 고객 접점을 확대했습니다.",
+                title="알파브랜드 알파에센스 글로벌 캠페인 공개",
+                content="알파브랜드가 알파에센스 6세대 글로벌 캠페인을 통해 고객 접점을 확대했습니다.",
                 source_url="https://news.example.com/sulwhasoo-campaign-full-url-parameter-preserved",
-                evidence_quote="설화수가 윤조에센스 6세대 글로벌 캠페인을 공개했습니다.",
+                evidence_quote="알파브랜드가 알파에센스 6세대 글로벌 캠페인을 공개했습니다.",
                 review_status="APPROVED",
-                metadata_json={"published_date_raw": "2026-10-12", "brand_name": "설화수", "topic_tag": "신제품 출시"},
+                metadata_json={"published_date_raw": "2026-10-12", "brand_name": "알파브랜드", "topic_tag": "신제품 출시"},
             )
         )
         session.add(
             SnsTopPost(
                 project_id=proj.id,
                 owner_type="OWN",
-                brand_label="설화수",
+                brand_label="알파브랜드",
                 platform="INSTAGRAM",
                 post_url="https://instagram.com/p/top1",
-                caption="윤조에센스 6세대 리추얼 캠페인",
+                caption="알파에센스 6세대 리추얼 캠페인",
                 published_at=datetime(2026, 10, 15, 12, 0),
                 views=54000,
                 likes=12400,
