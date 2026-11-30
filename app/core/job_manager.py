@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select
@@ -16,6 +16,18 @@ from app.models.job import AsyncJob, JobSubtask
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# 화면에 보이는 작업 로그 시각은 한국 시간으로 찍는다 (DB 의 created_at 등은 UTC 그대로).
+# 한국은 서머타임이 없어 고정 +9 시간으로 충분하고, 서버 TZ 설정에 의존하지 않는다.
+KST = timezone(timedelta(hours=9), "KST")
+
+
+def log_clock() -> str:
+    return datetime.now(KST).strftime("%H:%M:%S")
+
+
+INTERRUPTED_MESSAGE = "서버가 재시작(배포 등)되어 작업이 중단되었습니다. 실패한 항목을 다시 수집해 주세요."
 
 
 # 수집 중간 로그(항목별·경과 시간)가 늘어나 앞부분이 잘리지 않도록 넉넉히 보관한다
@@ -46,7 +58,7 @@ class JobContext:
                 if not job:
                     return
                 logs = list(job.logs_json or [])
-                timestamp = utcnow().strftime("%H:%M:%S")
+                timestamp = log_clock()
                 logs.append(f"[{timestamp}] {message}")
                 job.logs_json = logs[-MAX_JOB_LOG_LINES:]
                 await session.commit()
@@ -93,7 +105,7 @@ class JobContext:
 
                 if log_message:
                     logs = list(job.logs_json or [])
-                    timestamp = utcnow().strftime("%H:%M:%S")
+                    timestamp = log_clock()
                     logs.append(f"[{timestamp}] [{subtask_key}] {log_message}")
                     job.logs_json = logs[-MAX_JOB_LOG_LINES:]
 
@@ -108,7 +120,7 @@ class JobContext:
                 job.progress_pct = max(0, min(100, progress_pct))
                 if log_message:
                     logs = list(job.logs_json or [])
-                    timestamp = utcnow().strftime("%H:%M:%S")
+                    timestamp = log_clock()
                     logs.append(f"[{timestamp}] {log_message}")
                     job.logs_json = logs[-MAX_JOB_LOG_LINES:]
                 await session.commit()
@@ -120,6 +132,8 @@ class JobManager:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self.session_factory = session_factory
         self._running_tasks: dict[str, asyncio.Task[Any]] = {}
+        # 사용자가 취소 API 로 멈춘 작업. 여기에 없는데 취소되면 서버 종료로 끊긴 것이다
+        self._user_cancelled: set[str] = set()
 
     async def get_active_job(
         self,
@@ -197,7 +211,7 @@ class JobManager:
             status="PENDING",
             progress_pct=0,
             idempotency_key=idempotency_key,
-            logs_json=[f"[{utcnow().strftime('%H:%M:%S')}] 작업이 대기열에 등록되었습니다."],
+            logs_json=[f"[{log_clock()}] 작업이 대기열에 등록되었습니다."],
         )
         session.add(job)
         await session.flush()
@@ -261,15 +275,21 @@ class JobManager:
         try:
             await coro_factory(ctx)
         except asyncio.CancelledError:
-            async with self.session_factory() as session:
-                job = await session.get(AsyncJob, job_id)
-                if job:
-                    job.status = "CANCELLED"
-                    job.finished_at = utcnow()
-                    logs = list(job.logs_json or [])
-                    logs.append(f"[{utcnow().strftime('%H:%M:%S')}] 사용자 요청으로 작업이 취소되었습니다.")
-                    job.logs_json = logs[-MAX_JOB_LOG_LINES:]
-                    await session.commit()
+            if job_id in self._user_cancelled:
+                self._user_cancelled.discard(job_id)
+                async with self.session_factory() as session:
+                    job = await session.get(AsyncJob, job_id)
+                    if job:
+                        job.status = "CANCELLED"
+                        job.finished_at = utcnow()
+                        logs = list(job.logs_json or [])
+                        logs.append(f"[{log_clock()}] 사용자 요청으로 작업이 취소되었습니다.")
+                        job.logs_json = logs[-MAX_JOB_LOG_LINES:]
+                        await session.commit()
+            else:
+                # 사용자 취소가 아니면 서버 종료로 태스크가 끊긴 것 — '사용자 취소'로 적지 않는다
+                async with self.session_factory() as session:
+                    await self._mark_interrupted(session, [job_id])
             return
         except Exception as exc:
             async with self.session_factory() as session:
@@ -279,7 +299,7 @@ class JobManager:
                     job.error_message = str(exc)[:1000]
                     job.finished_at = utcnow()
                     logs = list(job.logs_json or [])
-                    logs.append(f"[{utcnow().strftime('%H:%M:%S')}] 치명적 오류: {exc}")
+                    logs.append(f"[{log_clock()}] 치명적 오류: {exc}")
                     job.logs_json = logs[-MAX_JOB_LOG_LINES:]
                     await session.commit()
             return
@@ -323,12 +343,57 @@ class JobManager:
             return job
         task = self._running_tasks.get(job_id)
         if task and not task.done():
+            self._user_cancelled.add(job_id)
             task.cancel()
         else:
             job.status = "CANCELLED"
             job.finished_at = utcnow()
             await session.commit()
         return job
+
+    async def _mark_interrupted(self, session: AsyncSession, job_ids: list[str]) -> int:
+        if not job_ids:
+            return 0
+        jobs = list(
+            (
+                await session.execute(
+                    select(AsyncJob).options(selectinload(AsyncJob.subtasks)).where(AsyncJob.id.in_(job_ids))
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for job in jobs:
+            job.status = "FAILED"
+            job.error_message = INTERRUPTED_MESSAGE
+            job.finished_at = utcnow()
+            for sub in job.subtasks:
+                if sub.status in ("PENDING", "RUNNING"):
+                    sub.status = "FAILED"
+                    sub.error_message = INTERRUPTED_MESSAGE
+            logs = list(job.logs_json or [])
+            logs.append(f"[{log_clock()}] {INTERRUPTED_MESSAGE}")
+            job.logs_json = logs[-MAX_JOB_LOG_LINES:]
+        await session.commit()
+        return len(jobs)
+
+    async def recover_interrupted_jobs(self) -> int:
+        """서버 시작 시, 이전 프로세스에서 끝나지 못한 작업을 '중단'으로 정리한다.
+
+        정리하지 않으면 화면이 계속 '수집 중'으로 폴링하고, 같은 종류의 새 작업도 '이미 진행 중'으로 막힌다.
+        (배포는 이전 컨테이너를 멈춘 뒤 새 컨테이너를 띄우므로, 시작 시점에 살아 있는 작업은 없다)
+        """
+        async with self.session_factory() as session:
+            ids = list(
+                (
+                    await session.execute(
+                        select(AsyncJob.id).where(AsyncJob.status.in_(["PENDING", "RUNNING"]))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            return await self._mark_interrupted(session, ids)
 
     async def wait_for_job(self, job_id: str, timeout: float = 30.0) -> None:
         """Helper mainly for tests or synchronous awaiters to await completion."""
