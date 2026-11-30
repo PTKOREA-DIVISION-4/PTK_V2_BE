@@ -41,6 +41,7 @@ PLAIN_TERMS: tuple[tuple[str, str], ...] = (
     ("Benchmarks", "참고 사례"),
     ("Benchmark", "참고 사례"),
     ("Appendix", "부록"),
+    ("INDEX", "목차"),
     ("CAGR", "연평균 성장률"),
     ("VOC", "소비자 반응"),
     ("USP", "차별점"),

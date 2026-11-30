@@ -16,6 +16,7 @@ def test_terms_become_plain_korean_with_matching_particles() -> None:
     assert to_plain_korean("VOC를 보면") == "소비자 반응을 보면"
     assert to_plain_korean("바이럴로 확산") == "입소문으로 확산"
     assert to_plain_korean("0. Executive Summary") == "0. 핵심 요약"
+    assert to_plain_korean("INDEX") == "목차"  # 예전에 만든 팩트북의 목차 제목
     assert to_plain_korean("검색 점유율(SoS) 비교") == "검색 점유율 비교"  # 괄호 속 약어 중복 제거
     assert to_plain_korean("제품 포트폴리오 점검") == "제품 구성 점검"
     assert to_plain_korean("출처: Apify 국내 뉴스 검색 및 PressMetricsService 정량 집계") == "출처: 국내 뉴스 검색 및 보도 건수 집계"
