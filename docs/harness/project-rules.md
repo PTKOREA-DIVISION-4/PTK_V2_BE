@@ -50,6 +50,7 @@
 - **BE-21 [U 2026-11-28]** SNS·커뮤니티·언론·데이터랩 등 채널 표기에는 텍스트만 두지 않고 즉시 식별되는 채널 브랜드 심볼(`channel_icons.py`)을 함께 표시한다.
 - **BE-22 [U 2026-11-28]** 출처·근거·부록 URL 은 잘린 평문이 아니라 실제 클릭 가능한 하이퍼링크(`run.hyperlink.address`)로 연결한다.
 - **BE-23 [U 2026-11-28]** 팩트북은 표지 다음 **목차(`INDEX`)와 파트 간지(`SECTION_DIVIDER`)** 를 포함하며, 개발 우선순위는 **데이터 밀도·분석 퀄리티·웹 장표 완성 선행 → PPTX 내보내기 후순위**로 둔다.
+- **BE-24 [U 2026-11-30]** 장표에서 **가장 중요한 메시지(헤드카피·하단 핵심 결론 스트립)는 본문·표보다 작게 두지 않는다.** 위계는 `theme.py` 의 `TYPO_ACTION_TITLE > TYPO_INSIGHT > TYPO_BODY > TYPO_TABLE_CELL` 을 따르고, 새 텍스트 요소는 `Pt()` 를 직접 쓰지 말고 역할 토큰을 쓴다. **[D]** 위계는 `tests/test_slide_layout_policy.py::test_key_takeaway_strip_is_larger_than_body_and_table` 로 검증한다.
 
 ## 6. 현재 알려진 한계 (규칙 아님 — 사실 기록)
 
