@@ -11,6 +11,7 @@ from app.api.deps import (
 )
 from app.core.exceptions import NotFoundError
 from app.core.job_manager import JobManager
+from app.repositories.job_repo import JobRepository
 from app.repositories.project_repo import ProjectRepository
 from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.collection import (
@@ -77,6 +78,23 @@ async def retry_collection(
         db, project_id=project_id, payload=payload, idempotency_key=idempotency_key
     )
     return _job_to_schema(job)
+
+
+@router.get(
+    "/collections/status",
+    response_model=JobStatusResponse | None,
+    responses={404: {"model": ErrorEnvelope}},
+    summary="가장 최근 수집 작업 상태·로그 조회 (새로고침 후 진행 중인 수집을 이어서 보기 위함)",
+)
+async def get_collection_status(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> JobStatusResponse | None:
+    if not await ProjectRepository(db).get_by_id(project_id):
+        raise NotFoundError(f"프로젝트({project_id})를 찾을 수 없습니다.")
+    jobs = await JobRepository(db).list_by_project(project_id)
+    latest = next((j for j in jobs if j.job_type == "COLLECTION"), None)
+    return _job_to_schema(latest) if latest else None
 
 
 @router.get(

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
+import time
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -28,6 +30,27 @@ from app.services.research_query_planner import build_perplexity_queries
 from app.services.sns_ranking_service import SnsRankingService
 
 logger = logging.getLogger(__name__)
+
+# 외부 API 한 번 호출이 1~2분 걸리는 단계가 있어, 그동안 로그가 멈춰 보이지 않도록 경과 시간을 주기적으로 남긴다
+HEARTBEAT_SECONDS = 15.0
+
+
+@contextlib.asynccontextmanager
+async def heartbeat(ctx: JobContext, key: str, label: str, interval: float = HEARTBEAT_SECONDS):
+    started = time.monotonic()
+
+    async def _beat() -> None:
+        while True:
+            await asyncio.sleep(interval)
+            await ctx.update_subtask(key, log_message=f"{label} · {int(time.monotonic() - started)}초 경과")
+
+    task = asyncio.create_task(_beat())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
 
 
 ALL_COLLECTION_SUBTASKS: list[tuple[str, str]] = [
@@ -204,17 +227,35 @@ class CollectionOrchestrator:
         try:
             queries = build_perplexity_queries(project)
 
-            async def _fetch_one(spec):
-                return spec, await client.research_topic(
-                    topic_title=spec.title,
-                    query_prompt=spec.prompt,
-                    force_refresh=force_refresh,
-                )
+            done = 0
+            await ctx.update_subtask(key, log_message=f"리서치 질의 {len(queries)}건 동시 요청")
 
-            results = await asyncio.gather(
-                *(_fetch_one(spec) for spec in queries),
-                return_exceptions=True,
-            )
+            async def _fetch_one(spec):
+                nonlocal done
+                try:
+                    res = await client.research_topic(
+                        topic_title=spec.title,
+                        query_prompt=spec.prompt,
+                        force_refresh=force_refresh,
+                    )
+                    status = "수신"
+                except Exception:
+                    status = "실패"
+                    raise
+                finally:
+                    done += 1
+                    await ctx.update_subtask(
+                        key,
+                        progress_pct=20 + int((done / max(1, len(queries))) * 75),
+                        log_message=f"'{spec.title[:40]}' {status} ({done}/{len(queries)})",
+                    )
+                return spec, res
+
+            async with heartbeat(ctx, key, "Perplexity 응답 대기 중"):
+                results = await asyncio.gather(
+                    *(_fetch_one(spec) for spec in queries),
+                    return_exceptions=True,
+                )
             items: list[RawSourceItem] = []
             errors: list[str] = []
             for idx, outcome in enumerate(results, start=1):
@@ -247,7 +288,6 @@ class CollectionOrchestrator:
                         metadata_json={"citations": citations, "is_quote_verified": verified},
                     )
                 )
-                await ctx.update_subtask(key, progress_pct=20 + int((idx / max(1, len(queries))) * 75))
 
             if not items and errors:
                 raise RuntimeError(errors[0])
@@ -391,11 +431,16 @@ class CollectionOrchestrator:
         client = ApifyClient()
         try:
             brand_names = [project.brand_name] + [c.brand_name for c in project.competitors[:3]]
-            rows = await client.collect_korean_news_press(
-                brand_names=brand_names,
-                product_name=project.product_name,
-                force_refresh=force_refresh,
+            await ctx.update_subtask(
+                key, progress_pct=30, log_message=f"주요 언론사 검색 실행: {', '.join(brand_names)} × {project.product_name}"
             )
+            async with heartbeat(ctx, key, "언론 보도 검색 결과 대기 중"):
+                rows = await client.collect_korean_news_press(
+                    brand_names=brand_names,
+                    product_name=project.product_name,
+                    force_refresh=force_refresh,
+                )
+            await ctx.update_subtask(key, progress_pct=80, log_message=f"검색 결과 {len(rows)}건 수신, 근거 문장 추출 중")
             entities: list[RawSourceItem] = []
             for r in rows:
                 b_name = str(r.get("brand_name") or project.brand_name)
@@ -474,17 +519,25 @@ class CollectionOrchestrator:
             raw_sources: list[RawSourceItem] = []
             account_errors: list[str] = []
 
-            for acc in project.sns_accounts:
+            total_accounts = len(project.sns_accounts)
+            for acc_idx, acc in enumerate(project.sns_accounts, start=1):
+                acc_label = f"{acc.brand_label} {acc.platform} @{acc.handle}"
                 try:
-                    res = await client.fetch_profile_and_posts(
-                        platform=acc.platform,
-                        handle=acc.handle,
-                        account_url=acc.account_url,
-                        force_refresh=force_refresh,
-                    )
+                    async with heartbeat(ctx, key, f"{acc_label} 게시물 조회 중"):
+                        res = await client.fetch_profile_and_posts(
+                            platform=acc.platform,
+                            handle=acc.handle,
+                            account_url=acc.account_url,
+                            force_refresh=force_refresh,
+                        )
                 except Exception as acc_exc:
                     logger.warning("SNS account fetch failed (%s/%s): %s", acc.platform, acc.handle, acc_exc)
                     account_errors.append(f"{acc.brand_label}({acc.handle}): {acc_exc}")
+                    await ctx.update_subtask(
+                        key,
+                        progress_pct=15 + int(acc_idx / total_accounts * 80),
+                        log_message=f"{acc_label} 조회 실패 ({acc_idx}/{total_accounts})",
+                    )
                     continue
 
                 sec = (
@@ -501,6 +554,11 @@ class CollectionOrchestrator:
                     brand_keywords=[acc.brand_label, project.product_name],
                 )
                 collab_cnt = sum(1 for p in top5 if p.get("is_creator_collab"))
+                await ctx.update_subtask(
+                    key,
+                    progress_pct=15 + int(acc_idx / total_accounts * 80),
+                    log_message=f"{acc_label} 게시물 {len(all_posts)}건 중 기간 내 TOP {len(top5)}건 ({acc_idx}/{total_accounts})",
+                )
                 summary_text = (
                     f"[{acc.brand_label} 공식 {acc.platform}] 계정 @{acc.handle} | "
                     f"팔로워/구독자 {int(res.get('followers', 0)):,}명 | "
@@ -621,76 +679,6 @@ class CollectionOrchestrator:
                 log_message=f"실패: {exc}",
             )
 
-    async def _run_news_press(
-        self, ctx: JobContext, project: Project, force_refresh: bool
-    ) -> None:
-        key = "news_press"
-        await ctx.update_subtask(key, status="RUNNING", progress_pct=20, log_message="자사·경쟁사 언론 보도 수집 중")
-        client = ApifyClient()
-        try:
-            brand_names = [project.brand_name] + [c.brand_name for c in project.competitors[:3]]
-            rows = await client.collect_korean_news_press(
-                brand_names=brand_names,
-                product_name=project.product_name,
-                force_refresh=force_refresh,
-            )
-            entities: list[RawSourceItem] = []
-            for r in rows:
-                b_name = str(r.get("brand_name") or project.brand_name)
-                sec = SectionCode.OWN.value if b_name == project.brand_name else SectionCode.COMPETITOR.value
-                content = str(r.get("content") or r.get("title") or "")
-                quote = extract_best_evidence_quote(content, [b_name, project.product_name])
-                spans, verified = compute_highlight_spans(content, quote)
-                entities.append(
-                    RawSourceItem(
-                        project_id=project.id,
-                        section_code=sec,
-                        provider="APIFY",
-                        channel="news_press",
-                        title=str(r.get("title") or "언론 보도 기사")[:480],
-                        content=content,
-                        source_url=r.get("source_url"),
-                        published_at=utcnow_naive(),
-                        evidence_quote=quote,
-                        highlight_spans=spans,
-                        sentiment="NEUTRAL",
-                        review_status="PENDING",
-                        metadata_json={
-                            "brand_name": b_name,
-                            "topic_tag": r.get("topic_tag") or "일반 보도",
-                            "published_date_raw": r.get("published_at"),
-                            "is_quote_verified": verified,
-                        },
-                    )
-                )
-
-            async with self._db_write_lock:
-                async with self.session_factory() as session:
-                    await session.execute(
-                        delete(RawSourceItem).where(
-                            RawSourceItem.project_id == project.id,
-                            RawSourceItem.channel == "news_press",
-                        )
-                    )
-                    session.add_all(entities)
-                    await session.commit()
-
-            await ctx.update_subtask(
-                key,
-                status="COMPLETED",
-                progress_pct=100,
-                collected_count=len(entities),
-                log_message=f"언론 보도 기사 {len(entities)}건 저장 완료",
-            )
-        except Exception as exc:
-            await ctx.update_subtask(
-                key,
-                status="FAILED",
-                progress_pct=100,
-                error_message=str(exc),
-                log_message=f"실패: {exc}",
-            )
-
     async def _run_creator_collab(
         self, ctx: JobContext, project: Project, force_refresh: bool
     ) -> None:
@@ -698,11 +686,12 @@ class CollectionOrchestrator:
         await ctx.update_subtask(key, status="RUNNING", progress_pct=20, log_message="크리에이터 협업 콘텐츠 탐색 중")
         client = ScrapeCreatorsClient()
         try:
-            posts = await client.search_creator_collabs(
-                platform="YOUTUBE",
-                keyword=f"{project.brand_name} {project.product_name}",
-                force_refresh=force_refresh,
-            )
+            async with heartbeat(ctx, key, "유튜브 협업 영상 검색 중"):
+                posts = await client.search_creator_collabs(
+                    platform="YOUTUBE",
+                    keyword=f"{project.brand_name} {project.product_name}",
+                    force_refresh=force_refresh,
+                )
             ranked = SnsRankingService.rank_top_posts(
                 posts=posts,
                 period_start=project.period_start,
@@ -757,76 +746,6 @@ class CollectionOrchestrator:
                 log_message=f"실패: {exc}",
             )
 
-    async def _run_news_press(
-        self, ctx: JobContext, project: Project, force_refresh: bool
-    ) -> None:
-        key = "news_press"
-        await ctx.update_subtask(key, status="RUNNING", progress_pct=20, log_message="자사·경쟁사 언론 보도 수집 중")
-        client = ApifyClient()
-        try:
-            brand_names = [project.brand_name] + [c.brand_name for c in project.competitors[:3]]
-            rows = await client.collect_korean_news_press(
-                brand_names=brand_names,
-                product_name=project.product_name,
-                force_refresh=force_refresh,
-            )
-            entities: list[RawSourceItem] = []
-            for r in rows:
-                b_name = str(r.get("brand_name") or project.brand_name)
-                sec = SectionCode.OWN.value if b_name == project.brand_name else SectionCode.COMPETITOR.value
-                content = str(r.get("content") or r.get("title") or "")
-                quote = extract_best_evidence_quote(content, [b_name, project.product_name])
-                spans, verified = compute_highlight_spans(content, quote)
-                entities.append(
-                    RawSourceItem(
-                        project_id=project.id,
-                        section_code=sec,
-                        provider="APIFY",
-                        channel="news_press",
-                        title=str(r.get("title") or "언론 보도 기사")[:480],
-                        content=content,
-                        source_url=r.get("source_url"),
-                        published_at=utcnow_naive(),
-                        evidence_quote=quote,
-                        highlight_spans=spans,
-                        sentiment="NEUTRAL",
-                        review_status="PENDING",
-                        metadata_json={
-                            "brand_name": b_name,
-                            "topic_tag": r.get("topic_tag") or "일반 보도",
-                            "published_date_raw": r.get("published_at"),
-                            "is_quote_verified": verified,
-                        },
-                    )
-                )
-
-            async with self._db_write_lock:
-                async with self.session_factory() as session:
-                    await session.execute(
-                        delete(RawSourceItem).where(
-                            RawSourceItem.project_id == project.id,
-                            RawSourceItem.channel == "news_press",
-                        )
-                    )
-                    session.add_all(entities)
-                    await session.commit()
-
-            await ctx.update_subtask(
-                key,
-                status="COMPLETED",
-                progress_pct=100,
-                collected_count=len(entities),
-                log_message=f"언론 보도 기사 {len(entities)}건 저장 완료",
-            )
-        except Exception as exc:
-            await ctx.update_subtask(
-                key,
-                status="FAILED",
-                progress_pct=100,
-                error_message=str(exc),
-                log_message=f"실패: {exc}",
-            )
-
     async def _run_community_voc(
         self, ctx: JobContext, project: Project, force_refresh: bool
     ) -> None:
@@ -847,12 +766,17 @@ class CollectionOrchestrator:
             if project.competitors:
                 comp_b = project.competitors[0].brand_name
                 extra_queries.append(f"{project.brand_name} vs {comp_b} {project.product_name} 비교 후기")
-            rows = await client.collect_korean_community_voc(
-                keywords=keywords,
-                communities=communities,
-                extra_queries=extra_queries,
-                force_refresh=force_refresh,
+            await ctx.update_subtask(
+                key, progress_pct=30, log_message=f"커뮤니티 {len(communities)}곳·블로그·카페 검색 실행 ({', '.join(communities[:6])})"
             )
+            async with heartbeat(ctx, key, "커뮤니티·블로그 검색 결과 대기 중"):
+                rows = await client.collect_korean_community_voc(
+                    keywords=keywords,
+                    communities=communities,
+                    extra_queries=extra_queries,
+                    force_refresh=force_refresh,
+                )
+            await ctx.update_subtask(key, progress_pct=80, log_message=f"검색 결과 {len(rows)}건 수신, 근거 문장 추출 중")
             entities: list[RawSourceItem] = []
             for r in rows:
                 content = str(r.get("content") or r.get("title") or "")
@@ -894,76 +818,6 @@ class CollectionOrchestrator:
                 progress_pct=100,
                 collected_count=len(entities),
                 log_message=f"커뮤니티·블로그·카페 VOC {len(entities)}건 저장 완료",
-            )
-        except Exception as exc:
-            await ctx.update_subtask(
-                key,
-                status="FAILED",
-                progress_pct=100,
-                error_message=str(exc),
-                log_message=f"실패: {exc}",
-            )
-
-    async def _run_news_press(
-        self, ctx: JobContext, project: Project, force_refresh: bool
-    ) -> None:
-        key = "news_press"
-        await ctx.update_subtask(key, status="RUNNING", progress_pct=20, log_message="자사·경쟁사 언론 보도 수집 중")
-        client = ApifyClient()
-        try:
-            brand_names = [project.brand_name] + [c.brand_name for c in project.competitors[:3]]
-            rows = await client.collect_korean_news_press(
-                brand_names=brand_names,
-                product_name=project.product_name,
-                force_refresh=force_refresh,
-            )
-            entities: list[RawSourceItem] = []
-            for r in rows:
-                b_name = str(r.get("brand_name") or project.brand_name)
-                sec = SectionCode.OWN.value if b_name == project.brand_name else SectionCode.COMPETITOR.value
-                content = str(r.get("content") or r.get("title") or "")
-                quote = extract_best_evidence_quote(content, [b_name, project.product_name])
-                spans, verified = compute_highlight_spans(content, quote)
-                entities.append(
-                    RawSourceItem(
-                        project_id=project.id,
-                        section_code=sec,
-                        provider="APIFY",
-                        channel="news_press",
-                        title=str(r.get("title") or "언론 보도 기사")[:480],
-                        content=content,
-                        source_url=r.get("source_url"),
-                        published_at=utcnow_naive(),
-                        evidence_quote=quote,
-                        highlight_spans=spans,
-                        sentiment="NEUTRAL",
-                        review_status="PENDING",
-                        metadata_json={
-                            "brand_name": b_name,
-                            "topic_tag": r.get("topic_tag") or "일반 보도",
-                            "published_date_raw": r.get("published_at"),
-                            "is_quote_verified": verified,
-                        },
-                    )
-                )
-
-            async with self._db_write_lock:
-                async with self.session_factory() as session:
-                    await session.execute(
-                        delete(RawSourceItem).where(
-                            RawSourceItem.project_id == project.id,
-                            RawSourceItem.channel == "news_press",
-                        )
-                    )
-                    session.add_all(entities)
-                    await session.commit()
-
-            await ctx.update_subtask(
-                key,
-                status="COMPLETED",
-                progress_pct=100,
-                collected_count=len(entities),
-                log_message=f"언론 보도 기사 {len(entities)}건 저장 완료",
             )
         except Exception as exc:
             await ctx.update_subtask(
@@ -1053,6 +907,12 @@ class CollectionOrchestrator:
                     await session.flush()
                     post.media_asset_id = asset.id
                     archived_count += 1
+                    if archived_count % 5 == 0 or archived_count == len(posts):
+                        await ctx.update_subtask(
+                            key,
+                            progress_pct=20 + int(archived_count / max(1, len(posts)) * 75),
+                            log_message=f"썸네일 {archived_count}/{len(posts)}건 저장",
+                        )
                 await session.commit()
 
             await ctx.update_subtask(
