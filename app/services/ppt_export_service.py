@@ -17,6 +17,7 @@ from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.common import ProjectStage, QcSeverity, SummarySplitMode
 from app.schemas.export import ExportCreateRequest, ExportRecordResponse
 from app.schemas.qc import QcReportResponse
+from app.services.deck_sections import replace_legacy_auto_footnote
 from app.services.plain_language import apply_plain_language
 from app.services.ppt_renderer.renderer import PPTXRenderer
 from app.services.qc_service import QcService
@@ -129,4 +130,5 @@ def _plain_copy(slide: SlideDraft) -> SimpleNamespace:
     data = {c.key: getattr(slide, c.key) for c in SlideDraft.__table__.columns}
     copy = SimpleNamespace(**data)
     copy.comments = []
+    copy.footnote = replace_legacy_auto_footnote(copy.footnote)
     return apply_plain_language(copy)

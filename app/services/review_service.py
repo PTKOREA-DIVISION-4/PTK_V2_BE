@@ -18,7 +18,7 @@ from app.schemas.collection import (
     SourceItemSummary,
     SourceListResponse,
 )
-from app.services.deck_sections import strip_internal_team_label
+from app.services.deck_sections import replace_legacy_auto_footnote
 from app.services.plain_language import plain_slide_fields
 from app.services.text_cleanup import clean_evidence_quote
 from app.schemas.common import ReviewStatus, SectionCode, SlideReviewStatus, SummarySplitMode
@@ -302,7 +302,7 @@ class ReviewService:
                 if slide.as_is_to_be_json
                 else None
             ),
-            footnote=strip_internal_team_label(plain["footnote"]),
+            footnote=replace_legacy_auto_footnote(plain["footnote"]),
             review_status=SlideReviewStatus(slide.review_status),
             latest_comment_status=latest_comment,
             updated_at=slide.updated_at,
