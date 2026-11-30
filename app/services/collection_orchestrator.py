@@ -9,6 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from app.services.text_cleanup import clean_evidence_quote
 from app.core.exceptions import NotFoundError
 from app.core.job_manager import JobContext, JobManager
 from app.integrations.apify_client import ApifyClient
@@ -68,12 +69,12 @@ def extract_best_evidence_quote(content: str, keywords: list[str] | None = None)
     if not content:
         return None
     sentences = [
-        s.strip()
+        cleaned
         for s in re.split(r"(?<=[.!?다요])\s+|\n+", content)
-        if len(s.strip()) >= 15
+        if (cleaned := clean_evidence_quote(s.strip())) and len(cleaned) >= 15
     ]
     if not sentences:
-        return content[:160].strip() or None
+        return clean_evidence_quote(content[:160].strip())
     if keywords:
         for sent in sentences:
             if any(kw.lower() in sent.lower() for kw in keywords if kw):

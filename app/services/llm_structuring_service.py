@@ -21,6 +21,7 @@ from app.repositories.slide_draft_repo import SlideDraftRepository
 from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.common import ProjectStage, SectionCode, SummarySplitMode
 from app.services.collection_orchestrator import extract_best_evidence_quote
+from app.services.text_cleanup import clean_evidence_quote
 from app.services.deck_blueprint import (
     build_deterministic_deck,
     build_section5_slides,
@@ -494,7 +495,7 @@ class LlmStructuringService:
         facts: list[FactItem] = []
         for src in sources:
             raw_quote = (
-                src.evidence_quote
+                clean_evidence_quote(src.evidence_quote)
                 or extract_best_evidence_quote(src.content)
                 or src.title
             )
