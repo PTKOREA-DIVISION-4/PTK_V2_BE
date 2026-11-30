@@ -18,6 +18,7 @@ from app.schemas.collection import (
     SourceItemSummary,
     SourceListResponse,
 )
+from app.services.text_cleanup import clean_evidence_quote
 from app.schemas.common import ReviewStatus, SectionCode, SlideReviewStatus, SummarySplitMode
 from app.schemas.review import (
     ApplyCommentRequest,
@@ -84,7 +85,7 @@ class ReviewService:
                 source_url=r.source_url,
                 author=r.author,
                 published_at=r.published_at,
-                evidence_quote=r.evidence_quote,
+                evidence_quote=clean_evidence_quote(r.evidence_quote),
                 sentiment=r.sentiment,
                 review_status=ReviewStatus(r.review_status),
                 has_media=bool(r.media_assets),
@@ -113,7 +114,7 @@ class ReviewService:
             source_url=item.source_url,
             author=item.author,
             published_at=item.published_at,
-            evidence_quote=item.evidence_quote,
+            evidence_quote=clean_evidence_quote(item.evidence_quote),
             highlight_spans=[
                 HighlightSpan.model_validate(s) for s in (item.highlight_spans or [])
             ],
