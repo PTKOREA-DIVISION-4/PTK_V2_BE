@@ -467,3 +467,47 @@ def test_own_channel_cards_show_views_against_followers(tmp_path: Path) -> None:
                 for r in p.runs:
                     size = r.font.size or p.font.size
                     assert size is None or size.pt >= 8.95
+
+
+def test_key_takeaway_strip_is_larger_than_body_and_table(tmp_path: Path) -> None:
+    """장표 결론('관찰된 특징')은 본문·표보다 크고 헤드카피보다는 작아야 한다 (정보 위계)."""
+    from app.services.ppt_renderer.theme import (
+        TYPO_ACTION_TITLE_LONG,
+        TYPO_BODY,
+        TYPO_INSIGHT,
+        TYPO_TABLE_CELL,
+    )
+
+    assert TYPO_ACTION_TITLE_LONG.pt > TYPO_INSIGHT.pt > TYPO_BODY.pt > TYPO_TABLE_CELL.pt
+
+    project, deck, dl = _deck()
+    for s in deck:
+        sanitize_slide_draft(s)
+    out = tmp_path / "takeaway.pptx"
+    PPTXRenderer().render(project=project, slides=deck, datalab_series=dl, output_path=out)
+    prs = Presentation(str(out))
+
+    strips = 0
+    for slide in prs.slides:
+        shapes = list(slide.shapes)
+        if not any(getattr(sh, "has_text_frame", False) and sh.text_frame.text.replace("\v", "\n") == "관찰된\n특징" for sh in shapes):
+            continue
+        strips += 1
+        strip_top = next(sh.top for sh in shapes if getattr(sh, "has_text_frame", False) and sh.text_frame.text.replace("\v", "\n") == "관찰된\n특징")
+        claim_boxes = [
+            sh for sh in shapes
+            if getattr(sh, "has_text_frame", False)
+            and sh.top >= strip_top - 10000
+            and sh.text_frame.text[:1] in "①②③"
+        ]
+        assert claim_boxes
+        for box in claim_boxes:
+            runs = box.text_frame.paragraphs[0].runs
+            assert all(r.font.size and r.font.size.pt >= TYPO_INSIGHT.pt for r in runs)
+            # 한글 한 글자 ≈ 1em 로 보고 줄 수를 어림해 칸 높이를 넘지 않는지 확인
+            width_in = box.width / 914400
+            height_in = box.height / 914400
+            chars_per_line = max(1, int(width_in / (TYPO_INSIGHT.pt / 72)))
+            lines = -(-len(box.text_frame.text) // chars_per_line)
+            assert lines * TYPO_INSIGHT.pt * 1.1 / 72 <= height_in + 0.02
+    assert strips > 0
