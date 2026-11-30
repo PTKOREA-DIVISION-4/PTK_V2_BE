@@ -4,6 +4,9 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db
+from app.core.exceptions import NotFoundError
+from app.repositories.project_repo import ProjectRepository
+from app.schemas.api_cost import ProjectApiCostResponse, ProjectApiCostTotal
 from app.schemas.common import ErrorEnvelope
 from app.schemas.project import (
     KeywordRecommendRequest,
@@ -13,6 +16,7 @@ from app.schemas.project import (
     ProjectSummaryResponse,
     ProjectUpdateRequest,
 )
+from app.services.api_cost_service import project_cost_totals, summarize_project_costs
 from app.services.project_service import ProjectService
 
 router = APIRouter(prefix="/projects", tags=["Step 0. Project Setup"])
@@ -50,6 +54,27 @@ async def create_project(
 )
 async def list_projects(db: AsyncSession = Depends(get_db)) -> list[ProjectResponse]:
     return await ProjectService(db).list_projects()
+
+
+@router.get(
+    "/api-costs",
+    response_model=dict[str, ProjectApiCostTotal],
+    summary="팩트북별 API 비용 합계 (원화, 호출 시점 환율 기준)",
+)
+async def list_project_api_costs(db: AsyncSession = Depends(get_db)) -> dict[str, ProjectApiCostTotal]:
+    return {pid: ProjectApiCostTotal(**v) for pid, v in (await project_cost_totals(db)).items()}
+
+
+@router.get(
+    "/{project_id}/api-costs",
+    response_model=ProjectApiCostResponse,
+    responses={404: {"model": ErrorEnvelope}},
+    summary="팩트북 1개의 API 비용 상세 (원천·단계별, 원화)",
+)
+async def get_project_api_costs(project_id: str, db: AsyncSession = Depends(get_db)) -> ProjectApiCostResponse:
+    if not await ProjectRepository(db).get_by_id(project_id):
+        raise NotFoundError(f"프로젝트({project_id})를 찾을 수 없습니다.")
+    return ProjectApiCostResponse(**(await summarize_project_costs(db, project_id)))
 
 
 @router.get(

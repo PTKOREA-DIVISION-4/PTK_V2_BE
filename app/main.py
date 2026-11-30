@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -21,6 +22,9 @@ from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, init_db
 from app.core.exceptions import AppException
 from app.core.job_manager import JobManager
+from app.core.usage_scope import UsageScope, current_usage_scope
+
+_PROJECT_PATH_RE = re.compile(r"/projects/([0-9a-fA-F-]{36})(?:/|$)")
 
 
 @asynccontextmanager
@@ -54,6 +58,22 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def attach_usage_scope(request: Request, call_next):
+        # /projects/{id}/... 요청 안에서 바로 나가는 API 호출(코멘트 윤문 등)도 그 팩트북 비용으로 기록
+        match = _PROJECT_PATH_RE.search(request.url.path)
+        factory = getattr(request.app.state, "session_factory", None)
+        token = (
+            current_usage_scope.set(UsageScope(project_id=match.group(1), session_factory=factory))
+            if match
+            else None
+        )
+        try:
+            return await call_next(request)
+        finally:
+            if token is not None:
+                current_usage_scope.reset(token)
 
     @app.exception_handler(AppException)
     async def handle_app_exception(_: Request, exc: AppException) -> JSONResponse:

@@ -9,6 +9,7 @@ import httpx
 from app.core.cache import ResponseCache
 from app.core.config import get_settings
 from app.core.exceptions import ExternalApiError
+from app.services.api_cost_service import record_api_usage
 
 
 class _RetryableHttpError(Exception):
@@ -100,6 +101,8 @@ class BaseApiClient:
                         if not isinstance(data, dict):
                             data = {"items": data}
                         self.cache.set(self.provider_name, path, cache_params, data)
+                        # 실제 네트워크 호출만 비용을 기록한다 (위의 캐시 재사용은 비용이 없음)
+                        await record_api_usage(self.provider_name, path, data)
                         return data
                     except _RetryableHttpError as exc:
                         last_exc = exc
