@@ -6,7 +6,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core import job_manager as jm
 from app.core.job_manager import INTERRUPTED_MESSAGE, JobManager
-from app.models.job import AsyncJob
+from app.models.job import AsyncJob, JobSubtask
 from app.models.project import Project
 
 
@@ -72,6 +72,7 @@ def test_shutdown_cancel_is_not_reported_as_user_cancel(test_session_factory) ->
     assert not any("사용자 요청" in line for line in interrupted.logs_json)
     assert interrupted.subtasks[0].status == "FAILED"  # 실패 항목 재수집 버튼이 동작하도록
     assert cancelled.status == "CANCELLED"
+    assert cancelled.subtasks[0].status == "FAILED"  # 취소된 작업 안에 '진행 중' 항목이 남지 않는다
     assert "사용자 요청으로 작업이 취소되었습니다." in cancelled.logs_json[-1]
 
 
@@ -89,3 +90,23 @@ def test_startup_recovers_jobs_left_running(test_session_factory) -> None:
     assert n == 1
     assert old.status == "FAILED" and old.error_message == INTERRUPTED_MESSAGE
     assert done.status == "COMPLETED"
+
+
+def test_startup_closes_subtasks_left_running_in_finished_jobs(test_session_factory) -> None:
+    """이전 버전에서 취소된 작업은 작업만 CANCELLED 이고 하위 항목이 RUNNING 으로 남아 화면이 '진행 중'으로 보였다."""
+
+    async def run():
+        await _seed(test_session_factory)
+        async with test_session_factory() as s:
+            s.add(AsyncJob(id="j-c", project_id="p-1", job_type="COLLECTION", status="CANCELLED", logs_json=[]))
+            s.add(JobSubtask(job_id="j-c", subtask_key="sns_official_top5", label="SNS", status="RUNNING", progress_pct=15, collected_count=0))
+            s.add(JobSubtask(job_id="j-c", subtask_key="media_archiving", label="이미지", status="PENDING", progress_pct=0, collected_count=0))
+            s.add(JobSubtask(job_id="j-c", subtask_key="news_press", label="언론", status="COMPLETED", progress_pct=100, collected_count=38))
+            await s.commit()
+        await JobManager(test_session_factory).recover_interrupted_jobs()
+        return await _job(test_session_factory, "j-c")
+
+    job = asyncio.run(run())
+    by_key = {s.subtask_key: s.status for s in job.subtasks}
+    assert job.status == "CANCELLED"
+    assert by_key == {"sns_official_top5": "FAILED", "media_archiving": "FAILED", "news_press": "COMPLETED"}
