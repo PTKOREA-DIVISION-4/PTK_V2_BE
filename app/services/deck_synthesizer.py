@@ -731,7 +731,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a senior strategy director at PTKOREA Division 4 building an executive Korean Factbook. "
+                "You are a senior strategy director at PTKOREA building an executive Korean Factbook. "
                 "Write crisp Korean PPT noun-ending headlines and bullets (~함, ~음, ~필요). Never use '~다.' endings or invent statistics. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
@@ -763,7 +763,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a senior digital & PR director at PTKOREA Division 4. "
+                "You are a senior digital & PR director at PTKOREA. "
                 "For SNS TOP 5 slides, lead with why content went viral and actionable creative patterns using concise Korean PPT noun endings (~함, ~음). "
                 "Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
             ),
@@ -793,7 +793,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a senior market research director at PTKOREA Division 4. "
+                "You are a senior market research director at PTKOREA. "
                 "Synthesize macro market sizing, seasonal demand, retail signals, and player landscape using crisp Korean PPT noun endings (~함, ~음). Return valid JSON only."
             ),
             user_prompt=prompt,
@@ -819,7 +819,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a senior competitive intelligence director at PTKOREA Division 4. "
+                "You are a senior competitive intelligence director at PTKOREA. "
                 "Produce sharp 1:1 competitor deep dives with Korean PPT noun endings (~함, ~음, ~우위). Return valid JSON only."
             ),
             user_prompt=prompt,
@@ -849,7 +849,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a marketing strategist at PTKOREA Division 4 auditing competitor SNS, PR coverage, and 6-axis marketing intensity. "
+                "You are a marketing strategist at PTKOREA auditing competitor SNS, PR coverage, and 6-axis marketing intensity. "
                 "Write concise Korean PPT noun endings (~함, ~음). Score heatmap cells 1-5 strictly based on collected evidence. Return valid JSON only."
             ),
             user_prompt=prompt,
@@ -875,7 +875,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a senior consumer insights director at PTKOREA Division 4. "
+                "You are a senior consumer insights director at PTKOREA. "
                 "Extract real KBF triggers, friction points, and brand perception differences with Korean PPT noun endings (~함, ~음). "
                 "Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
             ),
@@ -901,7 +901,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a creative & trend strategist at PTKOREA Division 4 translating social trends and cross-industry benchmarks into actionable plans with crisp Korean PPT noun endings. Return valid JSON only."
+                "You are a creative & trend strategist at PTKOREA translating social trends and cross-industry benchmarks into actionable plans with crisp Korean PPT noun endings. Return valid JSON only."
             ),
             user_prompt=prompt,
             max_tokens=4800,
@@ -934,7 +934,7 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You synthesize Executive Summary, 3C recaps, AS-IS->TO-BE strategy, and data-gap audits for PTKOREA Division 4 using concise Korean PPT noun endings (~함, ~음, ~필요). "
+                "You synthesize Executive Summary, 3C recaps, AS-IS->TO-BE strategy, and data-gap audits for PTKOREA using concise Korean PPT noun endings (~함, ~음, ~필요). "
                 "Return valid JSON only without markdown."
             ),
             user_prompt=prompt,
