@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
     app.state.job_manager = JobManager(AsyncSessionLocal)
     if settings.DB_AUTO_CREATE_TABLES:
         await init_db()
+    await app.state.job_manager.recover_interrupted_jobs()
     yield
 
 
