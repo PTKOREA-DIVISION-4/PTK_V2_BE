@@ -145,26 +145,24 @@ def own_channel_view_cells(posts: list[Any], followers: int) -> list[str]:
     return [f"{_fmt_kr_num(avg)}회", ratio, basis]
 
 
-# 사내 팀 이름(Division 4)은 웹사이트 왼쪽 위 메인 링크에만 쓰고 장표에는 넣지 않는다.
-# 예전에 저장된 각주("PTKOREA DIVISION 4 · FACTBOOK | 업종" 등)도 표시할 때 지운다.
-_INTERNAL_TEAM_LABEL_RE = re.compile(r"\s*division\s*4\b(?:\s*·?\s*factbook(?:\s*report)?)?", re.IGNORECASE)
+# 예전 버전이 각주에 자동으로 넣던 팀 이름 문구. 문장 전체가 이 문구와 똑같을 때만
+# 지금 기본값("PTKOREA")으로 바꿔 보여 준다. 사용자가 직접 쓴 글은 건드리지 않는다.
+LEGACY_AUTO_FOOTNOTE_RE = re.compile(
+    r"PTKOREA\s+(?:DIVISION\s*4\s*·\s*FACTBOOK\s*\|\s*[^|]*|Division\s*4\s+Factbook)"
+)
 
 
-def strip_internal_team_label(text: str | None) -> str | None:
-    """Drop the internal team label (Division 4) that has no place on a client-facing slide."""
-    if not text or not _INTERNAL_TEAM_LABEL_RE.search(text):
-        return text
-    cleaned = _INTERNAL_TEAM_LABEL_RE.sub("", text)
-    cleaned = re.sub(r"\s*\|\s*$", "", cleaned)
-    cleaned = re.sub(r"^\s*[·|]\s*", "", cleaned)
-    return re.sub(r"\s{2,}", " ", cleaned).strip()
+def replace_legacy_auto_footnote(text: str | None) -> str | None:
+    """Swap only the old auto-generated footnote for the current default; leave user text alone."""
+    if text and LEGACY_AUTO_FOOTNOTE_RE.fullmatch(text.strip()):
+        return "PTKOREA"
+    return text
 
 
 def clean_slide_text(text: str | None) -> str:
     """Remove markdown emphasis and perplexity citation brackets while keeping URLs and signs intact."""
     if not text:
         return ""
-    text = strip_internal_team_label(text) or ""
     cleaned = text.replace("\xa0", " ").replace("**", "").replace("__", "").replace("`", "")
     cleaned = re.sub(r"\[(\d{1,2})\](?=\s|$|[.,;:\)])", "", cleaned)
     cleaned = cleaned.replace("###", "").replace("##", "").replace("# ", "")
