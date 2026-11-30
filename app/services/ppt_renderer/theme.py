@@ -46,7 +46,7 @@ TYPO_ACTION_TITLE_LONG = Pt(17.5) # Hero Action Title (longer headcopy)
 TYPO_HEADCOPY = Pt(13.5)          # Cover/Divider subtitle
 TYPO_PANEL_TITLE = Pt(13.5)       # Chart/Panel/Index row title (Bold)
 TYPO_BODY = Pt(12.5)              # Insight bullets & AS-IS/TO-BE text (Medium)
-# 장표의 결론(하단 '관찰된 특징')은 본문·표보다 커야 한다.
+# 장표의 결론(하단 '핵심 발견')은 본문·표보다 커야 한다.
 # 위계: TYPO_ACTION_TITLE(헤드카피) > TYPO_INSIGHT(핵심 결론) > TYPO_BODY > TYPO_TABLE_CELL
 TYPO_INSIGHT = Pt(13)             # Bottom key-takeaway strip (Bold)
 TYPO_TABLE_HEADER = Pt(11.5)      # Table header cells (SemiBold)
