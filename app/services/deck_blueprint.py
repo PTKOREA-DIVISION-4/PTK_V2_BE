@@ -125,7 +125,7 @@ def build_deterministic_deck(
             section_code=SectionCode.OVERVIEW.value,
             slide_order=order,
             slide_type="INDEX",
-            title="INDEX",
+            title="목차",
             headcopy=f"{project.brand_name} {project.product_name} 팩트북 목차",
             kpi_cards_json=[],
             table_json={"headers": ["PART", "핵심 분석 영역", "장표 수", "페이지"], "rows": []},
@@ -182,7 +182,7 @@ def build_deterministic_deck(
             section_code=SectionCode.OVERVIEW.value,
             slide_order=order,
             slide_type="OVERVIEW",
-            title="0. Executive Summary",
+            title="0. 핵심 요약",
             headcopy=f"{project.brand_name} {project.product_name} 핵심 현황 및 전략 인사이트 요약",
             kpi_cards_json=exec_kpis,
             table_json={

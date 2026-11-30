@@ -9,16 +9,16 @@ from PIL import Image, ImageDraw, ImageFont
 CHANNEL_SPECS: dict[str, dict[str, str]] = {
     "instagram": {"label": "Instagram", "bg": "#E1306C", "fg": "#FFFFFF", "glyph": "IG"},
     "youtube": {"label": "YouTube", "bg": "#DC2626", "fg": "#FFFFFF", "glyph": "PLAY"},
-    "naver_blog": {"label": "Naver Blog", "bg": "#03C75A", "fg": "#FFFFFF", "glyph": "B"},
-    "naver_cafe": {"label": "Naver Cafe", "bg": "#029E47", "fg": "#FFFFFF", "glyph": "C"},
-    "naver_datalab": {"label": "DataLab", "bg": "#03C75A", "fg": "#FFFFFF", "glyph": "N"},
-    "dcinside": {"label": "DCInside", "bg": "#1D4ED8", "fg": "#FFFFFF", "glyph": "DC"},
-    "fmkorea": {"label": "FMKorea", "bg": "#2563EB", "fg": "#FFFFFF", "glyph": "FM"},
-    "theqoo": {"label": "Theqoo", "bg": "#7C3AED", "fg": "#FFFFFF", "glyph": "Q"},
-    "clien": {"label": "Clien", "bg": "#0F766E", "fg": "#FFFFFF", "glyph": "CL"},
-    "news_press": {"label": "News / PR", "bg": "#111111", "fg": "#FFFFFF", "glyph": "NEWS"},
-    "perplexity_research": {"label": "Deep Research", "bg": "#0E7490", "fg": "#FFFFFF", "glyph": "AI"},
-    "official": {"label": "Official", "bg": "#E9501F", "fg": "#FFFFFF", "glyph": "OFF"},
+    "naver_blog": {"label": "네이버 블로그", "bg": "#03C75A", "fg": "#FFFFFF", "glyph": "B"},
+    "naver_cafe": {"label": "네이버 카페", "bg": "#029E47", "fg": "#FFFFFF", "glyph": "C"},
+    "naver_datalab": {"label": "네이버 데이터랩", "bg": "#03C75A", "fg": "#FFFFFF", "glyph": "N"},
+    "dcinside": {"label": "디시인사이드", "bg": "#1D4ED8", "fg": "#FFFFFF", "glyph": "DC"},
+    "fmkorea": {"label": "에펨코리아", "bg": "#2563EB", "fg": "#FFFFFF", "glyph": "FM"},
+    "theqoo": {"label": "더쿠", "bg": "#7C3AED", "fg": "#FFFFFF", "glyph": "Q"},
+    "clien": {"label": "클리앙", "bg": "#0F766E", "fg": "#FFFFFF", "glyph": "CL"},
+    "news_press": {"label": "뉴스·홍보", "bg": "#111111", "fg": "#FFFFFF", "glyph": "NEWS"},
+    "perplexity_research": {"label": "웹 리서치", "bg": "#0E7490", "fg": "#FFFFFF", "glyph": "AI"},
+    "official": {"label": "공식", "bg": "#E9501F", "fg": "#FFFFFF", "glyph": "OFF"},
 }
 
 

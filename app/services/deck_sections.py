@@ -16,11 +16,12 @@ from app.services.localization import (
     normalize_percentage_precision,
     trim_to_complete_phrase,
 )
+from app.services.plain_language import apply_plain_language
 from app.services.press_metrics_service import PressMetricsService
 from app.services.sns_ranking_service import SnsRankingService
 
 PART_LABELS: dict[str, tuple[str, str]] = {
-    SectionCode.OVERVIEW.value: ("PART 0", "Executive Summary"),
+    SectionCode.OVERVIEW.value: ("PART 0", "핵심 요약"),
     SectionCode.OWN.value: ("PART 1", "자사 분석 (제품·SNS·언론보도)"),
     SectionCode.MARKET.value: ("PART 2", "시장 분석 (규모·수요·플레이어)"),
     SectionCode.COMPETITOR.value: ("PART 3", "경쟁사 분석 (1:1 심층·PR·마케팅)"),
@@ -39,7 +40,7 @@ _JARGON_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("비교 경쟁 세트", "주요 경쟁사"),
     ("경쟁 세트", "주요 경쟁사"),
     ("수집·검증 원천", "조사 출처"),
-    ("관찰된 특징", "핵심 인사이트"),
+    ("관찰된 특징", "핵심 발견"),
     ("트랙 분기:", ""),
     ("트랙 분기", "분석 방향"),
     ("확인 못 함 (원문 수치 구조화)", "-"),
@@ -294,6 +295,8 @@ def _clean_and_localize(text: str | None, *, convert_endings: bool = True) -> st
 def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
     """Apply clean_slide_text, localization, precision normalization, and empty-KPI/column hygiene."""
     apply_slide_layout_policy(slide)
+    # 전문 용어 → 쉬운 말 (AI 문장·고정 문구 모두). 글자 수 제한보다 먼저 적용해 바뀐 길이로 자른다
+    apply_plain_language(slide)
     slide.title = smart_truncate(_clean_and_localize(slide.title, convert_endings=False), 120)
     slide.headcopy = _clean_and_localize(slide.headcopy)[:220]
     slide.footnote = (
@@ -421,7 +424,7 @@ def recompute_index_slide(deck: list[SlideDraft]) -> None:
         rows.append([part_tag, part_desc, f"{cnt}장", page_str])
 
     total_pdf_pages = len(deck) + page_offset
-    index_slide.title = "INDEX"
+    index_slide.title = "목차"
     index_slide.headcopy = f"총 {total_pdf_pages}페이지 구성"
     index_slide.kpi_cards_json = []
     index_slide.table_json = {
@@ -728,17 +731,17 @@ def build_own_section_slides(
             project_id=project.id,
             section_code=SectionCode.OWN.value,
             order=order,
-            part_title="PART 1 · 1. 자사 분석 (Own Brand & Channels)",
+            part_title="PART 1 · 1. 자사 분석 (제품·채널)",
             subtitle=f"{project.brand_name} '{project.product_name}'의 검색 모멘텀·제품 포트폴리오·SNS 반응·언론 보도 전수 점검",
             slide_topics=[
-                "1-1~1-3: 기업·제품 포지셔닝, 신제품 USP 및 가격·할인 구조",
+                "1-1~1-3: 기업·제품의 시장 내 위치, 신제품 차별점 및 가격·할인 구조",
                 "1-4~1-6: 공식 채널 규모, 인스타그램·유튜브 TOP 5 콘텐츠",
                 "1-7~1-8: 크리에이터 협업 성과 및 최근 언론 보도(News/PR) 추이",
             ],
             kpi_chips=[
                 {"label": "검색 점유율(SoS)", "value": f"{own_share:.1f}%", "delta": f"{own_growth:+.1f}%", "basis": "데이터랩"},
                 {"label": "자사 SNS TOP", "value": f"{len(own_sns)}건", "delta": f"협업 {len(collab_sns)}건", "basis": "IG/YT 수집"},
-                {"label": "언론 보도 기사", "value": f"{press_summary['total_articles']}건", "delta": "News/PR 집계", "basis": "자사 언급 기준"},
+                {"label": "언론 보도 기사", "value": f"{press_summary['total_articles']}건", "delta": "뉴스·홍보 기사 집계", "basis": "자사 언급 기준"},
             ],
             footnote=f"PART 1 범위: {project.brand_name} {project.product_name} ({project.period_start}~{project.period_end})",
         )
@@ -780,13 +783,13 @@ def build_own_section_slides(
             section_code=SectionCode.OWN.value,
             slide_order=order,
             slide_type="OWN_NEW_PRODUCTS",
-            title="1-2. 자사 분석 — 신제품 출시 동향 및 주력 라인업 USP",
+            title="1-2. 자사 분석 — 신제품 출시 동향 및 주력 라인업 차별점",
             headcopy=f"{project.brand_name} 최근 신제품 출시 방향성과 '{project.product_name}' 핵심 기능·소재 차별점 점검",
             table_json=None,
             visual_assets_json=[],
             bullets_json=facts_to_bullets(
                 own_facts[1:] or own_facts,
-                fallback_claim=f"{project.brand_name} 신규 출시 라인업 및 기술·디자인 USP 분석",
+                fallback_claim=f"{project.brand_name} 신규 출시 라인업 및 기술·디자인 차별점 분석",
             ),
             footnote="출처: Perplexity 브랜드 신제품 리서치 및 공식 홈페이지 공개 스펙",
         )
@@ -858,7 +861,7 @@ def build_own_section_slides(
             section_code=SectionCode.OWN.value,
             slide_order=order,
             slide_type="OWN_CHANNELS",
-            title="1-4. 자사 분석 — Owned SNS 채널 현황 및 운영 규모",
+            title="1-4. 자사 분석 — 자사 공식 SNS 채널 현황 및 운영 규모",
             headcopy=(
                 f"자사 공식 SNS 채널 {len(account_rows)}개의 팔로워·구독자 모수와 운영 규모 점검"
                 if account_rows
@@ -1038,7 +1041,7 @@ def build_own_section_slides(
             ),
             visual_assets_json=press_visuals,
             bullets_json=facts_to_bullets(own_facts, fallback_claim="언론 보도 집중 시기와 핵심 브랜드 PR 메시지 요약"),
-            footnote="출처: Apify 국내 뉴스 검색 수집 결과 및 PressMetricsService 정량 집계",
+            footnote="출처: 국내 뉴스 검색 수집 결과 및 보도 건수 집계",
         )
     )
     order += 1
@@ -1064,7 +1067,7 @@ def build_market_section_slides(
             project_id=project.id,
             section_code=SectionCode.MARKET.value,
             order=order,
-            part_title="PART 2 · 2. 시장 분석 (Market Size, Demand & Players)",
+            part_title="PART 2 · 2. 시장 분석 (규모·수요·주요 업체)",
             subtitle=f"{project.industry_category} 내 {project.product_name} 시장의 외형 규모·검색 수요 추이·유통 변화·플레이어 구도 정리",
             slide_topics=[
                 "2-1~2-2: 글로벌·국내 시장 규모 및 시즌별 검색 수요 변동 흐름",
@@ -1218,7 +1221,7 @@ def build_competitor_section_slides(
             project_id=project.id,
             section_code=SectionCode.COMPETITOR.value,
             order=order,
-            part_title="PART 3 · 3. 경쟁사 분석 (1:1 Deep Dive & 6-Axis Activity)",
+            part_title="PART 3 · 3. 경쟁사 분석 (1:1 심층 비교·마케팅 6분야)",
             subtitle=f"{len(project.competitors)}개 직접 경쟁 제품 대상 검색 점유율(SoS)·1:1 심층 해부·SNS·보도량·마케팅 6분류 강도 대조",
             slide_topics=[
                 "3-1~3-2: 경쟁 세트 SoS·쇼핑 관심도 및 동일 규격 가격 포지션",
@@ -1228,7 +1231,7 @@ def build_competitor_section_slides(
             kpi_chips=[
                 {"label": "직접 경쟁 제품", "value": f"{len(project.competitors)}종", "delta": "1:1 동일 카테고리", "basis": "경쟁 세트"},
                 {"label": "경쟁 SNS TOP", "value": f"{len(comp_sns)}건", "delta": "공식 채널 추출", "basis": "ScrapeCreators"},
-                {"label": "언론 보도 비교", "value": f"{press_summary['total_articles']}건", "delta": f"{len(brands)}개 브랜드 합산", "basis": "PressMetrics"},
+                {"label": "언론 보도 비교", "value": f"{press_summary['total_articles']}건", "delta": f"{len(brands)}개 브랜드 합산", "basis": "보도 건수 집계"},
             ],
             footnote=f"PART 3 범위: {project.brand_name} vs {', '.join(c.brand_name for c in project.competitors) or '경쟁군'}",
         )
@@ -1558,7 +1561,7 @@ def build_consumer_section_slides(
             project_id=project.id,
             section_code=SectionCode.CONSUMER.value,
             order=order,
-            part_title="PART 4 · 4. 소비자 분석 및 트렌드 (VOC & Benchmarks)",
+            part_title="PART 4 · 4. 소비자 분석 및 트렌드 (소비자 반응·참고 사례)",
             subtitle=f"실수집 VOC {len(consumer_sources)}건 기반 구매 요인(KBF)·브랜드별 인식·소셜 트렌드 및 유사 산업 벤치마크",
             slide_topics=[
                 "4-1~4-3: 타깃 페르소나, VOC 감성·채널 비중 및 실발화 원문 대조",
@@ -1582,11 +1585,11 @@ def build_consumer_section_slides(
             section_code=SectionCode.CONSUMER.value,
             slide_order=order,
             slide_type="CONSUMER_TARGET",
-            title="4-1. 소비자 분석 — 사용 장면(Usage Scenario)별 제약 및 기능 득실",
-            headcopy=f"{project.product_name} 실사용 장면별 물리·규정 제약 조건과 기능 선택의 득실(Trade-off) 구조화",
+            title="4-1. 소비자 분석 — 사용 장면별 제약 및 기능의 얻는 것과 잃는 것",
+            headcopy=f"{project.product_name} 실사용 장면별 물리·규정 제약 조건과 기능 선택의 얻는 것과 잃는 것 정리",
             # 장면별 득·실 카드는 LLM 이 실제 근거로 채운 경우에만 그린다 (고정 일반론 금지).
             table_json=None,
-            bullets_json=facts_to_bullets(consumer_facts, fallback_claim="사용 상황별 제약 조건 및 기능 득실(Trade-off) 차이"),
+            bullets_json=facts_to_bullets(consumer_facts, fallback_claim="사용 상황별 제약 조건 및 기능의 얻는 것과 잃는 것 차이"),
             footnote="출처: Perplexity 소비자 타깃 리서치 및 수집 커뮤니티 VOC 종합",
         )
     )
@@ -1855,7 +1858,7 @@ def build_section5_slides(
             project_id=project.id,
             section_code=SectionCode.SUMMARY_CONCLUSION.value,
             order=order,
-            part_title="PART 5 · 5. 종합 요약 및 전략 제언 (Summary & Appendix)",
+            part_title="PART 5 · 5. 종합 요약 및 전략 제언 (요약·부록)",
             subtitle="1~4장 실증 팩트 종합 요약·AS-IS→TO-BE 전략 과제·데이터 공백 투명 공개 및 전체 검증 출처 인덱스",
             slide_topics=[
                 "5-1~5-2(또는 5-4): 3C+C 핵심 현황 요약",
