@@ -5,6 +5,7 @@ import contextlib
 import logging
 import re
 import time
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -13,8 +14,10 @@ from sqlalchemy.orm import selectinload
 
 from app.services.text_cleanup import clean_evidence_quote
 from app.core.exceptions import NotFoundError
-from app.core.job_manager import JobContext, JobManager
+from app.core.job_manager import KST, JobContext, JobManager
+from app.integrations.anthropic_client import AnthropicClient
 from app.integrations.apify_client import ApifyClient
+from app.integrations.kosis_client import KosisClient
 from app.integrations.media_downloader import MediaDownloader
 from app.integrations.naver_datalab_client import NaverDataLabClient
 from app.integrations.perplexity_client import PerplexityClient
@@ -26,6 +29,7 @@ from app.models.research_plan import ResearchPlan
 from app.schemas.collection import CollectionRetryRequest, CollectionRunRequest
 from app.schemas.common import ProjectStage, SectionCode
 from app.services.datalab_metrics_service import DataLabMetricsService
+from app.services.kosis_stats_service import KOSIS_PROVIDER, collect_kosis_items
 from app.services.research_query_planner import build_perplexity_queries
 from app.services.sns_ranking_service import SnsRankingService
 
@@ -60,6 +64,7 @@ ALL_COLLECTION_SUBTASKS: list[tuple[str, str]] = [
     ("creator_collab", "크리에이터 협업 콘텐츠 및 시딩 레퍼런스 수집"),
     ("community_voc", "국내 커뮤니티·블로그·카페·리뷰 실소비자 VOC 수집"),
     ("news_press", "자사·경쟁사 언론 보도 기사 및 월별·주제별 PR 동향 수집"),
+    ("kosis_stats", "통계청 KOSIS 산업 통계 수집"),
     ("media_archiving", "참조 이미지·영상 주요 장면 스크린샷 로컬 아카이빙"),
 ]
 
@@ -211,6 +216,8 @@ class CollectionOrchestrator:
             tasks.append(self._run_community_voc(ctx, project, force_refresh))
         if "news_press" in key_set:
             tasks.append(self._run_news_press(ctx, project, force_refresh))
+        if "kosis_stats" in key_set:
+            tasks.append(self._run_kosis_stats(ctx, project, force_refresh))
 
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -315,6 +322,70 @@ class CollectionOrchestrator:
             )
         except Exception as exc:
             logger.exception("Perplexity collection failed for %s", project.id)
+            await ctx.update_subtask(
+                key,
+                status="FAILED",
+                progress_pct=100,
+                error_message=str(exc),
+                log_message=f"실패: {exc}",
+            )
+
+    async def _run_kosis_stats(
+        self, ctx: JobContext, project: Project, force_refresh: bool
+    ) -> None:
+        """시장 환경 보조 근거: 통계청 KOSIS 공식 통계. 키가 없거나 맞는 통계가 없으면 '없음'으로 끝낸다."""
+        key = "kosis_stats"
+        await ctx.update_subtask(key, status="RUNNING", progress_pct=10, log_message="통계청 KOSIS 통계표 검색 시작")
+        kosis = KosisClient()
+        if not kosis.is_configured():
+            await ctx.update_subtask(
+                key,
+                status="COMPLETED",
+                progress_pct=100,
+                collected_count=0,
+                log_message="KOSIS 인증키가 없어 건너뜀 (관련 통계 없음)",
+            )
+            return
+        try:
+            steps = 0
+
+            async def _log(message: str) -> None:
+                nonlocal steps
+                steps += 1
+                await ctx.update_subtask(key, progress_pct=min(95, 10 + steps * 6), log_message=message)
+
+            async with heartbeat(ctx, key, "KOSIS 응답 대기 중"):
+                items = await collect_kosis_items(
+                    project,
+                    kosis=kosis,
+                    claude=AnthropicClient(),
+                    log=_log,
+                    current_year=datetime.now(KST).year,
+                    force_refresh=force_refresh,
+                )
+
+            async with self._db_write_lock:
+                async with self.session_factory() as session:
+                    await session.execute(
+                        delete(RawSourceItem).where(
+                            RawSourceItem.project_id == project.id,
+                            RawSourceItem.provider == KOSIS_PROVIDER,
+                        )
+                    )
+                    session.add_all(items)
+                    await session.commit()
+
+            await ctx.update_subtask(
+                key,
+                status="COMPLETED",
+                progress_pct=100,
+                collected_count=len(items),
+                log_message=(
+                    f"KOSIS 통계 {len(items)}건 저장 완료" if items else "관련 통계 없음 (KOSIS)"
+                ),
+            )
+        except Exception as exc:
+            logger.exception("KOSIS collection failed for %s", project.id)
             await ctx.update_subtask(
                 key,
                 status="FAILED",

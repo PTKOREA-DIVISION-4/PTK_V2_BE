@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: str = ""
     SCRAPECREATORS_API_KEY: str = ""
     APIFY_API_TOKEN: str = ""
+    KOSIS_API_KEY: str = ""
 
     X_NCP_APIGW_API_KEY_ID: str = Field(
         default="",
@@ -72,6 +73,7 @@ class Settings(BaseSettings):
     SCRAPECREATORS_BASE_URL: str = "https://api.scrapecreators.com"
     APIFY_BASE_URL: str = "https://api.apify.com/v2"
     NAVER_APIGW_BASE_URL: str = "https://naverapihub.apigw.ntruss.com"
+    KOSIS_BASE_URL: str = "https://kosis.kr/openapi"
 
     DEFAULT_NAVER_SHOPPING_CATEGORY_ID: str = "50000002"
 
@@ -88,6 +90,7 @@ class Settings(BaseSettings):
     MAX_CONCURRENT_SCRAPECREATORS: int = 4
     MAX_CONCURRENT_APIFY: int = 3
     MAX_CONCURRENT_ANTHROPIC: int = 3
+    MAX_CONCURRENT_KOSIS: int = 3
 
     @property
     def storage_root_path(self) -> Path:
@@ -124,6 +127,7 @@ class Settings(BaseSettings):
             "naver_datalab": bool(
                 self.X_NCP_APIGW_API_KEY_ID.strip() and self.X_NCP_APIGW_API_KEY.strip()
             ),
+            "kosis": bool(self.KOSIS_API_KEY.strip()),
         }
 
     def model_post_init(self, __context: Any) -> None:

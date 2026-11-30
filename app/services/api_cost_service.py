@@ -30,6 +30,7 @@ PROVIDER_LABELS: dict[str, str] = {
     "apify": "Apify (언론·커뮤니티 검색)",
     "scrapecreators": "ScrapeCreators (SNS)",
     "naver_datalab": "네이버 데이터랩",
+    "kosis": "통계청 KOSIS",
 }
 
 # Anthropic 공시 단가 (USD / 100만 토큰, 2026-10 기준). 캐시 쓰기는 입력 단가의 1.25배(5분)·2배(1시간).
@@ -130,7 +131,7 @@ def extract_cost(provider: str, path: str, data: dict[str, Any]) -> CostEntry | 
         return _apify_cost(path, data)
     if provider == "scrapecreators":
         return _scrapecreators_cost(path, data)
-    if provider == "naver_datalab":
+    if provider in {"naver_datalab", "kosis"}:
         return CostEntry(path[:120], "FREE", 0.0, 1, "calls", "무료 API")
     return None
 

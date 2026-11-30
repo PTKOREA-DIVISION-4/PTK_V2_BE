@@ -24,6 +24,8 @@ CHANNEL_SPECS: dict[str, dict[str, str]] = {
 
 def normalize_channel_key(raw: str | None) -> str:
     val = (raw or "").strip().lower()
+    if "kosis" in val or "통계청" in val:
+        return "kosis_stats"
     if "insta" in val or val == "ig" or "인스타" in val:
         return "instagram"
     if "youtube" in val or val == "yt" or "shorts" in val or "유튜브" in val or "쇼츠" in val:
@@ -143,3 +145,7 @@ def render_channel_icon(channel_key: str, output_dir: Path, size_px: int = 64) -
     final = img.resize((size_px, size_px), Image.Resampling.LANCZOS)
     final.save(out_path, format="PNG")
     return out_path
+
+
+# 통계청 KOSIS 공식 통계 (시장 환경 보조 근거)
+CHANNEL_SPECS["kosis_stats"] = {"label": "통계청 KOSIS", "bg": "#1E3A8A", "fg": "#FFFFFF", "glyph": "KS"}
