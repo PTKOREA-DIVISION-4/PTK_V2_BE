@@ -57,6 +57,7 @@ from app.services.ppt_renderer.theme import (
     TYPO_DISPLAY,
     TYPO_FOOTNOTE,
     TYPO_HEADCOPY,
+    TYPO_INSIGHT,
     TYPO_KPI_VALUE,
     TYPO_LABEL,
     TYPO_PANEL_TITLE,
@@ -1263,17 +1264,18 @@ class SlideBuilder:
             tf.margin_left = Inches(0.0)
             tf.margin_top = Inches(0.0)
             p = tf.paragraphs[0]
+            p.line_spacing = 1.1
             num_run = p.add_run()
             num_run.text = f"{circled[idx] if idx < 3 else f'{idx+1}.'} "
             num_run.font.name = FONT_FAMILY
-            num_run.font.size = Pt(10.5)
+            num_run.font.size = TYPO_INSIGHT
             num_run.font.bold = True
             num_run.font.color.rgb = COLOR_ORANGE
 
             txt_run = p.add_run()
             txt_run.text = f"→ {claim}" if is_bridge else claim
             txt_run.font.name = FONT_FAMILY
-            txt_run.font.size = Pt(10.0)
+            txt_run.font.size = TYPO_INSIGHT
             txt_run.font.bold = True
             txt_run.font.color.rgb = COLOR_TEXT_MAIN
             b_style = (style_map or {}).get(f"bullet.{idx}.claim")
