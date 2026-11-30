@@ -207,6 +207,23 @@ def _apply_style_to_paragraph(
             t.font.color.rgb = rgb
 
 
+
+def text_pt_width(text: str, size_pt: float) -> float:
+    """글자 폭 어림값(pt): 한글·한자는 글자 크기만큼, 그 밖은 0.56배."""
+    width = 0.0
+    for ch in str(text or ""):
+        width += size_pt if ("\uac00" <= ch <= "\ud7af" or "\u3130" <= ch <= "\u318f" or "\u4e00" <= ch <= "\u9fff") else size_pt * 0.56
+    return width
+
+_EMPTY_CELL_RE = re.compile(r"^(확인 못 함|확인못함|데이터 찾지 못함|데이터 못 찾음|수집 없음|미확인|N/A|없음|—)$", re.IGNORECASE)
+
+
+def display_cell_text(value: Any) -> str:
+    """장표 칸에 값이 없으면 안내 문구 대신 '-' 하나만 쓴다 (예전 덱의 '확인 못 함' 등 포함)."""
+    text = clean_slide_text(str(value or "")).strip()
+    return "-" if not text or _EMPTY_CELL_RE.match(text) else text
+
+
 class SlideBuilder:
     """Renders Division 4 Black/White/Orange 16:9 Factbook slides with Pretendard >=9pt, icons, and hyperlinks."""
 
@@ -260,7 +277,7 @@ class SlideBuilder:
 
         p1 = tf.add_paragraph()
         p1.space_before = Pt(16)
-        p1.text = cover_title[:90]
+        p1.text = cover_title
         p1.font.name = FONT_FAMILY
         p1.font.size = TYPO_DISPLAY
         p1.font.bold = True
@@ -268,7 +285,7 @@ class SlideBuilder:
 
         p2 = tf.add_paragraph()
         p2.space_before = Pt(18)
-        p2.text = cover_sub[:120]
+        p2.text = cover_sub
         p2.font.name = FONT_FAMILY
         p2.font.size = Pt(17)
         p2.font.color.rgb = COLOR_WHITE
@@ -342,8 +359,9 @@ class SlideBuilder:
         has_visual = bool(visual_assets)
         body_top = 1.26
         if kpis and not is_sns_top5:
-            self._draw_kpi_strip(slide, kpis, top=1.24, height=0.86)
-            body_top = 2.22
+            kpi_h = self._kpi_strip_height(kpis)
+            self._draw_kpi_strip(slide, kpis, top=1.24, height=kpi_h)
+            body_top = 1.24 + kpi_h + 0.12
         if reading_guide and not is_sns_top5 and not is_asis_tobe:
             self._draw_reading_guide_bar(slide, reading_guide, top=body_top)
             body_top += 0.40
@@ -413,11 +431,11 @@ class SlideBuilder:
             sent_chart = self._resolve_chart(draft, datalab_series=datalab_series)
             if sent_chart and sent_chart.exists():
                 self._place_chart_frame(slide, sent_chart, left=0.55, top=body_top, width=4.65, height=body_height)
-                self._draw_brand_voc_cards(slide, draft.table_json, left=5.38, top=body_top, width=7.40, height=body_height)
+                self._draw_brand_voc_cards(slide, draft.table_json, left=5.38, top=body_top, width=7.40, height=body_height, own_brand=project.brand_name if project else "")
                 self._draw_baseline_rule(slide, left=0.55, top=body_top + body_height, width=4.65)
                 self._draw_baseline_rule(slide, left=5.38, top=body_top + body_height, width=7.40)
             else:
-                self._draw_brand_voc_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height)
+                self._draw_brand_voc_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height, own_brand=project.brand_name if project else "")
         elif draft.slide_type == "COMPETITOR_DETAIL" and draft.table_json:
             self._draw_competitor_detail_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height)
         elif has_table or has_visual:
@@ -483,7 +501,7 @@ class SlideBuilder:
         ttf.word_wrap = True
         ttf.margin_left = Inches(0.0)
         tp = ttf.paragraphs[0]
-        tp.text = clean_slide_text(draft.title)[:80]
+        tp.text = clean_slide_text(draft.title)
         tp.font.name = FONT_FAMILY
         tp.font.size = TYPO_SECTION
         tp.font.bold = True
@@ -492,7 +510,7 @@ class SlideBuilder:
 
         sp = ttf.add_paragraph()
         sp.space_before = Pt(14)
-        sp.text = clean_slide_text(draft.headcopy)[:160]
+        sp.text = clean_slide_text(draft.headcopy)
         sp.font.name = FONT_FAMILY
         sp.font.size = TYPO_HEADCOPY
         sp.font.color.rgb = RGBColor(229, 229, 229)
@@ -500,7 +518,7 @@ class SlideBuilder:
 
         fn_box = slide.shapes.add_textbox(Inches(0.85), Inches(6.95), Inches(11.6), Inches(0.36))
         fp = fn_box.text_frame.paragraphs[0]
-        fp.text = clean_slide_text(draft.footnote or "PTKOREA")[:150]
+        fp.text = clean_slide_text(draft.footnote or "PTKOREA")
         fp.font.name = FONT_FAMILY
         fp.font.size = TYPO_FOOTNOTE
         fp.font.color.rgb = COLOR_TEXT_MUTED
@@ -536,7 +554,7 @@ class SlideBuilder:
         stf = sub_box.text_frame
         stf.word_wrap = True
         sp1 = stf.paragraphs[0]
-        sp1.text = clean_slide_text(draft.headcopy or f"총 {total_slides}페이지 구성")[:80]
+        sp1.text = clean_slide_text(draft.headcopy or f"총 {total_slides}페이지 구성")
         sp1.font.name = FONT_FAMILY
         sp1.font.size = Pt(12)
         sp1.font.bold = True
@@ -606,7 +624,7 @@ class SlideBuilder:
         top_edge.line.fill.background()
 
         badge_text = "00. 목차" if draft.slide_type == "INDEX" else SECTION_BADGE_LABELS.get(draft.section_code, draft.section_code)
-        title_txt = clean_slide_text(draft.title)[:72]
+        title_txt = clean_slide_text(draft.title)
         crumb_box = slide.shapes.add_textbox(Inches(0.55), Inches(0.13), Inches(11.15), Inches(0.26))
         ctf = crumb_box.text_frame
         ctf.word_wrap = False
@@ -675,6 +693,25 @@ class SlideBuilder:
         divider.fill.fore_color.rgb = COLOR_BORDER
         divider.line.fill.background()
 
+    @staticmethod
+    def _kpi_sub_text(kpi: dict[str, Any]) -> str:
+        sub_parts = [str(kpi.get("delta") or ""), str(kpi.get("basis") or "")]
+        return " · ".join(s for s in sub_parts if s)
+
+    @classmethod
+    def _kpi_strip_height(cls, kpis: list[dict[str, Any]]) -> float:
+        """KPI 아래 설명(증감·출처)이 한 줄에 안 들어가면 띠를 높여 글자가 잘리거나 넘치지 않게 한다."""
+        items = kpis[:4]
+        if not items:
+            return 0.86
+        card_w = (12.23 - 0.24 * (len(items) - 1)) / len(items)
+        usable_pt = (card_w - 0.24) * 72
+        lines = max(
+            max(1, -(-int(text_pt_width(cls._kpi_sub_text(k), 10)) // max(1, int(usable_pt))))
+            for k in items
+        )
+        return 0.86 + 0.17 * (min(lines, 3) - 1)
+
     def _draw_kpi_strip(
         self, slide: Slide, kpis: list[dict[str, Any]], *, top: float, height: float
     ) -> None:
@@ -703,7 +740,7 @@ class SlideBuilder:
             tf.margin_top = Inches(0.0)
 
             p1 = tf.paragraphs[0]
-            p1.text = str(kpi.get("label") or "")[:24]
+            p1.text = str(kpi.get("label") or "")
             p1.font.name = FONT_FAMILY
             p1.font.size = TYPO_LABEL
             p1.font.bold = True
@@ -711,18 +748,17 @@ class SlideBuilder:
 
             p2 = tf.add_paragraph()
             p2.space_before = Pt(2)
-            p2.text = str(kpi.get("value") or "-")[:22]
+            p2.text = display_cell_text(kpi.get("value"))
             p2.font.name = FONT_FAMILY
             p2.font.size = TYPO_KPI_VALUE
             p2.font.bold = True
             p2.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
 
-            sub_parts = [str(kpi.get("delta") or ""), str(kpi.get("basis") or "")]
-            sub = " · ".join(s for s in sub_parts if s)
+            sub = self._kpi_sub_text(kpi)
             if sub:
                 p3 = tf.add_paragraph()
                 p3.space_before = Pt(2)
-                p3.text = sub[:34]
+                p3.text = sub
                 p3.font.name = FONT_FAMILY
                 p3.font.size = Pt(10)
                 delta_str = str(kpi.get("delta") or "").strip()
@@ -1049,7 +1085,7 @@ class SlideBuilder:
                         p.font.size = cell_sz
                         p.font.color.rgb = COLOR_TEXT_SUB
                 else:
-                    disp_txt = smart_truncate(raw_val, max_cell_chars)
+                    disp_txt = smart_truncate(display_cell_text(raw_val), max_cell_chars)
                     parts = pct_token_re.split(disp_txt) if c_idx > 0 and "%" in disp_txt else [disp_txt]
                     if len(parts) > 1:
                         p.text = ""
@@ -1526,23 +1562,29 @@ class SlideBuilder:
                 p2.font.color.rgb = COLOR_TEXT_MAIN
 
     @staticmethod
-    def _draw_competitor_detail_cards(
+    def _draw_row_table(
         slide: Slide,
-        table_json: dict[str, Any] | None,
+        headers: list[str],
+        rows: list[list[Any]],
+        *,
         left: float,
         top: float,
         width: float,
         height: float,
+        header_colors: list[RGBColor] | None = None,
+        cell_colors: list[RGBColor] | None = None,
+        highlight_rows: set[int] | None = None,
     ) -> None:
-        """3-3: 경쟁사 1:1 비교표 — 비교 항목마다 한 줄(항목 | 경쟁사 현황 | 자사 대비 의미)로 장표 높이를 고르게 채운다."""
-        headers = [clean_slide_text(str(h)) for h in ((table_json or {}).get("headers") or [])]
-        rows = [r for r in ((table_json or {}).get("rows") or []) if isinstance(r, list) and r][:6]
+        """항목마다 한 줄인 비교표. 첫 칸은 항목 이름, 나머지 값 칸은 같은 폭으로 나눠 본문 높이를 고르게 채운다.
+        값이 없으면 '-' 하나만 쓰고, 글자는 자르지 않고 줄바꿈한다."""
+        rows = [r for r in rows if isinstance(r, list) and r][:6]
         if not rows:
             return
         n_cols = max(len(headers), max(len(r) for r in rows), 2)
-        headers = (headers + [""] * n_cols)[:n_cols]
+        headers = (list(headers) + [""] * n_cols)[:n_cols]
+        highlight_rows = highlight_rows or set()
 
-        label_w = min(2.4, width * 0.2)
+        label_w = min(2.3, width * 0.2)
         value_w = (width - label_w) / (n_cols - 1)
         col_x = [left] + [left + label_w + value_w * i for i in range(n_cols - 1)]
         col_w = [label_w] + [value_w] * (n_cols - 1)
@@ -1568,37 +1610,48 @@ class SlideBuilder:
 
         header_h = 0.42
         for c in range(n_cols):
-            _cell(col_x[c], top, col_w[c], header_h, headers[c], TYPO_LABEL, True, COLOR_TEXT_MUTED)
+            hc = (header_colors[c] if header_colors and c < len(header_colors) else None) or COLOR_TEXT_MUTED
+            _cell(col_x[c], top, col_w[c], header_h, headers[c], TYPO_LABEL, True, hc)
         _line(top + header_h, COLOR_BLACK, 1.5)
 
-        body_top = top + header_h
         row_h = min(1.35, (height - header_h) / len(rows))
         for r_idx, row in enumerate(rows):
-            y = body_top + r_idx * row_h
+            y = top + header_h + r_idx * row_h
             accent = slide.shapes.add_shape(
                 MSO_SHAPE.RECTANGLE, Inches(left), Inches(y + row_h * 0.3), Inches(0.05), Inches(row_h * 0.4)
             )
             accent.fill.solid()
-            accent.fill.fore_color.rgb = COLOR_ORANGE
+            accent.fill.fore_color.rgb = COLOR_ORANGE if (not highlight_rows or r_idx in highlight_rows) else COLOR_BORDER
             accent.line.fill.background()
             cells = (list(row) + [""] * n_cols)[:n_cols]
             for c in range(n_cols):
-                raw = clean_slide_text(str(cells[c] or "")).strip()
-                text = raw if raw and raw != "-" else "확인 못 함"
-                if c > 0:
+                text = display_cell_text(cells[c])
+                if c > 0 and text != "-":
                     text = polish_korean_ppt_style(text)
-                _cell(
-                    col_x[c],
-                    y,
-                    col_w[c],
-                    row_h,
-                    smart_truncate(text, 24 if c == 0 else 70),
-                    TYPO_BODY,
-                    c <= 1,
-                    COLOR_BLACK if c <= 1 else COLOR_TEXT_SUB,
-                )
+                if c == 0:
+                    color = COLOR_ORANGE if r_idx in highlight_rows else COLOR_BLACK
+                else:
+                    color = (cell_colors[c] if cell_colors and c < len(cell_colors) else None) or (
+                        COLOR_BLACK if c == 1 else COLOR_TEXT_SUB
+                    )
+                _cell(col_x[c], y, col_w[c], row_h, text, TYPO_BODY, c <= 1, color)
             if r_idx < len(rows) - 1:
                 _line(y + row_h, COLOR_BORDER, 0.75)
+
+    @classmethod
+    def _draw_competitor_detail_cards(
+        cls,
+        slide: Slide,
+        table_json: dict[str, Any] | None,
+        left: float,
+        top: float,
+        width: float,
+        height: float,
+    ) -> None:
+        """3-3: 경쟁사 1:1 비교표 — 비교 항목 | 경쟁사 현황 | 자사 대비 의미."""
+        headers = [clean_slide_text(str(h)) for h in ((table_json or {}).get("headers") or [])]
+        rows = list((table_json or {}).get("rows") or [])
+        cls._draw_row_table(slide, headers, rows, left=left, top=top, width=width, height=height)
 
     def _draw_channel_cards(
         self, slide: Slide, table_json: dict[str, Any], *, top: float, height: float
@@ -1651,7 +1704,7 @@ class SlideBuilder:
             _text(cx + 0.74, cy + 0.16, max(1.0, card_w - 2.4), 0.56, head_lines)
 
             m = channel_view_metrics(row)
-            followers_txt = clean_slide_text(str(row[2])) if len(row) > 2 else "확인 못 함"
+            followers_txt = display_cell_text(row[2]) if len(row) > 2 else "-"
             if m["ratio"] and m["ratio"] >= 2:
                 pill = slide.shapes.add_shape(
                     MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx + card_w - 1.72), Inches(cy + 0.22), Inches(1.52), Inches(0.36)
@@ -1684,7 +1737,7 @@ class SlideBuilder:
             ])
             _text(cx + 0.20 + half, cy + 0.86, half, 0.80, [
                 ("인기 게시물 평균 조회", TYPO_LABEL, False, COLOR_TEXT_MUTED),
-                (m["avg_text"] or "확인 못 함", TYPO_KPI_VALUE, True, COLOR_ORANGE if m["avg"] else COLOR_TEXT_MUTED),
+                (m["avg_text"] or "-", TYPO_KPI_VALUE, True, COLOR_ORANGE if m["avg"] else COLOR_TEXT_MUTED),
             ])
 
             # 팔로워 vs 평균 조회 막대
@@ -1815,8 +1868,9 @@ class SlideBuilder:
         r2.font.size = Pt(9.5)
         r2.font.color.rgb = COLOR_TEXT_SUB
 
-    @staticmethod
+    @classmethod
     def _draw_brand_voc_cards(
+        cls,
         slide: Slide,
         table_json: dict[str, Any] | None,
         *,
@@ -1824,98 +1878,30 @@ class SlideBuilder:
         top: float,
         width: float,
         height: float,
+        own_brand: str = "",
     ) -> None:
-        rows = list((table_json or {}).get("rows") or [])
-        if not rows:
-            return
-        shown = rows[:4]
-        cols = 2 if len(shown) >= 2 else 1
-        num_row_slots = (len(shown) + cols - 1) // cols
-        col_gap = 0.16 if cols == 2 else 0.0
-        row_gap = 0.14
-        card_w = (width - col_gap * (cols - 1)) / cols
-        card_h = max(0.95, (height - row_gap * max(0, num_row_slots - 1)) / max(1, num_row_slots))
-
-        for idx, row in enumerate(shown):
-            if not isinstance(row, list) or not row:
-                continue
-            r_idx = idx // cols
-            c_idx = idx % cols
-            cx = left + c_idx * (card_w + col_gap)
-            cy = top + r_idx * (card_h + row_gap)
-
-            card = slide.shapes.add_shape(
-                MSO_SHAPE.ROUNDED_RECTANGLE,
-                Inches(cx),
-                Inches(cy),
-                Inches(card_w),
-                Inches(card_h),
-            )
-            card.adjustments[0] = 0.04
-            card.fill.solid()
-            card.fill.fore_color.rgb = COLOR_SURFACE if idx == 0 else COLOR_WHITE
-            card.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
-            card.line.width = Pt(1.25 if idx == 0 else 0.75)
-
-            brand_name = clean_slide_text(str(row[0] if len(row) > 0 else "-"))
-            pos_txt = clean_slide_text(str(row[1] if len(row) > 1 else "-"))
-            neg_txt = clean_slide_text(str(row[2] if len(row) > 2 else "-"))
-            note_txt = clean_slide_text(str(row[3] if len(row) > 3 else "-"))
-
-            hdr = slide.shapes.add_textbox(Inches(cx + 0.14), Inches(cy + 0.08), Inches(card_w - 0.28), Inches(0.28))
-            hp = hdr.text_frame.paragraphs[0]
-            hp.text = smart_truncate(brand_name, 26)
-            hp.font.name = FONT_FAMILY
-            hp.font.size = TYPO_PANEL_TITLE
-            hp.font.bold = True
-            hp.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BLACK
-
-            chip_w = (card_w - 0.36) / 2.0
-            chip_y = cy + 0.40
-            chip_h = max(0.36, min(0.54, (card_h - 0.80)))
-            for chip_idx, (prefix, txt, tint, accent) in enumerate(
-                [
-                    ("긍정", pos_txt, RGBColor(0xF2, 0xFB, 0xF6), COLOR_GREEN),
-                    ("우려", neg_txt, RGBColor(0xFD, 0xF3, 0xF3), COLOR_RED),
-                ]
-            ):
-                chip_x = cx + 0.14 + chip_idx * (chip_w + 0.08)
-                chip = slide.shapes.add_shape(
-                    MSO_SHAPE.ROUNDED_RECTANGLE,
-                    Inches(chip_x),
-                    Inches(chip_y),
-                    Inches(chip_w),
-                    Inches(chip_h),
-                )
-                chip.adjustments[0] = 0.08
-                chip.fill.solid()
-                chip.fill.fore_color.rgb = tint
-                chip.line.color.rgb = accent
-                chip.line.width = Pt(0.5)
-                ctf = chip.text_frame
-                ctf.word_wrap = True
-                ctf.vertical_anchor = MSO_ANCHOR.MIDDLE
-                cp = ctf.paragraphs[0]
-                cp.text = f"{prefix}: {smart_truncate(txt, 28)}"
-                cp.font.name = FONT_FAMILY
-                cp.font.size = Pt(9.0)
-                cp.font.bold = True
-                cp.font.color.rgb = accent
-
-            if note_txt and note_txt != "-":
-                ntb = slide.shapes.add_textbox(
-                    Inches(cx + 0.14),
-                    Inches(chip_y + chip_h + 0.06),
-                    Inches(card_w - 0.28),
-                    Inches(max(0.22, card_h - (chip_h + 0.50))),
-                )
-                ntf = ntb.text_frame
-                ntf.word_wrap = True
-                np = ntf.paragraphs[0]
-                np.text = smart_truncate(note_txt, 46)
-                np.font.name = FONT_FAMILY
-                np.font.size = Pt(9.2)
-                np.font.color.rgb = COLOR_TEXT_SUB
+        """4-4: 브랜드별 소비자 인식 비교표 — 브랜드 | 긍정 | 우려 | 의미. 자사 표시는 실제 자사 브랜드 줄에만."""
+        raw_headers = [clean_slide_text(str(h)) for h in ((table_json or {}).get("headers") or [])]
+        defaults = ["브랜드", "긍정", "우려", "의미"]
+        headers = [(raw_headers[i] if i < len(raw_headers) and raw_headers[i] else defaults[i]) for i in range(4)]
+        rows = [r for r in ((table_json or {}).get("rows") or []) if isinstance(r, list) and r][:6]
+        own_key = "".join((own_brand or "").split()).lower()
+        own_rows = {
+            i for i, r in enumerate(rows)
+            if own_key and "".join(str(r[0] or "").split()).lower().startswith(own_key)
+        }
+        cls._draw_row_table(
+            slide,
+            headers,
+            [(list(r) + ["", "", "", ""])[:4] for r in rows],
+            left=left,
+            top=top,
+            width=width,
+            height=height,
+            header_colors=[COLOR_TEXT_MUTED, COLOR_GREEN, COLOR_RED, COLOR_TEXT_MUTED],
+            cell_colors=[COLOR_BLACK, COLOR_GREEN, COLOR_RED, COLOR_TEXT_SUB],
+            highlight_rows=own_rows,
+        )
 
     @staticmethod
     def _draw_hashtag_3way_board(
@@ -2718,7 +2704,7 @@ class SlideBuilder:
         tf = tb.text_frame
         tf.word_wrap = True
         p = tf.paragraphs[0]
-        p.text = clean_slide_text(footnote)[:160]
+        p.text = clean_slide_text(footnote)
         p.font.name = FONT_FAMILY
         p.font.size = TYPO_FOOTNOTE
         p.font.color.rgb = COLOR_TEXT_MUTED

@@ -7,7 +7,37 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.font_manager as fm
 import matplotlib.pyplot as plt
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import FuncFormatter, MaxNLocator
+import textwrap
+
+
+
+def korean_number(value: float) -> str:
+    """큰 수를 한국식 단위로 줄인다 (3000000 → 300만, 150000000 → 1.5억). 축 숫자가 길어져 잘리지 않게 쓴다."""
+    abs_v = abs(value)
+
+    def _trim(n: float) -> str:
+        return f"{n:.1f}".rstrip("0").rstrip(".")
+
+    if abs_v >= 1e12:
+        return f"{_trim(value / 1e12)}조"
+    if abs_v >= 1e8:
+        return f"{_trim(value / 1e8)}억"
+    if abs_v >= 1e4:
+        return f"{_trim(value / 1e4)}만"
+    return f"{value:,.0f}" if abs(value - round(value)) < 0.01 else f"{value:,.1f}"
+
+
+_KOREAN_FORMATTER = FuncFormatter(lambda v, _pos: korean_number(v))
+
+
+def _wrap_label(text: str, width: int = 9) -> str:
+    """범주 라벨을 자르지 않고 줄바꿈한다 (한글 기준 width 글자)."""
+    return "\n".join(textwrap.wrap(str(text), width=width, break_long_words=True)) or str(text)
+
+
+def _wrap_title(text: str, width: int = 40) -> str:
+    return "\n".join(textwrap.wrap(str(text), width=width)) or str(text)
 
 
 def _register_pretendard_fonts() -> None:
@@ -212,7 +242,7 @@ def build_share_of_search_chart(
             )
 
     ax.set_yticks(y_pos)
-    ax.set_yticklabels(labels, fontsize=8.5, color="#111111")
+    ax.set_yticklabels([_wrap_label(l) for l in labels], fontsize=8.5, color="#111111")
     ax.invert_yaxis()
     ax.set_title(title[:42], fontsize=9.8, fontweight="bold", color="#111111", pad=24 if has_shopping else 10, loc="left")
     ax.set_xlabel("구간 합산 점유율 (%)", fontsize=8, color="#4A4A4A")
@@ -252,11 +282,12 @@ def build_horizontal_bar_chart(
     y_pos = list(range(len(labels)))
     bars = ax.barh(y_pos, values, color=colors, height=0.52)
     ax.set_yticks(y_pos)
-    ax.set_yticklabels(labels, fontsize=8.5, color="#111111")
+    ax.set_yticklabels([_wrap_label(l) for l in labels], fontsize=8.5, color="#111111")
     ax.invert_yaxis()
     max_v = max(values) if values else 1.0
     ax.set_xlim(0, max_v * 1.28)
-    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=8)
+    ax.xaxis.set_major_formatter(_KOREAN_FORMATTER)
+    ax.set_title(_wrap_title(title), fontsize=10, fontweight="bold", color="#111111", pad=8)
     if unit:
         ax.set_xlabel(f"단위: {unit}", fontsize=8, color="#4A4A4A")
     ax.spines["top"].set_visible(False)
@@ -266,7 +297,7 @@ def build_horizontal_bar_chart(
     ax.grid(axis="x", linestyle="--", alpha=0.35, color="#E5E5E5")
 
     for bar, val in zip(bars, values):
-        fmt_v = f"{val:,.0f}" if abs(val - round(val)) < 0.01 else f"{val:,.1f}"
+        fmt_v = korean_number(val)
         suffix = f" {unit}" if unit and len(unit) <= 6 else ""
         ax.text(
             bar.get_width() + (max_v * 0.02),
@@ -362,7 +393,7 @@ def build_consumer_sentiment_chart(
             ax.text(left_neg[i] + neg_pcts[i] / 2.0, y_pos[i], f"{neg_pcts[i]:.1f}%", ha="center", va="center", color="#FFFFFF", fontsize=8.2, fontweight="bold")
 
     ax.set_yticks(y_pos)
-    ax.set_yticklabels(labels, fontsize=9.0, fontweight="bold", color="#111111")
+    ax.set_yticklabels([_wrap_label(l) for l in labels], fontsize=9.0, fontweight="bold", color="#111111")
     ax.invert_yaxis()
     ax.set_xlim(0, 100)
     ax.set_xlabel("비중 (%)", fontsize=8.2, color="#4A4A4A")
@@ -380,7 +411,7 @@ def build_consumer_sentiment_chart(
         ch_y = list(range(len(ch_labels)))
         ch_bars = ax_ch.barh(ch_y, ch_vals, height=0.5, color="#111111")
         ax_ch.set_yticks(ch_y)
-        ax_ch.set_yticklabels(ch_labels, fontsize=8.6, color="#111111")
+        ax_ch.set_yticklabels([_wrap_label(l) for l in ch_labels], fontsize=8.6, color="#111111")
         ax_ch.invert_yaxis()
         ch_max = max(ch_vals + [1])
         ax_ch.set_xlim(0, ch_max * 1.35)
@@ -459,9 +490,9 @@ def build_price_discount_chart(
         )
 
     ax.set_yticks(y_pos)
-    ax.set_yticklabels(labels, fontsize=8.8, color="#111111")
+    ax.set_yticklabels([_wrap_label(l) for l in labels], fontsize=8.8, color="#111111")
     ax.set_ylim(len(labels) - 0.5, -0.5)
-    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=24, loc="left")
+    ax.set_title(_wrap_title(title), fontsize=10, fontweight="bold", color="#111111", pad=24, loc="left")
     ax.set_xlabel(f"단위: {unit}", fontsize=8.5, color="#4A4A4A")
     ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
     for side in ("top", "right", "left"):
@@ -496,7 +527,7 @@ def build_press_monthly_chart(
     fig, ax = plt.subplots(figsize=(5.6, 3.0), dpi=200)
     bars = ax.bar(labels, vals, color=colors, width=0.52)
     ax.set_ylim(0, max(vals + [1]) * 1.32)
-    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=8)
+    ax.set_title(_wrap_title(title), fontsize=10, fontweight="bold", color="#111111", pad=8)
     ax.set_ylabel("보도 기사 수 (건)", fontsize=8.5, color="#4A4A4A")
     ax.tick_params(axis="x", labelsize=8.2, rotation=15, colors="#111111")
     ax.spines["top"].set_visible(False)
@@ -575,9 +606,9 @@ def build_press_brand_topic_chart(
         ax.text(tot + max_t * 0.02, y_pos[i], f"{tot}건", va="center", fontsize=8.5, fontweight="bold", color="#111111")
     ax.set_xlim(0, max_t * 1.2)
     ax.set_yticks(y_pos)
-    ax.set_yticklabels(labels, fontsize=8.8, fontweight="bold", color="#111111")
+    ax.set_yticklabels([_wrap_label(l) for l in labels], fontsize=8.8, fontweight="bold", color="#111111")
     ax.invert_yaxis()
-    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=24, loc="left")
+    ax.set_title(_wrap_title(title), fontsize=10, fontweight="bold", color="#111111", pad=24, loc="left")
     ax.legend(fontsize=7.8, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=min(5, len(topic_list)))
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
@@ -614,13 +645,14 @@ def build_market_size_series_chart(
     fig, ax = plt.subplots(figsize=(5.8, 3.0), dpi=200)
     bars = ax.bar(labels, vals, color=colors, width=0.52)
     ax.set_ylim(0, max(vals) * 1.25)
-    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=8, loc="left")
+    ax.set_title(_wrap_title(title), fontsize=10, fontweight="bold", color="#111111", pad=8, loc="left")
     if unit:
         ax.set_ylabel(f"단위: {unit}", fontsize=8.5, color="#4A4A4A")
     for bar, v in zip(bars, vals):
-        fmt_v = f"{v:,.0f}" if abs(v - round(v)) < 0.01 else f"{v:,.1f}"
+        fmt_v = korean_number(v)
         ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(), fmt_v, ha="center", va="bottom", fontsize=8.5, fontweight="bold", color="#111111")
     ax.tick_params(axis="x", labelsize=8.5, colors="#111111")
+    ax.yaxis.set_major_formatter(_KOREAN_FORMATTER)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     ax.grid(axis="y", linestyle="--", alpha=0.35, color="#E5E5E5")
@@ -689,11 +721,11 @@ def build_marketing_heatmap_chart(
     ax.set_xticklabels([b[:12] for b in brands], fontsize=8.8, fontweight="bold", color="#111111")
     ax.xaxis.tick_top()
     ax.set_yticks([len(axes_labels) - 1 - i + 0.5 for i in range(len(axes_labels))])
-    ax.set_yticklabels(axes_labels, fontsize=8.8, fontweight="bold", color="#111111")
+    ax.set_yticklabels([_wrap_label(l) for l in axes_labels], fontsize=8.8, fontweight="bold", color="#111111")
     for sp in ax.spines.values():
         sp.set_visible(False)
     ax.tick_params(length=0)
-    ax.set_title(title[:45], fontsize=10, fontweight="bold", color="#111111", pad=20)
+    ax.set_title(_wrap_title(title), fontsize=10, fontweight="bold", color="#111111", pad=20)
 
     fig.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -814,9 +846,10 @@ def build_decoupling_dual_chart(
         ax.spines["bottom"].set_color("#D4D4D4")
         ax.grid(axis="y", linestyle="--", alpha=0.35, color="#E5E5E5")
         ax.tick_params(axis="y", labelsize=7.5, colors="#4A4A4A")
+        ax.yaxis.set_major_formatter(_KOREAN_FORMATTER)
 
     fig.suptitle(
-        f"거시 수요 vs 자사 디커플링 비교 (격차 {gap_pct:+.1f}%p)",
+        f"시장 수요 vs 자사 흐름 비교 (격차 {gap_pct:+.1f}%p)",
         fontsize=10.0,
         fontweight="bold",
         color="#111111",
