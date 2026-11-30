@@ -1223,7 +1223,7 @@ class SlideBuilder:
         ltf.margin_left = Inches(0.0)
         ltf.margin_top = Inches(0.0)
         lp = ltf.paragraphs[0]
-        lp.text = "관찰된\n특징"
+        lp.text = "핵심\n발견"
         lp.font.name = FONT_FAMILY
         lp.font.size = TYPO_LABEL
         lp.font.bold = True
@@ -1534,74 +1534,71 @@ class SlideBuilder:
         width: float,
         height: float,
     ) -> None:
-        headers = list((table_json or {}).get("headers") or [])
-        rows = list((table_json or {}).get("rows") or [])
+        """3-3: 경쟁사 1:1 비교표 — 비교 항목마다 한 줄(항목 | 경쟁사 현황 | 자사 대비 의미)로 장표 높이를 고르게 채운다."""
+        headers = [clean_slide_text(str(h)) for h in ((table_json or {}).get("headers") or [])]
+        rows = [r for r in ((table_json or {}).get("rows") or []) if isinstance(r, list) and r][:6]
         if not rows:
             return
+        n_cols = max(len(headers), max(len(r) for r in rows), 2)
+        headers = (headers + [""] * n_cols)[:n_cols]
 
-        shown_rows = rows[:6]
-        cols = 2 if len(shown_rows) >= 4 else 1
-        col_gap = 0.18 if cols == 2 else 0.0
-        row_gap = 0.12
-        card_w = (width - col_gap * (cols - 1)) / cols
-        num_row_slots = (len(shown_rows) + cols - 1) // cols
-        card_h = min(1.55, max(0.85, (height - row_gap * max(0, num_row_slots - 1)) / max(1, num_row_slots)))
+        label_w = min(2.4, width * 0.2)
+        value_w = (width - label_w) / (n_cols - 1)
+        col_x = [left] + [left + label_w + value_w * i for i in range(n_cols - 1)]
+        col_w = [label_w] + [value_w] * (n_cols - 1)
+        pad = 0.14
 
-        for idx, row in enumerate(shown_rows):
-            if not isinstance(row, list) or not row:
-                continue
-            r_idx = idx // cols
-            c_idx = idx % cols
-            cx = left + c_idx * (card_w + col_gap)
-            cy = top + r_idx * (card_h + row_gap)
+        def _line(y: float, color: RGBColor, weight: float) -> None:
+            ln = slide.shapes.add_connector(1, Inches(left), Inches(y), Inches(left + width), Inches(y))
+            ln.line.color.rgb = color
+            ln.line.width = Pt(weight)
 
-            card = slide.shapes.add_shape(
-                MSO_SHAPE.ROUNDED_RECTANGLE,
-                Inches(cx),
-                Inches(cy),
-                Inches(card_w),
-                Inches(card_h),
-            )
-            card.adjustments[0] = 0.04
-            card.fill.solid()
-            card.fill.fore_color.rgb = COLOR_SURFACE if idx == 0 else COLOR_WHITE
-            card.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
-            card.line.width = Pt(1.25 if idx == 0 else 0.75)
-
-            tb = slide.shapes.add_textbox(
-                Inches(cx + 0.14),
-                Inches(cy + 0.08),
-                Inches(card_w - 0.28),
-                Inches(card_h - 0.16),
-            )
-            tf = tb.text_frame
+        def _cell(x: float, y: float, w: float, h: float, text: str, size: Any, bold: bool, color: RGBColor) -> None:
+            box = slide.shapes.add_textbox(Inches(x + pad), Inches(y), Inches(w - pad * 2), Inches(h))
+            tf = box.text_frame
             tf.word_wrap = True
-            tf.margin_left = Inches(0.02)
-            tf.margin_right = Inches(0.02)
-            tf.margin_top = Inches(0.02)
-            tf.margin_bottom = Inches(0.02)
+            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Inches(0.0)
+            para = tf.paragraphs[0]
+            para.text = text
+            para.font.name = FONT_FAMILY
+            para.font.size = size
+            para.font.bold = bold
+            para.font.color.rgb = color
 
-            title_txt = clean_slide_text(str(row[0])) if row else "-"
-            p_head = tf.paragraphs[0]
-            p_head.text = smart_truncate(title_txt, 38)
-            p_head.font.name = FONT_FAMILY
-            p_head.font.size = TYPO_PANEL_TITLE
-            p_head.font.bold = True
-            p_head.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BLACK
+        header_h = 0.42
+        for c in range(n_cols):
+            _cell(col_x[c], top, col_w[c], header_h, headers[c], TYPO_LABEL, True, COLOR_TEXT_MUTED)
+        _line(top + header_h, COLOR_BLACK, 1.5)
 
-            detail_pairs: list[str] = []
-            for h_idx in range(1, min(len(headers), len(row))):
-                val = clean_slide_text(str(row[h_idx]))
-                if val and val != "-":
-                    hdr = clean_slide_text(str(headers[h_idx]))
-                    detail_pairs.append(f"{hdr}: {val}")
-            for line_txt in detail_pairs[:3]:
-                p_item = tf.add_paragraph()
-                p_item.space_before = Pt(3)
-                p_item.text = f"• {smart_truncate(polish_korean_ppt_style(line_txt), 58)}"
-                p_item.font.name = FONT_FAMILY
-                p_item.font.size = TYPO_TABLE_CELL
-                p_item.font.color.rgb = COLOR_TEXT_SUB
+        body_top = top + header_h
+        row_h = min(1.35, (height - header_h) / len(rows))
+        for r_idx, row in enumerate(rows):
+            y = body_top + r_idx * row_h
+            accent = slide.shapes.add_shape(
+                MSO_SHAPE.RECTANGLE, Inches(left), Inches(y + row_h * 0.3), Inches(0.05), Inches(row_h * 0.4)
+            )
+            accent.fill.solid()
+            accent.fill.fore_color.rgb = COLOR_ORANGE
+            accent.line.fill.background()
+            cells = (list(row) + [""] * n_cols)[:n_cols]
+            for c in range(n_cols):
+                raw = clean_slide_text(str(cells[c] or "")).strip()
+                text = raw if raw and raw != "-" else "확인 못 함"
+                if c > 0:
+                    text = polish_korean_ppt_style(text)
+                _cell(
+                    col_x[c],
+                    y,
+                    col_w[c],
+                    row_h,
+                    smart_truncate(text, 24 if c == 0 else 70),
+                    TYPO_BODY,
+                    c <= 1,
+                    COLOR_BLACK if c <= 1 else COLOR_TEXT_SUB,
+                )
+            if r_idx < len(rows) - 1:
+                _line(y + row_h, COLOR_BORDER, 0.75)
 
     def _draw_channel_cards(
         self, slide: Slide, table_json: dict[str, Any], *, top: float, height: float

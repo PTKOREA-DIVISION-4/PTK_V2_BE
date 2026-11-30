@@ -469,7 +469,7 @@ def test_own_channel_cards_show_views_against_followers(tmp_path: Path) -> None:
 
 
 def test_key_takeaway_strip_is_larger_than_body_and_table(rendered_sanitized_deck) -> None:
-    """장표 결론('관찰된 특징')은 본문·표보다 크고 헤드카피보다는 작아야 한다 (정보 위계)."""
+    """장표 결론('핵심 발견')은 본문·표보다 크고 헤드카피보다는 작아야 한다 (정보 위계)."""
     from app.services.ppt_renderer.theme import (
         TYPO_ACTION_TITLE_LONG,
         TYPO_BODY,
@@ -484,10 +484,10 @@ def test_key_takeaway_strip_is_larger_than_body_and_table(rendered_sanitized_dec
     strips = 0
     for slide in prs.slides:
         shapes = list(slide.shapes)
-        if not any(getattr(sh, "has_text_frame", False) and sh.text_frame.text.replace("\v", "\n") == "관찰된\n특징" for sh in shapes):
+        if not any(getattr(sh, "has_text_frame", False) and sh.text_frame.text.replace("\v", "\n") == "핵심\n발견" for sh in shapes):
             continue
         strips += 1
-        strip_top = next(sh.top for sh in shapes if getattr(sh, "has_text_frame", False) and sh.text_frame.text.replace("\v", "\n") == "관찰된\n특징")
+        strip_top = next(sh.top for sh in shapes if getattr(sh, "has_text_frame", False) and sh.text_frame.text.replace("\v", "\n") == "핵심\n발견")
         claim_boxes = [
             sh for sh in shapes
             if getattr(sh, "has_text_frame", False)
