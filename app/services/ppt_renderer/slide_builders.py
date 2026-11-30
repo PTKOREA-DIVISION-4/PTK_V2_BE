@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from pptx import Presentation
 from pptx.dml.color import RGBColor
@@ -33,6 +33,7 @@ from app.services.ppt_renderer.chart_builder import (
 )
 from app.services.ppt_renderer.channel_icons import CHANNEL_SPECS, normalize_channel_key, render_channel_icon
 from app.services.ppt_renderer.media_layout import add_contained_image, render_sns_top5_grid
+from app.services.slide_pagination import APPENDIX_ROWS_PER_PAGE, MAX_TABLE_ROWS
 from app.services.ppt_renderer.theme import (
     COLOR_BORDER,
     COLOR_BORDER_STRONG,
@@ -67,12 +68,33 @@ from app.services.ppt_renderer.theme import (
 )
 
 
-def _format_url_label(url: str) -> str:
+def short_url_label(url: str, max_len: int = 46) -> str:
+    """긴 URL 을 '도메인/경로 앞부분…' 으로 줄인 표시용 글자 (실제 링크는 전체 URL 을 건다)."""
     try:
-        host = urlparse(url).netloc.replace("www.", "")
-        return f"{host} ↗" if host else "출처 링크 ↗"
+        parsed = urlparse(url)
     except Exception:
-        return "출처 링크 ↗"
+        return "출처 링크"
+    host = parsed.netloc.removeprefix("www.")
+    if not host:
+        return "출처 링크"
+    path = unquote(parsed.path).rstrip("/")
+    label = host + path
+    if len(label) <= max_len:
+        return label
+    segs = [p for p in path.split("/") if p]
+    tail = segs[-1] if segs else ""
+    room = max_len - len(host) - 3
+    if room <= 4:
+        return host
+    if tail and len(tail) + 2 <= room:
+        head = path[: room - len(tail) - 2].rstrip("/")
+        return f"{host}{head}/…/{tail}" if head else f"{host}/…/{tail}"
+    return f"{host}{path[:room]}…"
+
+
+def _format_url_label(url: str) -> str:
+    label = short_url_label(url)
+    return f"{label} ↗"
 
 
 def _add_hyperlink_run(
@@ -1007,7 +1029,8 @@ class SlideBuilder:
         allow_hyperlinks: bool = False,
     ) -> None:
         headers = list(table_data.get("headers") or [])
-        rows = list(table_data.get("rows") or [])[:8]
+        # 한 장 행 수는 덱 저장 때 나눠 두었다 (slide_pagination). 부록만 행이 짧아 더 많이 싣는다.
+        rows = list(table_data.get("rows") or [])[: APPENDIX_ROWS_PER_PAGE if allow_hyperlinks else MAX_TABLE_ROWS]
         if not headers or not rows:
             return
         # Drop redundant trailing '출처' column if all non-empty rows share the exact same value

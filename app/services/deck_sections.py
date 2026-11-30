@@ -2046,12 +2046,12 @@ def build_section5_slides(
     all_unique_urls: set[str] = set()
     by_sec_sources: dict[str, list[RawSourceItem]] = {}
     for src in sources:
+        cits = [str(c) for c in ((src.metadata_json or {}).get("citations", []) if isinstance(src.metadata_json, dict) else []) if c]
         if src.source_url:
             all_unique_urls.add(src.source_url)
+        all_unique_urls.update(cits)
+        if src.source_url or cits:
             by_sec_sources.setdefault(src.section_code, []).append(src)
-        for cit in (src.metadata_json or {}).get("citations", []) if isinstance(src.metadata_json, dict) else []:
-            if cit:
-                all_unique_urls.add(str(cit))
 
     app_rows: list[list[str]] = []
     picked_urls: set[str] = set()
@@ -2061,19 +2061,24 @@ def build_section5_slides(
         for bucket in sec_buckets:
             if idx < len(bucket):
                 ordered_pool.append(bucket[idx])
+    # 고유 URL 을 모두 싣는다. 한 장에 다 들어가지 않으면 저장 직전에 이어지는 장으로 나눈다 (slide_pagination).
     for src in ordered_pool:
-        if src.source_url and src.source_url not in picked_urls:
-            picked_urls.add(src.source_url)
+        candidates = [src.source_url]
+        meta = src.metadata_json if isinstance(src.metadata_json, dict) else {}
+        candidates += [str(c) for c in (meta.get("citations") or []) if c]
+        for url in candidates:
+            url = (url or "").strip()
+            if not url.startswith("http") or url in picked_urls:
+                continue
+            picked_urls.add(url)
             app_rows.append(
                 [
                     localize_system_tokens(src.section_code),
                     localize_system_tokens(src.channel),
                     smart_truncate(src.title, 36),
-                    src.source_url.strip(),
+                    url,
                 ]
             )
-        if len(app_rows) >= 12:
-            break
     if not app_rows:
         app_rows.append(["전체", "다중 API", "수집 출처 URL 기록", "상세 URL 원문 풀 참조"])
 
@@ -2087,7 +2092,7 @@ def build_section5_slides(
                 title="부록 1. 주요 출처 및 검증 URL 목록",
                 headcopy=f"수집 원문 및 인용 근거에서 확인된 총 {len(all_unique_urls)}건의 고유 출처 URL을 섹션·채널별로 연결함",
                 table_json={
-                    "headers": ["섹션", "채널", "자료명 (대표 샘플)", "출처 URL"],
+                    "headers": ["섹션", "채널", "자료명", "출처 URL"],
                     "rows": app_rows,
                 },
                 bullets_json=[

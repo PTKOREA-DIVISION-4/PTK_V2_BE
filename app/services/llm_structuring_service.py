@@ -32,6 +32,7 @@ from app.services.deck_blueprint import (
     sanitize_slide_draft,
 )
 from app.services.product_showcase_service import ProductShowcaseService
+from app.services.slide_pagination import paginate_and_reindex, paginate_deck
 from app.services.deck_synthesizer import (
     SYNTHESIS_BATCH_SPECS,
     DeckSynthesizer,
@@ -137,7 +138,7 @@ class LlmStructuringService:
                 split_mode=split_mode,
             )
 
-        await self.slide_repo.replace_all_slides(project_id, slides)
+        await self.slide_repo.replace_all_slides(project_id, paginate_and_reindex(slides))
         project.current_stage = ProjectStage.REVIEW.value
         await self.session.commit()
         return await self.slide_repo.list_by_project(project_id)
@@ -158,7 +159,10 @@ class LlmStructuringService:
                 async with ctx.session_factory() as s:
                     await SlideDraftRepository(s).replace_all_slides(
                         project_id,
-                        [sanitize_slide_draft(clone_slide_draft(sl)) for sl in snapshot],
+                        # 넘치는 표·카드는 저장 직전에 이어지는 장으로 나눈다 (웹·PPTX 가 같은 장을 본다)
+                        paginate_and_reindex(
+                            [sanitize_slide_draft(clone_slide_draft(sl)) for sl in snapshot]
+                        ),
                     )
                     await s.commit()
 
@@ -492,6 +496,9 @@ class LlmStructuringService:
             split_mode=split_mode,
             start_order=next_order,
         )
+        new_section5 = paginate_deck(new_section5)
+        for offset, sl in enumerate(new_section5):
+            sl.slide_order = next_order + offset
         await self.slide_repo.replace_section_slides(
             project_id, SectionCode.SUMMARY_CONCLUSION.value, new_section5
         )

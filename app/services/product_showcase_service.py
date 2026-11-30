@@ -20,6 +20,7 @@ from app.integrations.anthropic_client import AnthropicClient
 from app.integrations.media_downloader import MediaDownloader
 from app.integrations.perplexity_client import PerplexityClient
 from app.services.deck_sections import clean_slide_text, polish_korean_ppt_style, smart_truncate
+from app.services.localization import localize_system_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ def match_collected_reviews(
                     "text": smart_truncate(s, 70),
                     "tone": "NEGATIVE" if sentiment in {"NEGATIVE", "MIXED"} else "POSITIVE" if sentiment == "POSITIVE" else "NEUTRAL",
                     "kind": "QUOTE",
-                    "source_name": str(getattr(src, "channel", "") or ""),
+                    "source_name": localize_system_tokens(str(getattr(src, "channel", "") or "")),
                     "source_url": getattr(src, "source_url", None),
                 }
             )
