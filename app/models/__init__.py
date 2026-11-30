@@ -1,3 +1,4 @@
+from app.models.api_usage import ApiUsageEvent
 from app.models.base import Base
 from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsTopPost
 from app.models.factbook import FactItem, PlannerComment, SlideDraft
@@ -23,4 +24,5 @@ __all__ = [
     "AsyncJob",
     "JobSubtask",
     "ExportRecord",
+    "ApiUsageEvent",
 ]

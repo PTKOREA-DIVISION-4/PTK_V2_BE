@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     STORAGE_ROOT: str = "./storage"
     CACHE_TTL_SECONDS: int = 86400
     HTTP_TIMEOUT_SECONDS: float = 45.0
+    # API 비용 기록: ScrapeCreators 는 응답에 사용 크레딧만 오므로 구매 플랜의 크레딧 단가(USD)로 환산한다
+    API_COST_TRACKING_ENABLED: bool = True
+    SCRAPECREATORS_USD_PER_CREDIT: float = 0.00188
+    FX_RATE_URL: str = "https://api.frankfurter.dev/v1/latest?from=USD&to=KRW"
     MAX_CONCURRENT_PERPLEXITY: int = 3
     MAX_CONCURRENT_NAVER: int = 5
     MAX_CONCURRENT_SCRAPECREATORS: int = 4

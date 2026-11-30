@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import ConflictError, NotFoundError
+from app.core.usage_scope import UsageScope, current_usage_scope
 from app.models.job import AsyncJob, JobSubtask
 
 
@@ -226,7 +227,19 @@ class JobManager:
             project_id=project_id,
             session_factory=self.session_factory,
         )
-        task = asyncio.create_task(self._run_wrapper(created.id, ctx, coro_factory))
+        # 이 작업에서 나가는 외부 API 비용을 이 팩트북·작업에 귀속 (태스크가 생성 시점 문맥을 복사함)
+        scope_token = current_usage_scope.set(
+            UsageScope(
+                project_id=project_id,
+                job_id=created.id,
+                job_type=job_type,
+                session_factory=self.session_factory,
+            )
+        )
+        try:
+            task = asyncio.create_task(self._run_wrapper(created.id, ctx, coro_factory))
+        finally:
+            current_usage_scope.reset(scope_token)
         self._running_tasks[created.id] = task
         task.add_done_callback(lambda _: self._running_tasks.pop(created.id, None))
         return created
