@@ -2102,7 +2102,7 @@
             "minLength": 1,
             "title": "Brand Name",
             "examples": [
-              "라네즈"
+              "베타브랜드"
             ]
           },
           "product_name": {
@@ -2111,7 +2111,7 @@
             "minLength": 1,
             "title": "Product Name",
             "examples": [
-              "워터뱅크 블루 히알루로닉 크림"
+              "베타뱅크 블루 히알루로닉 크림"
             ]
           }
         },
@@ -2130,7 +2130,7 @@
             "minLength": 1,
             "title": "Brand Name",
             "examples": [
-              "라네즈"
+              "베타브랜드"
             ]
           },
           "product_name": {
@@ -2139,7 +2139,7 @@
             "minLength": 1,
             "title": "Product Name",
             "examples": [
-              "워터뱅크 블루 히알루로닉 크림"
+              "베타뱅크 블루 히알루로닉 크림"
             ]
           },
           "id": {
@@ -2667,9 +2667,9 @@
             "title": "Keywords",
             "examples": [
               [
-                "설화수",
-                "윤조에센스",
-                "윤조에센스 6세대"
+                "알파브랜드",
+                "알파에센스",
+                "알파에센스 6세대"
               ]
             ]
           },
@@ -2681,8 +2681,8 @@
             "title": "Hashtags",
             "examples": [
               [
-                "#설화수",
-                "#윤조에센스"
+                "#알파브랜드",
+                "#알파에센스"
               ]
             ]
           }
@@ -2719,9 +2719,9 @@
             "title": "Keywords",
             "examples": [
               [
-                "설화수",
-                "윤조에센스",
-                "윤조에센스 6세대"
+                "알파브랜드",
+                "알파에센스",
+                "알파에센스 6세대"
               ]
             ]
           },
@@ -2733,8 +2733,8 @@
             "title": "Hashtags",
             "examples": [
               [
-                "#설화수",
-                "#윤조에센스"
+                "#알파브랜드",
+                "#알파에센스"
               ]
             ]
           },
@@ -2767,7 +2767,7 @@
             "minLength": 1,
             "title": "Brand Name",
             "examples": [
-              "설화수"
+              "알파브랜드"
             ]
           },
           "product_name": {
@@ -2775,7 +2775,7 @@
             "minLength": 1,
             "title": "Product Name",
             "examples": [
-              "윤조에센스 6세대"
+              "알파에센스 6세대"
             ]
           },
           "industry_category": {
@@ -2794,8 +2794,8 @@
             "title": "Competitor Brands",
             "examples": [
               [
-                "라네즈",
-                "헤라"
+                "베타브랜드",
+                "감마브랜드"
               ]
             ]
           }
@@ -2979,7 +2979,7 @@
             "minLength": 2,
             "title": "Name",
             "examples": [
-              "2026 Q4 설화수 윤조에센스 팩트북"
+              "2026 Q4 알파브랜드 알파에센스 팩트북"
             ]
           },
           "brand_name": {
@@ -2989,7 +2989,7 @@
             "title": "Brand Name",
             "description": "단일 타겟 브랜드명",
             "examples": [
-              "설화수"
+              "알파브랜드"
             ]
           },
           "product_name": {
@@ -2999,7 +2999,7 @@
             "title": "Product Name",
             "description": "단일 주력 제품 또는 히어로 라인명",
             "examples": [
-              "윤조에센스 6세대"
+              "알파에센스 6세대"
             ]
           },
           "industry_category": {
@@ -4099,7 +4099,7 @@
             "minLength": 1,
             "title": "Brand Label",
             "examples": [
-              "설화수"
+              "알파브랜드"
             ]
           },
           "platform": {

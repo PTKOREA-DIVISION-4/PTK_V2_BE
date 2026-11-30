@@ -328,7 +328,7 @@ class ProjectService:
         cat_id = guess_shopping_category_id(payload.industry_category)
         brand = " ".join(payload.brand_name.split())
         product = " ".join(payload.product_name.split())
-        # '쌤소나이트 캐리어'처럼 제품명에 브랜드가 들어 있으면 제품 일반어만 남긴다
+        # '알파브랜드 캐리어'처럼 제품명에 브랜드가 들어 있으면 제품 일반어만 남긴다
         if brand and product.startswith(brand) and product != brand:
             product = product[len(brand):].strip()
 

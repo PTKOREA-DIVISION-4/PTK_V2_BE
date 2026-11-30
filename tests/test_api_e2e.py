@@ -18,10 +18,10 @@ async def test_full_api_e2e_workflow_and_fault_isolation(
     rec_res = await async_client.post(
         "/api/v1/projects/recommend-keywords",
         json={
-            "brand_name": "설화수",
-            "product_name": "윤조에센스 6세대",
+            "brand_name": "알파브랜드",
+            "product_name": "알파에센스 6세대",
             "industry_category": "뷰티/화장품",
-            "competitor_brands": ["라네즈"],
+            "competitor_brands": ["베타브랜드"],
         },
     )
     assert rec_res.status_code == 200
@@ -32,7 +32,7 @@ async def test_full_api_e2e_workflow_and_fault_isolation(
         "/api/v1/projects",
         json={
             "name": "잘못된 다중 브랜드",
-            "brand_name": "설화수, 라네즈",
+            "brand_name": "알파브랜드, 베타브랜드",
             "product_name": "에센스",
             "industry_category": "뷰티/화장품",
             "period_start": "2026-09-01",
@@ -45,17 +45,17 @@ async def test_full_api_e2e_workflow_and_fault_isolation(
     create_res = await async_client.post(
         "/api/v1/projects",
         json={
-            "name": "2026 설화수 윤조에센스 팩트북",
-            "brand_name": "설화수",
-            "product_name": "윤조에센스 6세대",
+            "name": "2026 알파브랜드 알파에센스 팩트북",
+            "brand_name": "알파브랜드",
+            "product_name": "알파에센스 6세대",
             "industry_category": "뷰티/화장품",
             "period_start": "2026-09-01",
             "period_end": "2026-11-25",
-            "competitors": [{"brand_name": "라네즈", "product_name": "워터뱅크 크림"}],
+            "competitors": [{"brand_name": "베타브랜드", "product_name": "베타뱅크 크림"}],
             "sns_accounts": [
                 {
                     "owner_type": "OWN",
-                    "brand_label": "설화수",
+                    "brand_label": "알파브랜드",
                     "account_url": "https://www.instagram.com/sulwhasoo.official/",
                 }
             ],
@@ -104,7 +104,7 @@ async def test_full_api_e2e_workflow_and_fault_isolation(
     assert job_status.json()["status"] in {"PARTIAL_SUCCESS", "COMPLETED", "FAILED"}
 
     # 2-b. Seed collected multi-source records (simulating API responses) & verify bulk review + highlight_spans
-    content_text = "세안 직후 윤조에센스 6세대를 쓰면 속건조가 빠르게 완화되고 다음 단계 흡수력이 좋아집니다."
+    content_text = "세안 직후 알파에센스 6세대를 쓰면 속건조가 빠르게 완화되고 다음 단계 흡수력이 좋아집니다."
     quote_text = "속건조가 빠르게 완화되고 다음 단계 흡수력이 좋아집니다."
     spans, _ = compute_highlight_spans(content_text, quote_text)
 
@@ -149,7 +149,7 @@ async def test_full_api_e2e_workflow_and_fault_isolation(
                 DataLabSeries(
                     project_id=project_id,
                     metric_type="SEARCH_TREND",
-                    group_label="설화수 윤조에센스",
+                    group_label="알파브랜드 알파에센스",
                     owner_type="OWN",
                     period_start=date(2026, 9, 1),
                     period_end=date(2026, 11, 25),
@@ -165,10 +165,10 @@ async def test_full_api_e2e_workflow_and_fault_isolation(
                 SnsTopPost(
                     project_id=project_id,
                     owner_type="OWN",
-                    brand_label="설화수",
+                    brand_label="알파브랜드",
                     platform="INSTAGRAM",
                     post_url="https://instagram.com/p/abc",
-                    caption="윤조에센스 캠페인 영상",
+                    caption="알파에센스 캠페인 영상",
                     published_at=datetime(2026, 10, 10, 10, 0),
                     views=25000,
                     likes=4100,

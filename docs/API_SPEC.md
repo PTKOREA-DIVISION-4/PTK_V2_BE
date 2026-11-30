@@ -78,10 +78,10 @@
 - **Request**:
 ```json
 {
-  "brand_name": "설화수",
-  "product_name": "윤조에센스 6세대",
+  "brand_name": "알파브랜드",
+  "product_name": "알파에센스 6세대",
   "industry_category": "뷰티/화장품",
-  "competitor_brands": ["라네즈", "헤라"]
+  "competitor_brands": ["베타브랜드", "감마브랜드"]
 }
 ```
 - **Response (`200 OK`)**: `recommended_groups` (OWN / COMPETITOR / INDUSTRY 3종), `suggested_naver_shopping_category_id` (`"50000002"`), `suggested_analysis_track` (`"REVIEW_CENTRIC"`).
@@ -91,34 +91,34 @@
 - **Request**:
 ```json
 {
-  "name": "2026 하반기 설화수 윤조에센스 팩트북",
-  "brand_name": "설화수",
-  "product_name": "윤조에센스 6세대",
+  "name": "2026 하반기 알파브랜드 알파에센스 팩트북",
+  "brand_name": "알파브랜드",
+  "product_name": "알파에센스 6세대",
   "industry_category": "뷰티/화장품",
   "period_start": "2026-06-01",
   "period_end": "2026-11-25",
   "competitors": [
-    { "brand_name": "라네즈", "product_name": "워터뱅크 크림" },
-    { "brand_name": "헤라", "product_name": "시그니아 세럼" }
+    { "brand_name": "베타브랜드", "product_name": "베타뱅크 크림" },
+    { "brand_name": "감마브랜드", "product_name": "리페어 세럼" }
   ],
   "sns_accounts": [
     {
       "owner_type": "OWN",
-      "brand_label": "설화수",
+      "brand_label": "알파브랜드",
       "account_url": "https://www.instagram.com/sulwhasoo.official/"
     },
     {
       "owner_type": "COMPETITOR",
-      "brand_label": "라네즈",
+      "brand_label": "베타브랜드",
       "account_url": "https://www.instagram.com/laneige_kr/"
     }
   ],
   "keyword_groups": [
     {
       "group_type": "OWN",
-      "label": "설화수 윤조에센스",
-      "keywords": ["설화수", "윤조에센스", "윤조에센스 6세대"],
-      "hashtags": ["#설화수", "#윤조에센스"]
+      "label": "알파브랜드 알파에센스",
+      "keywords": ["알파브랜드", "알파에센스", "알파에센스 6세대"],
+      "hashtags": ["#알파브랜드", "#알파에센스"]
     }
   ]
 }
@@ -186,7 +186,7 @@
   "section_code": "4_CONSUMER",
   "provider": "APIFY",
   "channel": "theqoo",
-  "title": "윤조에센스 6세대 한 달 실사용 솔직 후기",
+  "title": "알파에센스 6세대 한 달 실사용 솔직 후기",
   "content": "건조한 환절기에 첫 단계로 쓰면 속건조가 확실히 잡혀요. 향도 은은해서 재구매 의사 있습니다.",
   "evidence_quote": "건조한 환절기에 첫 단계로 쓰면 속건조가 확실히 잡혀요.",
   "highlight_spans": [

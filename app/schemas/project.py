@@ -36,8 +36,8 @@ def extract_handle_from_url(url: str) -> str:
 
 
 class CompetitorTargetInput(BaseModel):
-    brand_name: str = Field(..., min_length=1, max_length=120, examples=["라네즈"])
-    product_name: str = Field(..., min_length=1, max_length=150, examples=["워터뱅크 블루 히알루로닉 크림"])
+    brand_name: str = Field(..., min_length=1, max_length=120, examples=["베타브랜드"])
+    product_name: str = Field(..., min_length=1, max_length=150, examples=["베타뱅크 블루 히알루로닉 크림"])
 
 
 class CompetitorTargetResponse(CompetitorTargetInput):
@@ -47,7 +47,7 @@ class CompetitorTargetResponse(CompetitorTargetInput):
 
 class SnsAccountInput(BaseModel):
     owner_type: OwnerType = Field(..., examples=["OWN"])
-    brand_label: str = Field(..., min_length=1, max_length=120, examples=["설화수"])
+    brand_label: str = Field(..., min_length=1, max_length=120, examples=["알파브랜드"])
     platform: SnsPlatform | None = Field(
         default=None,
         description="미입력 시 URL에서 자동 감지(INSTAGRAM/YOUTUBE/TIKTOK)",
@@ -90,8 +90,8 @@ class SnsAccountResponse(BaseModel):
 class KeywordGroupInput(BaseModel):
     group_type: KeywordGroupType = Field(..., examples=["OWN"])
     label: str = Field(..., min_length=1, max_length=120, examples=["자사 브랜드·제품 키워드"])
-    keywords: list[str] = Field(default_factory=list, examples=[["설화수", "윤조에센스", "윤조에센스 6세대"]])
-    hashtags: list[str] = Field(default_factory=list, examples=[["#설화수", "#윤조에센스"]])
+    keywords: list[str] = Field(default_factory=list, examples=[["알파브랜드", "알파에센스", "알파에센스 6세대"]])
+    hashtags: list[str] = Field(default_factory=list, examples=[["#알파브랜드", "#알파에센스"]])
 
 
 class KeywordGroupResponse(KeywordGroupInput):
@@ -99,20 +99,20 @@ class KeywordGroupResponse(KeywordGroupInput):
 
 
 class ProjectCreateRequest(BaseModel):
-    name: str = Field(..., min_length=2, max_length=200, examples=["2026 Q4 설화수 윤조에센스 팩트북"])
+    name: str = Field(..., min_length=2, max_length=200, examples=["2026 Q4 알파브랜드 알파에센스 팩트북"])
     brand_name: str = Field(
         ...,
         min_length=1,
         max_length=120,
         description="단일 타겟 브랜드명",
-        examples=["설화수"],
+        examples=["알파브랜드"],
     )
     product_name: str = Field(
         ...,
         min_length=1,
         max_length=150,
         description="단일 주력 제품 또는 히어로 라인명",
-        examples=["윤조에센스 6세대"],
+        examples=["알파에센스 6세대"],
     )
     industry_category: str = Field(
         ...,
@@ -190,10 +190,10 @@ class ProjectSummaryResponse(BaseModel):
 
 
 class KeywordRecommendRequest(BaseModel):
-    brand_name: str = Field(..., min_length=1, examples=["설화수"])
-    product_name: str = Field(..., min_length=1, examples=["윤조에센스 6세대"])
+    brand_name: str = Field(..., min_length=1, examples=["알파브랜드"])
+    product_name: str = Field(..., min_length=1, examples=["알파에센스 6세대"])
     industry_category: str = Field(..., min_length=1, examples=["뷰티/화장품"])
-    competitor_brands: list[str] = Field(default_factory=list, examples=[["라네즈", "헤라"]])
+    competitor_brands: list[str] = Field(default_factory=list, examples=[["베타브랜드", "감마브랜드"]])
 
 
 class KeywordRecommendResponse(BaseModel):

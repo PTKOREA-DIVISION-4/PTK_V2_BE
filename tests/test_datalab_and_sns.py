@@ -16,7 +16,7 @@ from app.services.sns_ranking_service import SnsRankingService
 def test_datalab_share_of_search_and_methodology_note() -> None:
     raw_results = [
         {
-            "title": "설화수 윤조에센스",
+            "title": "알파브랜드 알파에센스",
             "data": [
                 {"period": "2026-09-01", "ratio": 40.0},
                 {"period": "2026-09-08", "ratio": 60.0},
@@ -25,7 +25,7 @@ def test_datalab_share_of_search_and_methodology_note() -> None:
             ],
         },
         {
-            "title": "라네즈 워터뱅크",
+            "title": "베타브랜드 베타뱅크",
             "data": [
                 {"period": "2026-09-01", "ratio": 50.0},
                 {"period": "2026-09-08", "ratio": 50.0},
@@ -38,7 +38,7 @@ def test_datalab_share_of_search_and_methodology_note() -> None:
         project_id="proj_1",
         metric_type="SEARCH_TREND",
         raw_results=raw_results,
-        owner_type_by_label={"설화수 윤조에센스": "OWN", "라네즈 워터뱅크": "COMPETITOR"},
+        owner_type_by_label={"알파브랜드 알파에센스": "OWN", "베타브랜드 베타뱅크": "COMPETITOR"},
         period_start=date(2026, 9, 1),
         period_end=date(2026, 9, 30),
         time_unit="week",
@@ -133,7 +133,7 @@ def test_sns_period_filter_and_top5_ranking() -> None:
         period_start=date(2026, 9, 1),
         period_end=date(2026, 9, 30),
         limit=5,
-        brand_keywords=["설화수"],
+        brand_keywords=["알파브랜드"],
     )
     assert len(top5) == 5
     assert all(p["post_url"] != "https://instagram.com/p/old" for p in top5)
