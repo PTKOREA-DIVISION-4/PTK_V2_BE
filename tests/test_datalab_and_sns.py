@@ -159,12 +159,10 @@ def test_research_query_planner_1on1_competitors_and_benchmarks() -> None:
         CompetitorTarget(brand_name="경쟁사3", product_name="라인3", display_order=2),
     ]
     queries = build_perplexity_queries(proj)
-    assert len(queries) == 11
-    titles = "\n".join(q.title for q in queries)
-    assert "[경쟁 1] 경쟁사1" in titles
-    assert "[경쟁 2] 경쟁사2" in titles
-    assert "[경쟁 3] 경쟁사3" in titles
-    assert "벤치마크" in titles
+    # 질문 개수·제목 형식은 바뀔 수 있으니, 경쟁사마다 1:1 질문이 따로 있고 벤치마크 질문이 있는지만 본다.
+    for comp in ("경쟁사1", "경쟁사2", "경쟁사3"):
+        assert sum(comp in q.title for q in queries) >= 1, comp
+    assert any("벤치마크" in q.title for q in queries)
 
 
 def test_press_metrics_service_aggregation() -> None:

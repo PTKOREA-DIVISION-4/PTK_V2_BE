@@ -244,14 +244,27 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
         slides = await LlmStructuringService(session).generate_slides(
             proj.id, summary_split_mode=SummarySplitMode.SPLIT_2
         )
-        assert len(slides) >= 36  # 37~41+ high-density slides with COVER, INDEX & PART 1~5 dividers
+        # 장 수·목차 줄 수는 구성 방식에 따라 바뀔 수 있으니 고정하지 않는다.
+        # 대신 0~5 모든 섹션이 들어가고, 목차가 파트 구분 장표를 모두 담는지 본다.
         slide_types = [s.slide_type for s in slides]
         assert slide_types[0] == "COVER"
         assert slide_types[1] == "INDEX"
         assert slides[1].kpi_cards_json == []
         assert slides[1].bullets_json == []
-        assert len((slides[1].table_json or {}).get("rows", [])) == 6
-        assert slide_types.count("SECTION_DIVIDER") == 5
+        divider_count = slide_types.count("SECTION_DIVIDER")
+        assert divider_count >= 1
+        assert len((slides[1].table_json or {}).get("rows", [])) >= divider_count
+        assert {s.section_code for s in slides} >= {c.value for c in SectionCode}
+        # 표지·핵심 요약 카드에 내부용 메타 라벨(분석 대상 수, 경쟁 세트 등)이 나오지 않는다.
+        meta_labels = {"단일 분석 타겟", "비교 경쟁 세트", "수집·검증 원천", "정량 시계열·SNS"}
+        for s in slides:
+            if s.slide_type in ("COVER", "OVERVIEW"):
+                assert all(k.get("label") not in meta_labels for k in (s.kpi_cards_json or []))
+        # 결론 장표에는 현재 진단과 개선 방향 내용이 실제로 채워진다.
+        assert any(
+            (s.as_is_to_be_json or {}).get("as_is_points") and (s.as_is_to_be_json or {}).get("to_be_directions")
+            for s in slides
+        )
         assert "OWN_INSTAGRAM_TOP5" in slide_types
         assert "OWN_YOUTUBE_TOP5" in slide_types
         assert "OWN_PRESS_ANALYSIS" in slide_types
@@ -301,24 +314,23 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
             for shape in s.shapes
             if getattr(shape, "has_text_frame", False)
         )
-        for required_marker in [
-            "핵심 요약",
-            "1. 자사 분석",
-            "2. 시장 분석",
-            "3. 경쟁사 분석",
-            "4. 소비자 분석",
-            "5-1. 현황 요약",
-            "현재 진단",
-            "개선 방향",
-        ]:
-            assert required_marker in all_texts
+        # AI 말투·내부 용어와 원문 링크 문구가 장표에 남지 않는다.
+        for banned in ("단일 분석 타겟", "비교 경쟁 세트", "관찰된 특징", "원문 보기"):
+            assert banned not in all_texts
 
         # Verify Pretendard font, >= 9pt minimum floor, and clickable hyperlinks
         pretendard_runs = 0
         sub_9pt_runs = 0
         hyperlinks: list[str] = []
-        for s in prs.slides:
+        appendix_idx = next(i for i, s in enumerate(slides) if s.slide_type == "APPENDIX_SOURCES")
+        non_appendix_links = 0
+        found_varied_col_widths = False
+        for s_idx, s in enumerate(prs.slides):
             for sh in s.shapes:
+                if sh.has_table:
+                    widths = [col.width for col in sh.table.columns]
+                    if len(widths) >= 2 and max(widths) - min(widths) > 50000:
+                        found_varied_col_widths = True
                 frames = (
                     [c.text_frame for r in sh.table.rows for c in r.cells]
                     if sh.has_table
@@ -342,9 +354,14 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
                             try:
                                 if r.hyperlink and r.hyperlink.address:
                                     hyperlinks.append(r.hyperlink.address)
+                                    if s_idx != appendix_idx and r.hyperlink.address.startswith("http"):
+                                        non_appendix_links += 1
                             except Exception:
                                 pass
 
+        # 클릭 링크는 부록(출처 목록)에만 둔다. 표 열 너비는 내용에 맞게 서로 다르다.
+        assert non_appendix_links == 0
+        assert found_varied_col_widths
         assert pretendard_runs > 50
         assert sub_9pt_runs == 0
         assert any(url.startswith("http") for url in hyperlinks)

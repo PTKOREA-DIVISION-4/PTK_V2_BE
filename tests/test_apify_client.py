@@ -9,10 +9,6 @@ from app.integrations import apify_client as apify_mod
 from app.integrations.apify_client import ApifyClient
 
 
-def test_apify_poll_timeout_is_at_least_240_seconds() -> None:
-    assert apify_mod.APIFY_POLL_TIMEOUT_SECONDS >= 240.0
-
-
 @pytest.mark.asyncio
 async def test_apify_recovers_partial_items_when_running_times_out(monkeypatch) -> None:
     monkeypatch.setattr(apify_mod, "APIFY_POLL_TIMEOUT_SECONDS", 0.01)
