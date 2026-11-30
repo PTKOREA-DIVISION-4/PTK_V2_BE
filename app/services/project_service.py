@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -316,29 +318,45 @@ class ProjectService:
 
     @staticmethod
     def recommend_keywords(payload: KeywordRecommendRequest) -> KeywordRecommendResponse:
+        """제품(카테고리)명을 축으로 추천 키워드를 만든다.
+
+        업종 라벨('패션/어패럴')은 너무 넓고 '/' 때문에 실제 검색어가 아니므로 키워드에 쓰지 않는다.
+        자사·경쟁사 그룹은 '브랜드 + 제품'으로 묶어 데이터랩 비교가 같은 제품끼리 되게 하고,
+        제품 일반어('캐리어')는 시장 그룹에만 둬 자사 추이가 카테고리 검색량에 섞이지 않게 한다.
+        """
         track = resolve_analysis_track(payload.industry_category)
         cat_id = guess_shopping_category_id(payload.industry_category)
-        brand = payload.brand_name.strip()
-        product = payload.product_name.strip()
+        brand = " ".join(payload.brand_name.split())
+        product = " ".join(payload.product_name.split())
+        # '쌤소나이트 캐리어'처럼 제품명에 브랜드가 들어 있으면 제품 일반어만 남긴다
+        if brand and product.startswith(brand) and product != brand:
+            product = product[len(brand):].strip()
+
+        def tag(*parts: str) -> str:
+            return "#" + "".join(re.sub(r"[\s/·,#]+", "", p) for p in parts)
+
+        def uniq(items: list[str]) -> list[str]:
+            seen: set[str] = set()
+            return [x for x in items if x and not (x in seen or seen.add(x))]
 
         own_group = KeywordGroupInput(
             group_type=KeywordGroupType.OWN,
             label=f"{brand} {product}",
-            keywords=[brand, product, f"{brand} {product}", f"{product} 후기"],
-            hashtags=[f"#{brand.replace(' ', '')}", f"#{product.replace(' ', '')}"],
+            keywords=uniq([brand, f"{brand} {product}", f"{brand} {product} 후기", f"{brand} {product} 추천"]),
+            hashtags=uniq([tag(brand), tag(brand, product)]),
         )
-        comp_kws = [c.strip() for c in payload.competitor_brands if c.strip()]
+        comp_brands = uniq([" ".join(c.split()) for c in payload.competitor_brands])
         comp_group = KeywordGroupInput(
             group_type=KeywordGroupType.COMPETITOR,
-            label="경쟁사 비교 키워드",
-            keywords=comp_kws + [f"{c} 비교" for c in comp_kws],
-            hashtags=[f"#{c.replace(' ', '')}" for c in comp_kws],
+            label=f"경쟁사 {product} 키워드",
+            keywords=uniq([kw for c in comp_brands for kw in (c, f"{c} {product}")]),
+            hashtags=uniq([t for c in comp_brands for t in (tag(c), tag(c, product))]),
         )
         ind_group = KeywordGroupInput(
             group_type=KeywordGroupType.INDUSTRY,
-            label=f"{payload.industry_category} 시장 키워드",
-            keywords=[payload.industry_category, f"{payload.industry_category} 추천", f"{payload.industry_category} 트렌드"],
-            hashtags=[f"#{payload.industry_category.replace('/', '').replace(' ', '')}"],
+            label=f"{product} 시장 키워드",
+            keywords=uniq([product, f"{product} 추천", f"{product} 브랜드", f"{product} 순위", f"{product} 후기"]),
+            hashtags=uniq([tag(product), tag(product, "추천")]),
         )
         return KeywordRecommendResponse(
             recommended_groups=[own_group, comp_group, ind_group],
