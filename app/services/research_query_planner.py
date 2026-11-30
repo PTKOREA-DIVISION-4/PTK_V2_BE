@@ -14,12 +14,12 @@ class ResearchQuerySpec:
 
 
 def build_perplexity_queries(project: Project) -> list[ResearchQuerySpec]:
-    """Constructs 10~12 focused research queries with 1:1 competitor isolation and dedicated trend/benchmark queries."""
+    """Constructs focused research queries: market/own/competitor 1:1 deep dives, per-brand consumer reactions, trends and benchmarks."""
     brand = project.brand_name
     product = project.product_name
     industry = project.industry_category
     period = f"{project.period_start.isoformat()} ~ {project.period_end.isoformat()}"
-    competitors = list(project.competitors[:3])
+    competitors = list(project.competitors[:4])
     comp_list = [f"{c.brand_name} {c.product_name}".strip() for c in competitors]
     comp_brands = [c.brand_name for c in competitors]
     comp_str = ", ".join(comp_list) or "주요 직접 경쟁 브랜드"
@@ -85,7 +85,21 @@ def build_perplexity_queries(project: Project) -> list[ResearchQuerySpec]:
                     "1) 운영사, 대표 모델명, 정가/할인가/가격대, 주요 유통 채널(자사몰·무신사·홈쇼핑·종합몰·백화점 등) "
                     "2) 마케팅 활동 6분류(디지털 캠페인·모델 기용 / 온라인 프로모션·이벤트·라이브커머스 / 공식 소셜 콘텐츠 / "
                     "인플루언서·크리에이터·브랜드 협업 / 바이럴·커뮤니티 화제 / 언론·미디어 PR 및 매출·판매 성과)를 "
-                    "확인 가능한 실제 사례와 출처 URL 중심으로 정리해줘. 확인되지 않는 항목만 '확인 못 함'으로 구분해줘."
+                    "확인 가능한 실제 사례와 출처 URL 중심으로 정리해줘. 확인되지 않는 항목은 추측하지 말고 '-'로 표시해줘."
+                ),
+            )
+        )
+
+    # 브랜드마다 소비자 반응(좋다는 점·불만)을 따로 조사 — 브랜드별 소비자 인식 비교 장표의 빈칸을 줄인다
+    for b_name, b_product in [(brand, product), *[(c.brand_name, c.product_name or product) for c in competitors]]:
+        queries.append(
+            ResearchQuerySpec(
+                section_code=SectionCode.CONSUMER.value,
+                title=f"[소비자 반응] {b_name} {b_product} 좋다는 점·불만 요인",
+                prompt=(
+                    f"한국 소비자가 '{b_name}' '{b_product}'에 대해 실제로 남긴 후기·커뮤니티·리뷰 반응을 조사해줘. "
+                    "1) 자주 나오는 좋다는 점(키워드 3~5개) 2) 자주 나오는 불만·우려(키워드 3~5개) 3) 구매를 망설이는 이유를 "
+                    "실제 후기 문장 인용과 출처 URL 중심으로 정리해줘. 출처가 없는 내용은 쓰지 말고 '-'로 표시해줘."
                 ),
             )
         )

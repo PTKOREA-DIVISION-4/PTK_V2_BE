@@ -430,7 +430,7 @@ def test_own_channel_cards_show_views_against_followers(tmp_path: Path) -> None:
         "1,595만회", "1,679배", "인기 게시물 2건 · 최고 3,100만회",
     ]
     assert own_channel_view_cells([_post(5_000)], 128_000)[1] == "0.04배"
-    assert own_channel_view_cells([], 100) == ["확인 못 함", "-", "-"]
+    assert own_channel_view_cells([], 100) == ["-", "-", "-"]
     assert normalize_channel_key("유튜브") == "youtube"
     assert normalize_channel_key("인스타그램") == "instagram"
 

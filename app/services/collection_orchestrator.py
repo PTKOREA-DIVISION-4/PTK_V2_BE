@@ -110,6 +110,36 @@ def extract_best_evidence_quote(content: str, keywords: list[str] | None = None)
     return sentences[0][:280]
 
 
+
+MAX_COMPETITORS = 4  # 경쟁사 수집 대상 (이전 3)
+NEWS_MIN_PER_BRAND = 3  # 이보다 적으면 언론사 제한을 풀고 보강 검색
+VOC_MIN_PER_BRAND = 3  # 이보다 적으면 검색어를 바꿔 보강 검색
+
+
+def thin_brands(rows: list[dict[str, Any]], brands: list[str], *, minimum: int) -> list[str]:
+    """결과 행의 brand_name 기준으로 수가 minimum 보다 적은 브랜드 목록."""
+    counts = {b: 0 for b in brands}
+    for r in rows:
+        b = r.get("brand_name")
+        if b in counts:
+            counts[b] += 1
+    return [b for b in brands if counts[b] < minimum]
+
+
+def merge_unique_rows(
+    base: list[dict[str, Any]], extra: list[dict[str, Any]], *, url_key: str = "source_url"
+) -> list[dict[str, Any]]:
+    """URL 이 겹치지 않는 행만 뒤에 붙인다."""
+    seen = {str(r.get(url_key) or "") for r in base}
+    merged = list(base)
+    for r in extra:
+        u = str(r.get(url_key) or "")
+        if u and u in seen:
+            continue
+        seen.add(u)
+        merged.append(r)
+    return merged
+
 class CollectionOrchestrator:
     """Runs multi-source async collection jobs with fault isolation, media archiving, and selective retry."""
 
@@ -305,6 +335,7 @@ class CollectionOrchestrator:
                         delete(RawSourceItem).where(
                             RawSourceItem.project_id == project.id,
                             RawSourceItem.provider == "PERPLEXITY",
+                            RawSourceItem.channel != "gap_fill",  # 장표 빈칸 보강 근거는 장표 생성 때 관리
                         )
                     )
                     session.add_all(items)
@@ -501,7 +532,7 @@ class CollectionOrchestrator:
         await ctx.update_subtask(key, status="RUNNING", progress_pct=20, log_message="자사·경쟁사 언론 보도 수집 중")
         client = ApifyClient()
         try:
-            brand_names = [project.brand_name] + [c.brand_name for c in project.competitors[:3]]
+            brand_names = [project.brand_name] + [c.brand_name for c in project.competitors[:MAX_COMPETITORS]]
             await ctx.update_subtask(
                 key, progress_pct=30, log_message=f"주요 언론사 검색 실행: {', '.join(brand_names)} × {project.product_name}"
             )
@@ -511,6 +542,21 @@ class CollectionOrchestrator:
                     product_name=project.product_name,
                     force_refresh=force_refresh,
                 )
+            thin = thin_brands(rows, brand_names, minimum=NEWS_MIN_PER_BRAND)
+            if thin:
+                # 기사가 적은 브랜드만 언론사 제한을 풀고 한 번 더 찾는다
+                await ctx.update_subtask(
+                    key, progress_pct=60, log_message=f"기사가 적은 브랜드 보강 검색: {', '.join(thin)}"
+                )
+                async with heartbeat(ctx, key, "보강 검색 결과 대기 중"):
+                    extra = await client.collect_korean_news_press(
+                        brand_names=thin,
+                        product_name=project.product_name,
+                        broad=True,
+                        force_refresh=force_refresh,
+                    )
+                rows = merge_unique_rows(rows, extra)
+                await ctx.update_subtask(key, log_message=f"보강 검색으로 {len(extra)}건 추가 확인")
             await ctx.update_subtask(key, progress_pct=80, log_message=f"검색 결과 {len(rows)}건 수신, 근거 문장 추출 중")
             entities: list[RawSourceItem] = []
             for r in rows:
@@ -757,12 +803,24 @@ class CollectionOrchestrator:
         await ctx.update_subtask(key, status="RUNNING", progress_pct=20, log_message="크리에이터 협업 콘텐츠 탐색 중")
         client = ScrapeCreatorsClient()
         try:
+            keywords = [
+                f"{project.brand_name} {project.product_name}",
+                f"{project.brand_name} {project.product_name} 리뷰",
+            ]
+            posts: list[dict[str, Any]] = []
             async with heartbeat(ctx, key, "유튜브 협업 영상 검색 중"):
-                posts = await client.search_creator_collabs(
-                    platform="YOUTUBE",
-                    keyword=f"{project.brand_name} {project.product_name}",
-                    force_refresh=force_refresh,
-                )
+                for kw in keywords:
+                    try:
+                        found = await client.search_creator_collabs(
+                            platform="YOUTUBE", keyword=kw, force_refresh=force_refresh
+                        )
+                    except Exception as kw_exc:
+                        if not posts and kw == keywords[-1]:
+                            raise
+                        logger.warning("creator search failed for %s: %s", kw, kw_exc)
+                        continue
+                    posts = merge_unique_rows(posts, found, url_key="post_url")
+                    await ctx.update_subtask(key, log_message=f"'{kw}' 검색 {len(found)}건")
             ranked = SnsRankingService.rank_top_posts(
                 posts=posts,
                 period_start=project.period_start,
@@ -830,13 +888,20 @@ class CollectionOrchestrator:
                 else ["dcinside", "fmkorea", "theqoo", "clien", "naver_blog", "naver_cafe"]
             )
             keywords = [project.brand_name, project.product_name]
+            competitors = list(project.competitors[:MAX_COMPETITORS])
+            brand_names = [project.brand_name, *[c.brand_name for c in competitors]]
             extra_queries = [
                 f"site:blog.naver.com {project.brand_name} {project.product_name} 후기",
                 f"site:cafe.naver.com {project.brand_name} {project.product_name} 추천 단점",
             ]
-            if project.competitors:
-                comp_b = project.competitors[0].brand_name
-                extra_queries.append(f"{project.brand_name} vs {comp_b} {project.product_name} 비교 후기")
+            # 경쟁사도 브랜드마다 후기·단점 검색 — 브랜드별 소비자 반응 비교 장표가 비지 않게
+            for comp in competitors:
+                c_product = comp.product_name or project.product_name
+                extra_queries.append(f"{comp.brand_name} {c_product} 후기 단점")
+            if competitors:
+                extra_queries.append(
+                    f"{project.brand_name} vs {competitors[0].brand_name} {project.product_name} 비교 후기"
+                )
             await ctx.update_subtask(
                 key, progress_pct=30, log_message=f"커뮤니티 {len(communities)}곳·블로그·카페 검색 실행 ({', '.join(communities[:6])})"
             )
@@ -845,8 +910,31 @@ class CollectionOrchestrator:
                     keywords=keywords,
                     communities=communities,
                     extra_queries=extra_queries,
+                    brand_names=brand_names,
                     force_refresh=force_refresh,
                 )
+            thin = thin_brands(rows, brand_names, minimum=VOC_MIN_PER_BRAND)
+            if thin:
+                # 반응이 적은 브랜드만 검색어를 바꿔 한 번 더 찾는다
+                await ctx.update_subtask(
+                    key, progress_pct=60, log_message=f"반응이 적은 브랜드 보강 검색: {', '.join(thin)}"
+                )
+                retry_queries: list[str] = []
+                for b in thin:
+                    retry_queries += [
+                        f"site:blog.naver.com {b} {project.product_name} 사용기",
+                        f"{b} {project.product_name} 내돈내산 장단점",
+                    ]
+                async with heartbeat(ctx, key, "보강 검색 결과 대기 중"):
+                    extra = await client.collect_korean_community_voc(
+                        keywords=[],
+                        communities=[],
+                        extra_queries=retry_queries,
+                        brand_names=brand_names,
+                        force_refresh=force_refresh,
+                    )
+                rows = merge_unique_rows(rows, extra)
+                await ctx.update_subtask(key, log_message=f"보강 검색으로 {len(extra)}건 추가 확인")
             await ctx.update_subtask(key, progress_pct=80, log_message=f"검색 결과 {len(rows)}건 수신, 근거 문장 추출 중")
             entities: list[RawSourceItem] = []
             for r in rows:
@@ -867,7 +955,10 @@ class CollectionOrchestrator:
                         highlight_spans=spans,
                         sentiment="NEUTRAL",
                         review_status="PENDING",
-                        metadata_json={"is_quote_verified": verified},
+                        metadata_json={
+                            "is_quote_verified": verified,
+                            **({"brand_name": r["brand_name"]} if r.get("brand_name") else {}),
+                        },
                     )
                 )
 

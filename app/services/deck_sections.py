@@ -131,11 +131,11 @@ OWN_CHANNEL_HEADERS = [
 
 
 def own_channel_view_cells(posts: list[Any], followers: int) -> list[str]:
-    """1-4 카드용 [평균 조회, 팔로워 대비 배수, 집계 기준] — 조회 데이터가 없으면 '확인 못 함'."""
+    """1-4 카드용 [평균 조회, 팔로워 대비 배수, 집계 기준] — 조회 데이터가 없으면 '-'."""
     views = [int(getattr(p, "views", 0) or 0) for p in posts]
     views = [v for v in views if v > 0]
     if not views:
-        return ["확인 못 함", "-", "-"]
+        return ["-", "-", "-"]
     avg = sum(views) / len(views)
     ratio = "-"
     if followers > 0:
@@ -306,6 +306,32 @@ def _clean_and_localize(text: str | None, *, convert_endings: bool = True) -> st
     return normalize_percentage_precision(s)
 
 
+# 장표의 빈 값은 '-' 하나로 쓴다 (사용자 지시 2026-11-30). 아래 문구는 모두 '-' 로 바꾼다.
+MISSING_VALUE_MARKERS: frozenset[str] = frozenset(
+    {
+        "-", "–", "—", "확인 못 함", "확인못함", "미확인", "확인 불가", "확인불가", "n/a", "na", "none", "null",
+        "데이터 없음", "데이터 찾지 못함", "자료 없음", "정보 없음", "수집 0건", "결과 없음", "해당 없음 (미확인)",
+    }
+)
+
+
+def is_missing_value(text: Any) -> bool:
+    """빈 칸·'확인 못 함'·'N/A' 처럼 실제 값이 없는 표기인지."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip().strip("·:").strip()
+    if not t:
+        return True
+    low = t.lower()
+    if low in MISSING_VALUE_MARKERS:
+        return True
+    # '확인 못 함 (사유)' 처럼 사유가 붙은 표기
+    return bool(re.match(r"^(확인 ?못 ?함|미확인|확인 ?불가|데이터 (없음|찾지 못함))\s*[\(\[]", t))
+
+
+def normalize_missing_cell(text: Any) -> str:
+    """빈 값 표기를 '-' 로 통일하고, 값이 있으면 그대로 돌려준다."""
+    return "-" if is_missing_value(text) else str(text)
+
+
 def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
     """Apply clean_slide_text, localization, precision normalization, and empty-KPI/column hygiene."""
     apply_slide_layout_policy(slide)
@@ -360,6 +386,11 @@ def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
                     for cell in row
                 ]
             )
+        if not is_app:
+            polished_rows = [
+                [cell if c_idx == 0 else normalize_missing_cell(cell) for c_idx, cell in enumerate(row)]
+                for row in polished_rows
+            ]
         normalized_tbl = {
             "headers": [localize_system_tokens(str(h)) for h in (slide.table_json.get("headers") or [])],
             "rows": polished_rows,
@@ -862,7 +893,7 @@ def build_own_section_slides(
             [
                 str(meta.get("platform") or psrc.channel),
                 f"@{psrc.author or '-'}",
-                f"{followers:,}명" if followers > 0 else "확인 못 함",
+                f"{followers:,}명" if followers > 0 else "-",
                 *own_channel_view_cells(
                     [p for p in own_sns if p.platform.upper() == plat_key], followers
                 ),
@@ -879,7 +910,7 @@ def build_own_section_slides(
             headcopy=(
                 f"자사 공식 SNS 채널 {len(account_rows)}개의 팔로워·구독자 모수와 운영 규모 점검"
                 if account_rows
-                else "자사 공식 SNS 계정 URL 미등록으로 채널 규모 확인 못 함"
+                else "자사 공식 SNS 채널 운영 현황"
             ),
             table_json=(
                 {"headers": OWN_CHANNEL_HEADERS, "rows": account_rows[:6]}
@@ -1108,7 +1139,7 @@ def build_market_section_slides(
             kpi_cards_json=[],
             table_json={
                 "headers": ["시장 지표/기관", "규모/수치", "비고/기준연도"],
-                "rows": [["글로벌·국내 시장 규모", "확인 못 함", "-"]],
+                "rows": [["글로벌·국내 시장 규모", "-", "-"]],
             },
             # 시장 규모는 단위·기준이 다른 수치가 섞이기 쉬워 막대 차트를 기본으로 두지 않는다.
             # LLM 이 같은 단위의 연도별 시계열을 줄 때만 _apply_synthesis 에서 MARKET_SIZE_SERIES 를 붙인다.

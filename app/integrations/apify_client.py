@@ -20,6 +20,25 @@ COMMUNITY_DOMAIN_MAP: dict[str, str] = {
 }
 
 
+
+# 기본 수집량. Google 검색은 한 쪽에 10건 안팎이라 쪽 수로 양을 늘린다.
+VOC_PAGES_PER_QUERY = 2
+VOC_MAX_QUERIES = 10
+VOC_MAX_EXTRA_QUERIES = 8
+NEWS_PAGES_PER_QUERY = 2
+NEWS_MAX_BRANDS = 5
+
+
+def _match_brand(brands: list[str], text: str, search_query: str) -> str:
+    """결과 본문에 나온 브랜드를 우선, 없으면 검색어의 브랜드, 그래도 없으면 첫 브랜드."""
+    for b in brands:
+        if b in text:
+            return b
+    for b in brands:
+        if b in search_query:
+            return b
+    return brands[0]
+
 class ApifyClient(BaseApiClient):
     """Apify Actor client for Korean communities, blogs/cafes, reviews, and video/web screenshots."""
 
@@ -129,9 +148,13 @@ class ApifyClient(BaseApiClient):
         communities: list[str],
         max_results_per_query: int = 10,
         extra_queries: list[str] | None = None,
+        max_pages_per_query: int = VOC_PAGES_PER_QUERY,
+        brand_names: list[str] | None = None,
         force_refresh: bool = False,
     ) -> list[dict[str, Any]]:
-        """Collects discussions from dcinside, fmkorea, theqoo, clien, naver blog/cafe via consolidated Apify Google Search queries."""
+        """Collects discussions from dcinside, fmkorea, theqoo, clien, naver blog/cafe via consolidated Apify Google Search queries.
+
+        brand_names 를 주면 검색어·제목·본문에서 브랜드를 찾아 결과마다 brand_name 을 붙인다(브랜드별 반응 비교용)."""
         self._ensure_token()
         queries: list[str] = []
         primary_kw = " ".join(keywords[:2]).strip()
@@ -149,18 +172,19 @@ class ApifyClient(BaseApiClient):
             if forum_sites:
                 queries.append(f"({' OR '.join(forum_sites)}) {primary_kw}")
 
-        for q in (extra_queries or [])[:1]:
+        for q in (extra_queries or [])[:VOC_MAX_EXTRA_QUERIES]:
             if q.strip() and q.strip() not in queries:
                 queries.append(q.strip())
 
         if not queries:
             return []
 
+        clean_brands = [b.strip() for b in (brand_names or []) if b and b.strip()]
         items = await self.run_actor_sync_items(
             actor_id="apify/google-search-scraper",
             run_input={
-                "queries": "\n".join(queries[:4]),
-                "maxPagesPerQuery": 1,
+                "queries": "\n".join(queries[:VOC_MAX_QUERIES]),
+                "maxPagesPerQuery": max_pages_per_query,
                 "resultsPerPage": max_results_per_query,
                 "countryCode": "kr",
                 "languageCode": "ko",
@@ -170,6 +194,7 @@ class ApifyClient(BaseApiClient):
         normalized: list[dict[str, Any]] = []
         seen_urls: set[str] = set()
         for page in items:
+            search_q = str((page.get("searchQuery") or {}).get("term") or "")
             organic = page.get("organicResults") or []
             for res in organic:
                 if not isinstance(res, dict):
@@ -180,15 +205,18 @@ class ApifyClient(BaseApiClient):
                 if url:
                     seen_urls.add(url)
                 channel = self._detect_channel_from_url(url)
-                normalized.append(
-                    {
-                        "channel": channel,
-                        "title": res.get("title") or "커뮤니티 게시글",
-                        "content": res.get("description") or res.get("snippet") or "",
-                        "source_url": url,
-                        "published_at": res.get("date"),
-                    }
-                )
+                title = str(res.get("title") or "커뮤니티 게시글")
+                content = str(res.get("description") or res.get("snippet") or "")
+                row: dict[str, Any] = {
+                    "channel": channel,
+                    "title": title,
+                    "content": content,
+                    "source_url": url,
+                    "published_at": res.get("date"),
+                }
+                if clean_brands:
+                    row["brand_name"] = _match_brand(clean_brands, f"{title} {content}", search_q)
+                normalized.append(row)
         return normalized
 
     async def capture_reference_screenshots(
@@ -218,12 +246,16 @@ class ApifyClient(BaseApiClient):
         *,
         brand_names: list[str],
         product_name: str,
-        max_results_per_query: int = 8,
+        max_results_per_query: int = 10,
+        max_pages_per_query: int = NEWS_PAGES_PER_QUERY,
+        broad: bool = False,
         force_refresh: bool = False,
     ) -> list[dict[str, Any]]:
-        """Collects recent Korean news/PR articles per brand via Apify Google Search scraper."""
+        """Collects recent Korean news/PR articles per brand via Apify Google Search scraper.
+
+        broad=True 는 주요 언론사 제한 없이 '브랜드 제품 뉴스'로 넓혀 찾는 보강 검색이다."""
         self._ensure_token()
-        clean_brands = [b.strip() for b in brand_names if b and b.strip()][:4]
+        clean_brands = [b.strip() for b in brand_names if b and b.strip()][:NEWS_MAX_BRANDS]
         if not clean_brands:
             return []
 
@@ -231,12 +263,15 @@ class ApifyClient(BaseApiClient):
             "(site:n.news.naver.com OR site:news.naver.com OR site:mk.co.kr OR site:hankyung.com "
             "OR site:edaily.co.kr OR site:yna.co.kr OR site:chosun.com OR site:joongang.co.kr)"
         )
-        queries = [f"{news_sites} {b} {product_name}".strip() for b in clean_brands]
+        if broad:
+            queries = [f"{b} {product_name} 뉴스 기사".strip() for b in clean_brands]
+        else:
+            queries = [f"{news_sites} {b} {product_name}".strip() for b in clean_brands]
         items = await self.run_actor_sync_items(
             actor_id="apify/google-search-scraper",
             run_input={
                 "queries": "\n".join(queries),
-                "maxPagesPerQuery": 1,
+                "maxPagesPerQuery": max_pages_per_query,
                 "resultsPerPage": max_results_per_query,
                 "countryCode": "kr",
                 "languageCode": "ko",
