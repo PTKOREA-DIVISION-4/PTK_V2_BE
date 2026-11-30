@@ -28,6 +28,21 @@ def log_clock() -> str:
 
 
 INTERRUPTED_MESSAGE = "서버가 재시작(배포 등)되어 작업이 중단되었습니다. 실패한 항목을 다시 수집해 주세요."
+UNFINISHED_STATUSES = ("PENDING", "RUNNING")
+
+
+def close_unfinished_subtasks(job: AsyncJob, message: str) -> int:
+    """작업이 끝났는데 '대기/진행 중'으로 남은 하위 항목을 실패로 닫는다.
+
+    작업만 끝 상태로 바꾸고 하위 항목을 두면 화면이 계속 '진행 중'으로 보이고 재수집 대상에도 안 잡힌다.
+    """
+    closed = 0
+    for sub in job.subtasks:
+        if sub.status in UNFINISHED_STATUSES:
+            sub.status = "FAILED"
+            sub.error_message = message[:1000]
+            closed += 1
+    return closed
 
 
 # 수집 중간 로그(항목별·경과 시간)가 늘어나 앞부분이 잘리지 않도록 넉넉히 보관한다
@@ -278,10 +293,11 @@ class JobManager:
             if job_id in self._user_cancelled:
                 self._user_cancelled.discard(job_id)
                 async with self.session_factory() as session:
-                    job = await session.get(AsyncJob, job_id)
+                    job = await self._load(session, job_id)
                     if job:
                         job.status = "CANCELLED"
                         job.finished_at = utcnow()
+                        close_unfinished_subtasks(job, "작업이 취소되어 이 항목은 끝나지 않았습니다. 필요하면 다시 수집해 주세요.")
                         logs = list(job.logs_json or [])
                         logs.append(f"[{log_clock()}] 사용자 요청으로 작업이 취소되었습니다.")
                         job.logs_json = logs[-MAX_JOB_LOG_LINES:]
@@ -293,11 +309,12 @@ class JobManager:
             return
         except Exception as exc:
             async with self.session_factory() as session:
-                job = await session.get(AsyncJob, job_id)
+                job = await self._load(session, job_id)
                 if job:
                     job.status = "FAILED"
                     job.error_message = str(exc)[:1000]
                     job.finished_at = utcnow()
+                    close_unfinished_subtasks(job, f"작업 오류로 중단되었습니다: {exc}")
                     logs = list(job.logs_json or [])
                     logs.append(f"[{log_clock()}] 치명적 오류: {exc}")
                     job.logs_json = logs[-MAX_JOB_LOG_LINES:]
@@ -313,6 +330,7 @@ class JobManager:
             job = (await session.execute(stmt)).scalar_one_or_none()
             if not job:
                 return
+            close_unfinished_subtasks(job, "완료 신호 없이 작업이 끝났습니다. 다시 수집해 주세요.")
             subtasks = list(job.subtasks)
             if subtasks:
                 failed = [s for s in subtasks if s.status == "FAILED"]
@@ -351,6 +369,11 @@ class JobManager:
             await session.commit()
         return job
 
+    @staticmethod
+    async def _load(session: AsyncSession, job_id: str) -> AsyncJob | None:
+        stmt = select(AsyncJob).options(selectinload(AsyncJob.subtasks)).where(AsyncJob.id == job_id)
+        return (await session.execute(stmt)).scalar_one_or_none()
+
     async def _mark_interrupted(self, session: AsyncSession, job_ids: list[str]) -> int:
         if not job_ids:
             return 0
@@ -367,10 +390,7 @@ class JobManager:
             job.status = "FAILED"
             job.error_message = INTERRUPTED_MESSAGE
             job.finished_at = utcnow()
-            for sub in job.subtasks:
-                if sub.status in ("PENDING", "RUNNING"):
-                    sub.status = "FAILED"
-                    sub.error_message = INTERRUPTED_MESSAGE
+            close_unfinished_subtasks(job, INTERRUPTED_MESSAGE)
             logs = list(job.logs_json or [])
             logs.append(f"[{log_clock()}] {INTERRUPTED_MESSAGE}")
             job.logs_json = logs[-MAX_JOB_LOG_LINES:]
@@ -393,7 +413,27 @@ class JobManager:
                 .scalars()
                 .all()
             )
-            return await self._mark_interrupted(session, ids)
+            n = await self._mark_interrupted(session, ids)
+            # 이미 끝난 작업인데 하위 항목이 '진행 중'으로 남은 기존 기록도 함께 정리 (이전 버전의 취소 처리 등)
+            stale = list(
+                (
+                    await session.execute(
+                        select(AsyncJob)
+                        .options(selectinload(AsyncJob.subtasks))
+                        .where(
+                            AsyncJob.status.not_in(UNFINISHED_STATUSES),
+                            AsyncJob.subtasks.any(JobSubtask.status.in_(UNFINISHED_STATUSES)),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for job in stale:
+                close_unfinished_subtasks(job, "작업이 중단되어 이 항목은 끝나지 않았습니다. 다시 수집해 주세요.")
+            if stale:
+                await session.commit()
+            return n
 
     async def wait_for_job(self, job_id: str, timeout: float = 30.0) -> None:
         """Helper mainly for tests or synchronous awaiters to await completion."""
