@@ -57,6 +57,13 @@ class ResponseCache:
             return None
         return payload.get("data")
 
+    def delete(self, provider: str, endpoint: str, params: dict[str, Any]) -> None:
+        """잘못된 응답(인증 오류 등)이 캐시에 남아 다음 호출까지 막지 않게 지운다."""
+        try:
+            self._path_for_key(self.build_key(provider, endpoint, params)).unlink(missing_ok=True)
+        except OSError:
+            pass
+
     def set(
         self,
         provider: str,

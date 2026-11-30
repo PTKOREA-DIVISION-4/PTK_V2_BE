@@ -595,6 +595,21 @@ class DeckSynthesizer:
             for s in sources
             if s.channel == "news_press"
         ][:16]
+        # 통계청 KOSIS 공식 통계 (시장 환경 보조 근거). 수치·기간·단위는 수집 때 받은 값 그대로.
+        kosis_stats = [
+            {
+                "source": "통계청 KOSIS",
+                "table": (s.metadata_json or {}).get("table_name", ""),
+                "subject": (s.metadata_json or {}).get("subject", ""),
+                "classification": (s.metadata_json or {}).get("classification", []),
+                "unit": (s.metadata_json or {}).get("unit", ""),
+                "series": (s.metadata_json or {}).get("series", [])[-6:],
+                "growth_pct_vs_prev_period": (s.metadata_json or {}).get("growth_pct"),
+                "url": s.source_url,
+            }
+            for s in sources
+            if s.provider == "KOSIS"
+        ][:4]
         sns_profiles = [
             {
                 "content": clean_slide_text(s.content),
@@ -685,6 +700,7 @@ class DeckSynthesizer:
             "competitors": [f"{c.brand_name} {c.product_name}".strip() for c in project.competitors],
             "perplexity_reports": perplexity_reports,
             "news_items": news_items,
+            "kosis_stats": kosis_stats,
             "datalab": dl_items,
             "sns_profiles": sns_profiles,
             "sns_posts": sns_items,
@@ -778,11 +794,15 @@ class DeckSynthesizer:
         prompt = (
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 시장·유통·플레이어 리서치]\n{json.dumps(mkt_reports, ensure_ascii=False)}\n\n"
+            f"[통계청 KOSIS 공식 통계 — 보조 근거]\n{json.dumps(ctx.get('kosis_stats', []), ensure_ascii=False)}\n\n"
             f"[데이터랩 요약]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
             f"[거시 수요 vs 자사 디커플링 분석]\n{json.dumps(ctx.get('macro_own_decoupling', {}), ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 4개 시장 분석 슬라이드 블록 JSON을 작성해줘.\n"
             "거시 수요와 자사 추이가 역행(is_decoupled=true)하면 market_demand_trend의 headcopy에 그 괴리 원인을 명시.\n"
+            "KOSIS 통계는 리서치·기사 근거를 보조하는 공식 수치로만 쓴다. 쓸 때는 series 값을 그대로 옮기고(새 숫자 계산·추정 금지), "
+            "basis·footnote 에 '통계청 KOSIS, 표 이름, 기간'을 적는다. KOSIS 분류는 제품보다 넓다(예: 캐리어 → 온라인쇼핑 '가방' 거래액)는 점을 "
+            "라벨에 드러내 제품 시장 규모로 단정하지 않는다. 근거가 없는 수치는 '확인 못 함'.\n"
             "반환 JSON 키:\n"
             "- market_overview: {headcopy, kpi_cards(실제 시장 규모·성장률 수치가 있을 때만 최대 3개, 없으면 []. 각 카드 {label:지표명, value:수치+단위, delta:성장률, basis:'기관·기준연도'}), "
             "table:{headers:['구분/기관','시장 수치','성장률·기준'], rows}, "

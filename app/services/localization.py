@@ -20,6 +20,7 @@ LOCALIZATION_MAP: dict[str, str] = {
     "clien": "클리앙",
     "news_press": "국내 언론",
     "perplexity_research": "산업 리서치",
+    "kosis_stats": "통계청 KOSIS",
     "instagram_profile": "인스타그램 공식",
     "youtube_profile": "유튜브 공식",
     # Platforms
