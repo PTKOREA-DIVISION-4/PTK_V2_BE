@@ -11,6 +11,12 @@ from pptx import Presentation
 API = "http://127.0.0.1:8000/api/v1"
 
 
+
+def _is_blank(cell: str) -> bool:
+    """빈 값 표기('-', 예전 '확인 못 함'·'확인 불가')."""
+    c = str(cell).strip()
+    return c in {"", "-", "–", "—"} or "확인 못 함" in c or "확인 불가" in c
+
 def get_json(path: str):
     return json.loads(urllib.request.urlopen(f"{API}{path}", timeout=30).read().decode("utf-8"))
 
@@ -121,7 +127,7 @@ def evaluate(pid: str, pptx_path: Path, api_base: str = API) -> dict:
     m6_slide = next((s for s in slides if s["slide_type"] == "COMPETITOR_MARKETING_6"), None)
     if m6_slide and m6_slide.get("table"):
         cells = [str(c) for r in m6_slide["table"]["rows"] for c in r[1:]]
-        unknown_cnt = sum(1 for c in cells if "확인 못 함" in c or "확인 불가" in c)
+        unknown_cnt = sum(1 for c in cells if _is_blank(c))
         ratio = unknown_cnt / max(1, len(cells))
         if ratio > 0.45:
             pen = round(min(4.0, (ratio - 0.30) * 8), 1)
@@ -131,10 +137,10 @@ def evaluate(pid: str, pptx_path: Path, api_base: str = API) -> dict:
     mp_slide = next((s for s in slides if s["slide_type"] == "MARKET_PLAYERS"), None)
     if mp_slide and mp_slide.get("table"):
         mp_cells = [str(c) for r in mp_slide["table"]["rows"] for c in r]
-        mp_unk = sum(1 for c in mp_cells if "확인 못 함" in c)
+        mp_unk = sum(1 for c in mp_cells if _is_blank(c))
         if mp_unk >= 3:
             s2 -= 1.5
-            deductions.append(f"[Data] MARKET_PLAYERS has {mp_unk} '확인 못 함' cells (-1.5)")
+            deductions.append(f"[Data] MARKET_PLAYERS has {mp_unk} blank('-') cells (-1.5)")
     scores["2_data_richness_and_coverage"] = max(0.0, round(s2, 1))
 
     # 3. Quantitative Accuracy & Sign Integrity (15 pts)

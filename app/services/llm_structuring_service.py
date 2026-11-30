@@ -3,16 +3,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import Any
+from typing import Any, Awaitable, Callable
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.exceptions import NotFoundError
 from app.core.job_manager import JobContext
 from app.integrations.anthropic_client import AnthropicClient
+from app.integrations.perplexity_client import PerplexityClient
 from app.models.collection import RawSourceItem
 from app.models.factbook import FactItem, PlannerComment, SlideDraft
 from app.models.project import Project
@@ -21,6 +22,8 @@ from app.repositories.slide_draft_repo import SlideDraftRepository
 from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.common import ProjectStage, SectionCode, SummarySplitMode
 from app.services.collection_orchestrator import extract_best_evidence_quote
+from app.services.collection_orchestrator import heartbeat as collection_heartbeat
+from app.services.gap_fill_service import fill_gaps
 from app.services.text_cleanup import clean_evidence_quote
 from app.services.deck_blueprint import (
     build_deterministic_deck,
@@ -41,6 +44,7 @@ SLIDE_GENERATION_SUBTASKS: list[tuple[str, str]] = [
     ("classify_facts", "승인 자료 분류 및 핵심 팩트 구조화"),
     ("init_blueprint", "표지·목차 및 전체 장표 골격 생성"),
     *SYNTHESIS_BATCH_SPECS,
+    ("gap_fill", "빈칸 집중 재검색 (2차 검색)"),
 ]
 
 
@@ -270,6 +274,7 @@ class LlmStructuringService:
                     on_batch_complete=_on_batch_complete,
                 )
                 await _save_snapshot(final_slides)
+                deck_for_fill = final_slides
             except Exception as exc:
                 logger.warning("Claude async deck synthesis failed, saving deterministic deck: %s", exc)
                 fallback = build_deterministic_deck(
@@ -285,6 +290,7 @@ class LlmStructuringService:
                     if not sl.id:
                         sl.id = str(uuid.uuid4())
                 await _save_snapshot(fallback)
+                deck_for_fill = fallback
                 await ctx.update_subtask("init_blueprint", status="COMPLETED", progress_pct=100, collected_count=len(fallback))
                 for k, lbl in SYNTHESIS_BATCH_SPECS:
                     await ctx.update_subtask(k, status="COMPLETED", progress_pct=100, collected_count=len(fallback), log_message=f"{lbl} 기본 덱 반영")
@@ -302,6 +308,7 @@ class LlmStructuringService:
                 if not sl.id:
                     sl.id = str(uuid.uuid4())
             await _save_snapshot(fallback)
+            deck_for_fill = fallback
             await ctx.update_subtask(
                 "init_blueprint",
                 status="COMPLETED",
@@ -318,6 +325,8 @@ class LlmStructuringService:
                     log_message=f"{lbl} 완료",
                 )
 
+        await self._run_gap_fill(ctx, project, deck_for_fill, _save_snapshot, db_write_lock)
+
         async with db_write_lock:
             async with ctx.session_factory() as s:
                 proj = await s.get(Project, project_id)
@@ -325,6 +334,71 @@ class LlmStructuringService:
                     proj.current_stage = ProjectStage.REVIEW.value
                     await s.commit()
         await ctx.append_log("전체 장표 생성 및 검증 저장이 완료되었습니다.")
+
+    async def _run_gap_fill(
+        self,
+        ctx: JobContext,
+        project: Project,
+        slides: list[SlideDraft],
+        save_snapshot: Callable[[list[SlideDraft]], Awaitable[None]],
+        db_write_lock: asyncio.Lock,
+    ) -> None:
+        """장표의 빈 칸만 골라 좁힌 웹 검색을 한 번 더 하고, 출처가 확인된 답만 채운다."""
+        key = "gap_fill"
+        await ctx.update_subtask(key, status="RUNNING", progress_pct=10, log_message="장표 빈칸 찾는 중")
+        perplexity = PerplexityClient()
+        if not perplexity.api_key:
+            await ctx.update_subtask(
+                key, status="COMPLETED", progress_pct=100, collected_count=0,
+                log_message="웹 검색 키가 없어 빈칸 재검색을 건너뜀 (빈칸은 '-')",
+            )
+            return
+
+        async def _progress(msg: str) -> None:
+            await ctx.update_subtask(key, log_message=msg)
+
+        try:
+            async with collection_heartbeat(ctx, key, "빈칸 재검색 응답 대기 중"):
+                result = await fill_gaps(
+                    project=project,
+                    slides=slides,
+                    research=perplexity.research_topic,
+                    on_progress=_progress,
+                )
+            async with db_write_lock:
+                async with ctx.session_factory() as s:
+                    await s.execute(
+                        delete(RawSourceItem).where(
+                            RawSourceItem.project_id == project.id,
+                            RawSourceItem.channel == "gap_fill",
+                        )
+                    )
+                    s.add_all(result.evidence)
+                    await s.commit()
+            if result.filled:
+                await save_snapshot(slides)
+            await ctx.update_subtask(
+                key,
+                status="COMPLETED",
+                progress_pct=100,
+                collected_count=result.filled,
+                log_message=(
+                    f"빈칸 {result.attempted}개 재검색(질의 {result.first_calls}+{result.retry_calls}회) → "
+                    f"{result.filled}개 채움(재질의로 {result.filled_on_retry}개), "
+                    f"{result.left_blank}개는 출처를 못 찾아 '-'"
+                    + (
+                        " · 탈락: " + ", ".join(f"{k} {v}" for k, v in result.rejections.most_common())
+                        if result.rejections
+                        else ""
+                    )
+                ),
+            )
+        except Exception as exc:  # 재검색 실패가 장표 생성 전체를 실패로 만들지 않게
+            logger.warning("gap fill failed for %s: %s", project.id, exc)
+            await ctx.update_subtask(
+                key, status="COMPLETED", progress_pct=100, collected_count=0,
+                log_message=f"빈칸 재검색 실패, 빈칸은 '-'로 둠 ({exc})",
+            )
 
     async def refine_comment_for_slide(
         self,
