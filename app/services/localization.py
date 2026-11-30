@@ -5,7 +5,7 @@ import re
 
 LOCALIZATION_MAP: dict[str, str] = {
     # Section codes
-    "0_OVERVIEW": "0. Executive Summary",
+    "0_OVERVIEW": "0. 핵심 요약",
     "1_OWN": "1. 자사 분석",
     "2_MARKET": "2. 시장 분석",
     "3_COMPETITOR": "3. 경쟁사 분석",

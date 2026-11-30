@@ -22,7 +22,7 @@ from app.services.ppt_renderer.renderer import PPTXRenderer
 
 def test_polish_korean_ppt_style_removes_ai_jargon_and_converts_endings() -> None:
     assert polish_korean_ppt_style("단일 분석 타겟: 테스트브랜드") == "테스트브랜드"
-    assert polish_korean_ppt_style("비교 경쟁 세트 대비 관찰된 특징") == "주요 경쟁사 대비 핵심 인사이트"
+    assert polish_korean_ppt_style("비교 경쟁 세트 대비 관찰된 특징") == "주요 경쟁사 대비 핵심 발견"
     assert polish_korean_ppt_style("수집·검증 원천 부족으로 판단이 불가하다.") == "조사 출처 부족으로 판단이 불가"
     assert polish_korean_ppt_style("검색 점유율 62.5%에 달한다.") == "검색 점유율 62.5%에 달함"
     assert polish_korean_ppt_style("추가 수집이 필요하다.") == "추가 수집이 필요"
@@ -129,7 +129,7 @@ def test_executive_summary_and_pptx_polish(tmp_path: Path) -> None:
     assert all("단일 분석 타겟" not in str(k.get("label")) for k in cover.kpi_cards_json)
 
     overview = next(s for s in slides if s.slide_type == "OVERVIEW")
-    assert "Executive Summary" in overview.title
+    assert "핵심 요약" in overview.title
     assert overview.table_json is not None
     assert len(overview.table_json["rows"]) == 4
     meta_labels = {"단일 분석 타겟", "비교 경쟁 세트", "수집·검증 원천", "정량 시계열·SNS"}

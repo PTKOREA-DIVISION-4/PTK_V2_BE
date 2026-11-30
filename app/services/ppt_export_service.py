@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.exceptions import NotFoundError, QcBlockedError
+from app.models.factbook import SlideDraft
 from app.models.job import ExportRecord
 from app.repositories.export_repo import ExportRepository
 from app.repositories.project_repo import ProjectRepository
@@ -15,6 +17,7 @@ from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.common import ProjectStage, QcSeverity, SummarySplitMode
 from app.schemas.export import ExportCreateRequest, ExportRecordResponse
 from app.schemas.qc import QcReportResponse
+from app.services.plain_language import apply_plain_language
 from app.services.ppt_renderer.renderer import PPTXRenderer
 from app.services.qc_service import QcService
 
@@ -53,7 +56,8 @@ class PptExportService:
                 details=[c.model_dump() for c in qc_report.checks if c.severity == QcSeverity.WARNING],
             )
 
-        slides = await self.slide_repo.list_by_project(project_id)
+        # 이미 만든 장표도 내보낼 때 쉬운 말로 바꾼다. DB 객체를 직접 바꾸면 커밋 때 저장되므로 복사본에 적용
+        slides = [_plain_copy(s) for s in await self.slide_repo.list_by_project(project_id)]
         datalab = await self.source_repo.list_datalab(project_id)
 
         settings = get_settings()
@@ -119,3 +123,10 @@ class PptExportService:
             download_url=f"/api/v1/projects/{record.project_id}/exports/{record.id}/download",
             created_at=record.created_at,
         )
+
+
+def _plain_copy(slide: SlideDraft) -> SimpleNamespace:
+    data = {c.key: getattr(slide, c.key) for c in SlideDraft.__table__.columns}
+    copy = SimpleNamespace(**data)
+    copy.comments = []
+    return apply_plain_language(copy)

@@ -759,7 +759,7 @@ def build_positioning_map_chart(
     ax.text(max_x * 0.97, max_y - 2.0, "고점유·성장 우위", ha="right", va="top", fontsize=7.5, color="#1F8A5B", fontweight="bold")
     ax.text(max_x * 0.03, min_y + 2.0, "저점유·정체 구간", ha="left", va="bottom", fontsize=7.5, color="#8C8C8C")
     ax.set_title(title[:46], fontsize=9.8, fontweight="bold", color="#111111", pad=22, loc="left")
-    ax.set_xlabel("검색 점유율 (SoS, %)", fontsize=8.2, color="#4A4A4A")
+    ax.set_xlabel("검색 점유율 (%)", fontsize=8.2, color="#4A4A4A")
     ax.set_ylabel("전기 대비 증감률 (%)", fontsize=8.2, color="#4A4A4A")
     ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
     ax.spines["top"].set_visible(False)

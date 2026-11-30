@@ -521,7 +521,7 @@ class SlideBuilder:
         ltf = left_box.text_frame
         ltf.word_wrap = True
         p_idx = ltf.paragraphs[0]
-        p_idx.text = "INDEX"
+        p_idx.text = "목차"
         p_idx.font.name = FONT_FAMILY
         p_idx.font.size = Pt(38)
         p_idx.font.bold = True
@@ -605,7 +605,7 @@ class SlideBuilder:
         top_edge.fill.fore_color.rgb = COLOR_ORANGE
         top_edge.line.fill.background()
 
-        badge_text = "00. INDEX" if draft.slide_type == "INDEX" else SECTION_BADGE_LABELS.get(draft.section_code, draft.section_code)
+        badge_text = "00. 목차" if draft.slide_type == "INDEX" else SECTION_BADGE_LABELS.get(draft.section_code, draft.section_code)
         title_txt = clean_slide_text(draft.title)[:72]
         crumb_box = slide.shapes.add_textbox(Inches(0.55), Inches(0.13), Inches(11.15), Inches(0.26))
         ctf = crumb_box.text_frame
@@ -1101,7 +1101,7 @@ class SlideBuilder:
         htf.margin_left = Inches(0.0)
         htf.margin_top = Inches(0.0)
         hp = htf.paragraphs[0]
-        hp.text = "핵심 인사이트"
+        hp.text = "핵심 발견"
         hp.font.name = FONT_FAMILY
         hp.font.size = TYPO_LABEL
         hp.font.bold = True
@@ -1300,9 +1300,9 @@ class SlideBuilder:
         self, slide: Slide, data: dict[str, Any], *, top: float, height: float
     ) -> None:
         columns = [
-            ("AS-IS (현재 진단)", list(data.get("as_is_points") or []), COLOR_TEXT_SUB),
-            ("KEY ISSUE (핵심 과제)", list(data.get("key_issues") or []), COLOR_ORANGE),
-            ("TO-BE (전략 방향)", list(data.get("to_be_directions") or []), COLOR_BLACK),
+            ("현재 진단", list(data.get("as_is_points") or []), COLOR_TEXT_SUB),
+            ("핵심 과제", list(data.get("key_issues") or []), COLOR_ORANGE),
+            ("개선 방향", list(data.get("to_be_directions") or []), COLOR_BLACK),
         ]
         margin_x = 0.55
         gap = 0.34
@@ -1429,8 +1429,8 @@ class SlideBuilder:
         col_w = 5.95
         gap = 0.33
         columns = [
-            ("긍정 소비자 반응 (Positive VOC)", COLOR_GREEN, RGBColor(0xF2, 0xFB, 0xF6), pos_quotes[:4], 0.55),
-            ("부정·개선 요구 반응 (Negative VOC)", COLOR_RED, RGBColor(0xFD, 0xF3, 0xF3), neg_quotes[:4], 0.55 + col_w + gap),
+            ("긍정 소비자 반응", COLOR_GREEN, RGBColor(0xF2, 0xFB, 0xF6), pos_quotes[:4], 0.55),
+            ("부정·개선 요구 반응", COLOR_RED, RGBColor(0xFD, 0xF3, 0xF3), neg_quotes[:4], 0.55 + col_w + gap),
         ]
 
         header_h = 0.38
@@ -1754,8 +1754,8 @@ class SlideBuilder:
             p0.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
             for label, text, color in (
                 ("제약", constraint, COLOR_TEXT_SUB),
-                ("득 (Gain)", gain, COLOR_GREEN),
-                ("실 (Trade-off)", loss, COLOR_RED),
+                ("얻는 것", gain, COLOR_GREEN),
+                ("잃는 것", loss, COLOR_RED),
             ):
                 if not text or text == "-":
                     continue
@@ -2373,7 +2373,7 @@ class SlideBuilder:
             stf.margin_left = Inches(0.16)
             stf.margin_right = Inches(0.12)
             sp0 = stf.paragraphs[0]
-            sp0.text = "핵심 스펙 · USP"
+            sp0.text = "핵심 스펙 · 차별점"
             sp0.font.name = FONT_FAMILY
             sp0.font.size = Pt(9.5)
             sp0.font.bold = True
@@ -2392,7 +2392,7 @@ class SlideBuilder:
                 sp.font.color.rgb = COLOR_TEXT_MAIN
 
             # 타깃·출시
-            side_items = [(lbl, _cell(row, i)) for lbl, i in (("타깃·포지션", 2), ("출시 시기·가격대", 3))]
+            side_items = [(lbl, _cell(row, i)) for lbl, i in (("주요 고객·위치", 2), ("출시 시기·가격대", 3))]
             side_items = [(lbl, val) for lbl, val in side_items if val]
             if side_items:
                 stb = slide.shapes.add_textbox(Inches(side_x), Inches(ry + 0.12), Inches(side_w), Inches(row_h - 0.24))
@@ -2647,7 +2647,7 @@ class SlideBuilder:
         right_x, bot_top, right_w, bot_h = left, top, width, height
         hdr_tb = slide.shapes.add_textbox(Inches(right_x), Inches(bot_top), Inches(right_w), Inches(0.28))
         hp = hdr_tb.text_frame.paragraphs[0]
-        hp.text = "소비자 반응 (VOC)"
+        hp.text = "소비자 반응"
         hp.font.name = FONT_FAMILY
         hp.font.size = Pt(10.5)
         hp.font.bold = True
@@ -2693,7 +2693,14 @@ class SlideBuilder:
             btf = btb.text_frame
             btf.word_wrap = True
             bp1 = btf.paragraphs[0]
-            bp1.text = smart_truncate(str(bub.get("source") or "소비자"), 24)
+            # 채널 키('news_press' 등)가 그대로 보이지 않게 사람이 읽는 채널 이름으로
+            raw_src = str(bub.get("source") or "").strip()
+            src_label = (
+                CHANNEL_SPECS.get(normalize_channel_key(raw_src), {}).get("label")
+                or localize_system_tokens(raw_src)
+                or "소비자"
+            )
+            bp1.text = smart_truncate(src_label, 24)
             bp1.font.name = FONT_FAMILY
             bp1.font.size = Pt(9.5)
             bp1.font.bold = True

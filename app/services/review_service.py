@@ -18,6 +18,7 @@ from app.schemas.collection import (
     SourceItemSummary,
     SourceListResponse,
 )
+from app.services.plain_language import plain_slide_fields
 from app.services.text_cleanup import clean_evidence_quote
 from app.schemas.common import ReviewStatus, SectionCode, SlideReviewStatus, SummarySplitMode
 from app.schemas.review import (
@@ -278,27 +279,29 @@ class ReviewService:
     @staticmethod
     def slide_to_response(slide: SlideDraft) -> SlideDraftResponse:
         latest_comment = slide.comments[0].status if getattr(slide, "comments", None) else None
+        # 이미 만든 장표도 화면에는 쉬운 말로 보여준다 (DB 원본은 바꾸지 않음)
+        plain = plain_slide_fields(slide)
         return SlideDraftResponse(
             id=slide.id,
             project_id=slide.project_id,
             section_code=SectionCode(slide.section_code),
             slide_order=slide.slide_order,
             slide_type=slide.slide_type,
-            title=slide.title,
-            headcopy=slide.headcopy,
-            kpi_cards=[KpiCard.model_validate(k) for k in (slide.kpi_cards_json or [])],
-            bullets=[SlideBullet.model_validate(b) for b in (slide.bullets_json or [])],
-            table=SlideTable.model_validate(slide.table_json) if slide.table_json else None,
+            title=plain["title"],
+            headcopy=plain["headcopy"],
+            kpi_cards=[KpiCard.model_validate(k) for k in (plain["kpi_cards_json"] or [])],
+            bullets=[SlideBullet.model_validate(b) for b in (plain["bullets_json"] or [])],
+            table=SlideTable.model_validate(plain["table_json"]) if plain["table_json"] else None,
             visual_assets=[
                 SlideVisualAsset.model_validate(v)
-                for v in (slide.visual_assets_json or [])
+                for v in (plain["visual_assets_json"] or [])
             ],
             as_is_to_be=(
-                AsIsToBeContent.model_validate(slide.as_is_to_be_json)
+                AsIsToBeContent.model_validate(plain["as_is_to_be_json"])
                 if slide.as_is_to_be_json
                 else None
             ),
-            footnote=slide.footnote,
+            footnote=plain["footnote"],
             review_status=SlideReviewStatus(slide.review_status),
             latest_comment_status=latest_comment,
             updated_at=slide.updated_at,
