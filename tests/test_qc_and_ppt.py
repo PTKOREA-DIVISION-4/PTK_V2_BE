@@ -294,6 +294,7 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
         for noise in ["16:9", "WIDESCREEN", "FACTBOOK REPORT", "DIVISION 4"]:
             assert noise not in cover_text
         assert "총 " not in cover_text
+        assert "division 4" not in all_texts_lower(prs)
         all_texts = "\n".join(
             shape.text
             for s in prs.slides
@@ -347,3 +348,25 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
         assert pretendard_runs > 50
         assert sub_9pt_runs == 0
         assert any(url.startswith("http") for url in hyperlinks)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("PTKOREA DIVISION 4 · FACTBOOK | 캐리어", "PTKOREA | 캐리어"),
+        ("PTKOREA Division 4 Factbook", "PTKOREA"),
+        ("PTKOREA Division 4 · 알파브랜드", "PTKOREA · 알파브랜드"),
+        ("출처: 알파브랜드 공식몰", "출처: 알파브랜드 공식몰"),
+    ],
+)
+def test_internal_team_label_is_removed_from_slide_text(raw: str, expected: str) -> None:
+    from app.services.deck_sections import clean_slide_text, strip_internal_team_label
+
+    assert strip_internal_team_label(raw) == expected
+    assert clean_slide_text(raw) == expected
+
+
+def all_texts_lower(prs: Presentation) -> str:
+    return "\n".join(
+        shape.text for s in prs.slides for shape in s.shapes if getattr(shape, "has_text_frame", False)
+    ).lower()

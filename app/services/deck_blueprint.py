@@ -113,7 +113,7 @@ def build_deterministic_deck(
             ],
             table_json=None,
             bullets_json=[],
-            footnote=f"PTKOREA DIVISION 4 · FACTBOOK | {project.industry_category}",
+            footnote="PTKOREA",
         )
     )
     order += 1

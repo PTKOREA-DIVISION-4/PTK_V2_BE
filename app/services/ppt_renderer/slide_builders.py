@@ -500,7 +500,7 @@ class SlideBuilder:
 
         fn_box = slide.shapes.add_textbox(Inches(0.85), Inches(6.95), Inches(11.6), Inches(0.36))
         fp = fn_box.text_frame.paragraphs[0]
-        fp.text = clean_slide_text(draft.footnote or "PTKOREA Division 4 Factbook")[:150]
+        fp.text = clean_slide_text(draft.footnote or "PTKOREA")[:150]
         fp.font.name = FONT_FAMILY
         fp.font.size = TYPO_FOOTNOTE
         fp.font.color.rgb = COLOR_TEXT_MUTED
