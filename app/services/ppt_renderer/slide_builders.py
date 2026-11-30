@@ -245,7 +245,7 @@ class SlideBuilder:
         tf.word_wrap = True
 
         p0 = tf.paragraphs[0]
-        p0.text = f"DIVISION 4  ·  FACTBOOK REPORT  |  {project.industry_category}"
+        p0.text = project.industry_category or ""
         p0.font.name = FONT_FAMILY
         p0.font.size = TYPO_HEADCOPY
         p0.font.bold = True
@@ -275,7 +275,7 @@ class SlideBuilder:
 
         p3 = tf.add_paragraph()
         p3.space_before = Pt(12)
-        p3.text = f"조사 기간: {project.period_start} ~ {project.period_end}  |  총 {total_body_slides + 1}p"
+        p3.text = f"조사 기간: {project.period_start} ~ {project.period_end}"
         p3.font.name = FONT_FAMILY
         p3.font.size = Pt(12)
         p3.font.color.rgb = COLOR_TEXT_MUTED

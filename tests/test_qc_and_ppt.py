@@ -287,6 +287,13 @@ async def test_qc_passes_and_pptx_renders_all_standard_sections(
 
         prs = Presentation(str(out_pptx))
         assert len(prs.slides) == len(slides)
+        cover_text = "\n".join(
+            shape.text for shape in prs.slides[0].shapes if getattr(shape, "has_text_frame", False)
+        )
+        # 표지에는 주제와 무관한 고정 문구(화면 비율·팀 이름 배지·페이지 수)를 넣지 않는다.
+        for noise in ["16:9", "WIDESCREEN", "FACTBOOK REPORT", "DIVISION 4"]:
+            assert noise not in cover_text
+        assert "총 " not in cover_text
         all_texts = "\n".join(
             shape.text
             for s in prs.slides
