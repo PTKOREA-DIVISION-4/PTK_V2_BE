@@ -67,3 +67,21 @@ async def async_client(
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         yield client
+
+
+@pytest.fixture(scope="session")
+def rendered_sanitized_deck(tmp_path_factory):
+    """가명 브랜드 결정적 덱(test_slide_layout_policy._deck)을 정리 후 PPT 로 한 번만 그려 여러 테스트가 같이 쓴다."""
+    import sys
+
+    from app.services.deck_sections import sanitize_slide_draft
+    from app.services.ppt_renderer.renderer import PPTXRenderer
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_slide_layout_policy import _deck
+
+    project, deck, dl = _deck()
+    deck = [sanitize_slide_draft(s) for s in deck]
+    out = tmp_path_factory.mktemp("shared_deck") / "sanitized_deck.pptx"
+    PPTXRenderer().render(project=project, slides=deck, datalab_series=dl, output_path=out)
+    return out

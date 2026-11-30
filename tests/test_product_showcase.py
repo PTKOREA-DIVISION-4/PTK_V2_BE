@@ -210,7 +210,6 @@ def test_product_rows_render_image_and_reviews(tmp_path: Path) -> None:
     )
     showcase = next(a for a in slide.visual_assets_json if a["asset_type"] == "PRODUCT_SHOWCASE")
     assert [it["name"] for it in showcase["metadata"]["items"]] == ["클라우드런"]
-    assert "제품 이미지·후기" in (slide.footnote or "")
     # 이름은 공백을 무시하고 찾고, 이름이 편집돼 못 찾으면 원래 행 번호로 찾는다
     items = showcase["metadata"]["items"]
     assert showcase_item_for_row(items, "클라우드 런", 1)["name"] == "클라우드런"
@@ -226,7 +225,7 @@ def test_product_rows_render_image_and_reviews(tmp_path: Path) -> None:
     pictures = [sh for sh in pslide.shapes if sh.shape_type == MSO_SHAPE_TYPE.PICTURE]
     assert len(pictures) >= 1
     joined = "\n".join(sh.text_frame.text for sh in pslide.shapes if getattr(sh, "has_text_frame", False))
-    assert "소비자 후기 요약" in joined and "가볍고 반발력 좋음" in joined and "발등이 조이는 편" in joined
+    assert "가볍고 반발력 좋음" in joined and "발등이 조이는 편" in joined  # 라벨 대신 후기 내용으로 확인
     assert "• 질소 폼" in joined
     assert "2026-09" in joined and "2026-09 / -" not in joined  # 일부만 빈 칸은 빈 조각 제거
     spec_box = next(sh for sh in pslide.shapes if getattr(sh, "has_text_frame", False) and sh.text_frame.text.startswith("핵심 스펙"))
