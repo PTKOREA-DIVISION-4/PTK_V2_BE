@@ -17,6 +17,9 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+# 수집 중간 로그(항목별·경과 시간)가 늘어나 앞부분이 잘리지 않도록 넉넉히 보관한다
+MAX_JOB_LOG_LINES = 300
+
 JobCoroutineFactory = Callable[["JobContext"], Awaitable[None]]
 
 
@@ -44,7 +47,7 @@ class JobContext:
                 logs = list(job.logs_json or [])
                 timestamp = utcnow().strftime("%H:%M:%S")
                 logs.append(f"[{timestamp}] {message}")
-                job.logs_json = logs[-100:]
+                job.logs_json = logs[-MAX_JOB_LOG_LINES:]
                 await session.commit()
 
     async def update_subtask(
@@ -91,7 +94,7 @@ class JobContext:
                     logs = list(job.logs_json or [])
                     timestamp = utcnow().strftime("%H:%M:%S")
                     logs.append(f"[{timestamp}] [{subtask_key}] {log_message}")
-                    job.logs_json = logs[-100:]
+                    job.logs_json = logs[-MAX_JOB_LOG_LINES:]
 
                 await session.commit()
 
@@ -106,7 +109,7 @@ class JobContext:
                     logs = list(job.logs_json or [])
                     timestamp = utcnow().strftime("%H:%M:%S")
                     logs.append(f"[{timestamp}] {log_message}")
-                    job.logs_json = logs[-100:]
+                    job.logs_json = logs[-MAX_JOB_LOG_LINES:]
                 await session.commit()
 
 
@@ -252,7 +255,7 @@ class JobManager:
                     job.finished_at = utcnow()
                     logs = list(job.logs_json or [])
                     logs.append(f"[{utcnow().strftime('%H:%M:%S')}] 사용자 요청으로 작업이 취소되었습니다.")
-                    job.logs_json = logs[-100:]
+                    job.logs_json = logs[-MAX_JOB_LOG_LINES:]
                     await session.commit()
             return
         except Exception as exc:
@@ -264,7 +267,7 @@ class JobManager:
                     job.finished_at = utcnow()
                     logs = list(job.logs_json or [])
                     logs.append(f"[{utcnow().strftime('%H:%M:%S')}] 치명적 오류: {exc}")
-                    job.logs_json = logs[-100:]
+                    job.logs_json = logs[-MAX_JOB_LOG_LINES:]
                     await session.commit()
             return
 
