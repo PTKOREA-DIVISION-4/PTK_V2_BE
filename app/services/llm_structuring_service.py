@@ -383,8 +383,14 @@ class LlmStructuringService:
                 progress_pct=100,
                 collected_count=result.filled,
                 log_message=(
-                    f"빈칸 {result.attempted}개 재검색 → {result.filled}개 채움, "
+                    f"빈칸 {result.attempted}개 재검색(질의 {result.first_calls}+{result.retry_calls}회) → "
+                    f"{result.filled}개 채움(재질의로 {result.filled_on_retry}개), "
                     f"{result.left_blank}개는 출처를 못 찾아 '-'"
+                    + (
+                        " · 탈락: " + ", ".join(f"{k} {v}" for k, v in result.rejections.most_common())
+                        if result.rejections
+                        else ""
+                    )
                 ),
             )
         except Exception as exc:  # 재검색 실패가 장표 생성 전체를 실패로 만들지 않게
