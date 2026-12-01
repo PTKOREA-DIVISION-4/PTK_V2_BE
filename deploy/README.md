@@ -82,6 +82,13 @@ tsh ssh ubuntu@ptk-api 'docker compose -f /opt/ptk-v2/docker-compose.yml logs -f
 tsh ssh ubuntu@ptk-api 'docker compose -f /opt/ptk-v2/docker-compose.yml logs -f --tail 100 db'
 ```
 
+### 컨테이너에서 외부 HTTPS가 시간 초과될 때 (도커 네트워크 MTU)
+서버 NIC MTU보다 도커 네트워크 MTU가 크면 TLS 핸드셰이크 패킷이 버려져, 호스트에서는 되는데 컨테이너 안에서만 `ConnectTimeout`이 난다 (#91).
+`docker-compose.prod.yml`은 기본 네트워크 MTU를 `DOCKER_NETWORK_MTU`(기본 1442)로 만들고, `deploy.sh`는 기존 네트워크 MTU가 다르면 볼륨은 둔 채 네트워크를 다시 만든다. 서버 NIC MTU가 바뀌면 이 값을 맞춘다.
+```bash
+tsh ssh ubuntu@ptk-api 'ip -o link | grep -E "ens|docker|br-" ; docker network inspect ptk-v2_default --format "{{json .Options}}"'
+```
+
 ### 직전 이미지로 수동 롤백
 ```bash
 tsh ssh ubuntu@ptk-api '

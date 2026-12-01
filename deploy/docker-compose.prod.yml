@@ -46,6 +46,12 @@ services:
       db:
         condition: service_healthy
 
+networks:
+  default:
+    driver_opts:
+      # 서버 NIC MTU(1442)보다 크면 외부 TLS 핸드셰이크 패킷이 버려진다 (#91)
+      com.docker.network.driver.mtu: "${DOCKER_NETWORK_MTU:-1442}"
+
 volumes:
   mysqldata:
   storage_data:
