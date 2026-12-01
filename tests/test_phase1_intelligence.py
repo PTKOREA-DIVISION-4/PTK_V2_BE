@@ -312,7 +312,8 @@ async def test_phase1_deterministic_deck_and_synthesizer_grounding() -> None:
     assert by_type["CONSUMER_TARGET"].table_json is None
 
     press_kpis = by_type["OWN_PRESS_ANALYSIS"].kpi_cards_json or []
-    assert press_kpis  # 보도 분석 지표 카드가 채워진다 (고유 이슈 수는 아래 근거 데이터에서 확인)
+    assert press_kpis  # 보도 분석 지표 카드가 채워진다 (주요 주제·보도가 몰린 달)
+    assert press_kpis[0]["label"] == "가장 많이 다룬 주제"
     press_meta = (by_type["OWN_PRESS_ANALYSIS"].visual_assets_json[0] or {}).get("metadata") or {}
     assert "reading_guide" in press_meta
 
@@ -327,6 +328,8 @@ async def test_phase1_deterministic_deck_and_synthesizer_grounding() -> None:
         sns_posts=sns_posts,
     )
     assert ctx["sns_anomalies"]["instagram"]["paid_ad_post_count"] == 1
-    assert ctx["press_clustering"]["unique_issue_count"] == 1
+    # LLM 에는 보도 주제·시기 분포만 넘긴다 (중복·고유 이슈 같은 수집 품질 지표는 장표 내용이 아님)
+    assert ctx["press_overview"]["topics"][0]["value"] == 1
+    assert "press_clustering" not in ctx
     assert ctx["macro_own_decoupling"]["is_decoupled"] is True
     assert "#언박싱" in [t["tag"] for t in ctx["hashtag_3way"]["behavior_trend_tags"]]

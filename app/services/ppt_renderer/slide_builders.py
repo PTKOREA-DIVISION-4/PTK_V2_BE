@@ -1524,7 +1524,7 @@ class SlideBuilder:
                 etf.vertical_anchor = MSO_ANCHOR.MIDDLE
                 ep = etf.paragraphs[0]
                 ep.alignment = PP_ALIGN.CENTER
-                ep.text = "수집 표본 내 해당 발화 없음"
+                ep.text = "-"
                 ep.font.name = FONT_FAMILY
                 ep.font.size = TYPO_BODY
                 ep.font.color.rgb = COLOR_TEXT_MUTED
@@ -1990,7 +1990,7 @@ class SlideBuilder:
             tf.word_wrap = True
             if not tags:
                 p0 = tf.paragraphs[0]
-                p0.text = "수집 표본 내 해당 해시태그 부족"
+                p0.text = "-"
                 p0.font.name = FONT_FAMILY
                 p0.font.size = TYPO_BODY
                 p0.font.color.rgb = COLOR_TEXT_MUTED
@@ -2008,7 +2008,7 @@ class SlideBuilder:
                     p.font.color.rgb = accent if t_idx == 0 else COLOR_TEXT_MAIN
 
         align_pct = float(hashtag_3way.get("owned_format_alignment_pct") or 0.0)
-        diag = str(hashtag_3way.get("format_gap_diagnosis") or "행동 트렌드 대비 자사 포맷 점검 필요")
+        diag = str(hashtag_3way.get("format_gap_diagnosis") or "소비자 행동 트렌드와 자사 콘텐츠 포맷 비교")
         banner = slide.shapes.add_shape(
             MSO_SHAPE.ROUNDED_RECTANGLE,
             Inches(0.55),

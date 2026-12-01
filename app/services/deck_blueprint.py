@@ -165,7 +165,7 @@ def build_deterministic_deck(
             {
                 "label": "소비자 긍정 VOC 비중",
                 "value": f"{(pos_c / len(labeled_consumer)) * 100:.0f}%",
-                "delta": f"표본 {len(labeled_consumer)}건",
+                "delta": "긍정·부정 발화 기준",
                 "basis": "커뮤니티·블로그",
             }
         )
@@ -188,7 +188,7 @@ def build_deterministic_deck(
             table_json={
                 "headers": ["핵심 영역", "주요 현황 및 인사이트"],
                 "rows": [
-                    ["1. 자사", _sec_one_liner(SectionCode.OWN.value, f"{project.brand_name} {project.product_name} 검색·SNS 반응 점검")],
+                    ["1. 자사", _sec_one_liner(SectionCode.OWN.value, f"{project.brand_name} {project.product_name} 검색·SNS 반응 현황")],
                     ["2. 시장", _sec_one_liner(SectionCode.MARKET.value, f"{project.industry_category} 수요 흐름 및 유통 환경 변화")],
                     ["3. 경쟁", _sec_one_liner(SectionCode.COMPETITOR.value, f"주요 경쟁사({comp_names[:24]}) 대비 차별점 비교")],
                     ["4. 소비자", _sec_one_liner(SectionCode.CONSUMER.value, "실사용자 핵심 구매 기준(KBF) 및 이탈 요인 파악")],
@@ -204,13 +204,6 @@ def build_deterministic_deck(
                 },
                 {
                     "claim": "검색 데이터·SNS 고반응 포맷·소비자 VOC 교차 검증을 통한 실효성 높은 캠페인 방향 제언",
-                    "evidence_quote": None,
-                    "source_name": None,
-                    "source_url": None,
-                    "fact_id": None,
-                },
-                {
-                    "claim": "확인 가능한 정량 수치와 미확보 영역을 명확히 분리하여 제안 전략의 근거 신뢰성 확보",
                     "evidence_quote": None,
                     "source_name": None,
                     "source_url": None,

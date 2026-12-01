@@ -338,15 +338,13 @@ def build_consumer_sentiment_chart(
             neg = int(b.get("negative") or 0)
             total = pos + neu + neg
             if total > 0:
-                label = f"{str(b.get('brand') or '-')[:12]} (n={total})"
-                if total < 5:
-                    label += "\n표본 부족"
+                label = str(b.get("brand") or "-")[:12]
                 rows.append((label, pos, neu, neg))
     if not rows:
         total_single = int(positive) + int(neutral) + int(negative)
         if total_single <= 0:
             return None
-        rows = [("전체 표본", int(positive), int(neutral), int(negative))]
+        rows = [("전체", int(positive), int(neutral), int(negative))]
 
     labels = [r[0] for r in rows]
     pos_pcts: list[float] = []
@@ -427,7 +425,7 @@ def build_consumer_sentiment_chart(
                 fontweight="bold",
                 color="#111111",
             )
-        ax_ch.set_title("채널별 수집 건수", fontsize=9.5, fontweight="bold", color="#111111", loc="left", pad=6)
+        ax_ch.set_title("채널별 소비자 발화 수", fontsize=9.5, fontweight="bold", color="#111111", loc="left", pad=6)
         for side in ("top", "right"):
             ax_ch.spines[side].set_visible(False)
         ax_ch.spines["left"].set_color("#D4D4D4")

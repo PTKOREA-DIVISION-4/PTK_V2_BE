@@ -11,7 +11,11 @@ from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.localization import (
+    channel_label,
+    classify_web_url,
     is_empty_kpi_value,
+    refine_channel,
+    site_name,
     localize_system_tokens,
     normalize_percentage_precision,
     trim_to_complete_phrase,
@@ -777,7 +781,7 @@ def build_own_section_slides(
             section_code=SectionCode.OWN.value,
             order=order,
             part_title="PART 1 · 1. 자사 분석 (제품·채널)",
-            subtitle=f"{project.brand_name} '{project.product_name}'의 검색 모멘텀·제품 포트폴리오·SNS 반응·언론 보도 전수 점검",
+            subtitle=f"{project.brand_name} '{project.product_name}'의 검색 모멘텀·제품 포트폴리오·SNS 반응·언론 보도 정리",
             slide_topics=[
                 "1-1~1-3: 기업·제품의 시장 내 위치, 신제품 차별점 및 가격·할인 구조",
                 "1-4~1-6: 공식 채널 규모, 인스타그램·유튜브 TOP 5 콘텐츠",
@@ -861,7 +865,7 @@ def build_own_section_slides(
                     {
                         "asset_type": "PRICE_DISCOUNT_BAR",
                         "title": f"{project.brand_name} 주요 라인업 정가 vs 할인가 비교 (만원)",
-                        "caption": "수집 원문 및 공식 판매처 기준 가격 분포",
+                        "caption": "공식 판매처·리서치 기준 가격 분포",
                         "metadata": {"unit": "만원", "items": []},
                     }
                 ],
@@ -918,7 +922,7 @@ def build_own_section_slides(
                 else None
             ),
             bullets_json=facts_to_bullets(own_facts, fallback_claim="등록 SNS 채널 URL 기준 공식 계정 규모 점검"),
-            footnote="출처: ScrapeCreators 공식 SNS 프로필·게시물 수집 결과",
+            footnote="출처: 공식 SNS 프로필·게시물 (ScrapeCreators)",
         )
     )
     order += 1
@@ -933,7 +937,7 @@ def build_own_section_slides(
         ig_cards[0]["metadata"]["anomaly"] = ig_anomaly
     ig_bullets = _sns_bullets_for_posts(
         ig_posts,
-        empty_claim="기간 내 자사 인스타그램 게시물 미수집 (계정 URL 및 수집 기간 점검 필요)",
+        empty_claim="자사 공식 채널 규모는 1-4 채널 현황에서 확인",
         platform_label="INSTAGRAM",
     )
     if ig_anomaly["total_views"] > 0 and len(ig_bullets) < 3:
@@ -976,7 +980,7 @@ def build_own_section_slides(
         yt_cards[0]["metadata"]["anomaly"] = yt_anomaly
     yt_bullets = _sns_bullets_for_posts(
         yt_posts,
-        empty_claim="기간 내 자사 유튜브 영상 미수집 (채널 URL 및 수집 기간 점검 필요)",
+        empty_claim="자사 공식 채널 규모는 1-4 채널 현황에서 확인",
         platform_label="YOUTUBE",
     )
     if yt_anomaly["total_views"] > 0 and len(yt_bullets) < 3:
@@ -1025,7 +1029,7 @@ def build_own_section_slides(
             headcopy=(
                 f"{project.brand_name} '{project.product_name}' 크리에이터 협업 {len(collab_sns)}건의 반응 성과와 고성과 포맷"
                 if collab_sns
-                else f"조사 기간 내 {project.brand_name} 크리에이터 협업 콘텐츠 탐지 건 없음"
+                else f"{project.brand_name} 크리에이터 협업·대표 캠페인"
             ),
             table_json=None,
             visual_assets_json=collab_cards,
@@ -1036,34 +1040,59 @@ def build_own_section_slides(
     order += 1
 
     # 1-8. 자사 언론 보도(News/PR) 추이
-    # 자사 장표라 '브랜드' 열은 모두 자사 → 뺀다.
-    press_rows = [
-        [r[0], r[2], r[3], _format_publisher_or_host(r[4])] for r in press_summary["sample_rows"][:6]
-    ]
+    # 자사 장표라 '브랜드' 열은 모두 자사 → 자사 기사만 싣고 브랜드 열은 뺀다.
+    own_press_rows = [r for r in press_summary["sample_rows"] if r[1] in {project.brand_name, "-"}]
+    press_rows = [[r[0], r[2], r[3], _format_publisher_or_host(r[4])] for r in own_press_rows[:6]]
     monthly_items = press_summary["monthly_items"]
-    press_kpis = (
-        [
-            {"label": "고유 이슈(클러스터)", "value": f"{press_summary['unique_issue_count']}건", "delta": f"총 {press_summary['total_articles']}건 중 보도자료 {press_summary['pr_release_ratio_pct']:.1f}%", "basis": "유사 제목 클러스터링"},
-        ]
-        if press_summary["total_articles"] > 0
-        else []
-    )
-    topic_caption = " · ".join(f"{t['label']} {t['value']}건" for t in press_summary["topic_items"][:3])
-    press_guide = "제목·본문 유사도 기반 동일 보도자료 동시 송출 건을 1개 고유 이슈로 묶어 단순 기사 합산 착시 제거"
+    topic_items = press_summary["topic_items"]
+    total_press = press_summary["total_articles"]
+    # '일반 보도' 는 주제가 아니므로 대표 주제로 쓰지 않는다
+    top_topic = next((t for t in topic_items if t["label"] != "일반 보도" and t["value"] > 0), None)
+    peak_month = max(monthly_items, key=lambda m: m["value"]) if monthly_items else None
+    # 지표 카드는 브랜드 보도 내용(무슨 이야기가 많았나·언제 몰렸나)만 담는다
+    press_kpis: list[dict[str, Any]] = []
+    if top_topic and total_press > 0:
+        press_kpis.append(
+            {
+                "label": "가장 많이 다룬 주제",
+                "value": str(top_topic["label"]),
+                "delta": f"보도 중 {top_topic['value'] / total_press * 100:.1f}%",
+                "basis": "국내 언론 보도",
+            }
+        )
+    if peak_month and peak_month["value"] > 0:
+        y, m = str(peak_month["label"]).split("-")
+        press_kpis.append(
+            {
+                "label": "보도가 몰린 달",
+                "value": f"{y}년 {int(m)}월",
+                "delta": f"{peak_month['value']}건",
+                "basis": "국내 언론 보도",
+            }
+        )
+    topic_caption = " · ".join(f"{t['label']} {t['value']}건" for t in topic_items[:3])
+    press_guide = "막대 = 월별 보도 기사 수, 표 = 최근 주요 보도"
     if monthly_items:
         press_visuals = _attach_reading_guide(
             [
                 {
                     "asset_type": "PRESS_MONTHLY_BAR",
                     "title": f"{project.brand_name} 월별 언론 보도량 추이 (건)",
-                    "caption": f"주요 주제: {topic_caption}" if topic_caption else f"수집 {press_summary['total_articles']}건",
-                    "metadata": {"unit": "건", "items": monthly_items, "press_clustering": press_summary},
+                    "caption": f"주요 주제: {topic_caption}" if topic_caption else "",
+                    "metadata": {"unit": "건", "items": monthly_items},
                 }
             ],
             press_guide,
         )
     else:
         press_visuals = _attach_reading_guide([], press_guide)
+
+    if top_topic and peak_month:
+        press_headcopy = f"{project.brand_name} 보도는 '{top_topic['label']}' 중심, {int(str(peak_month['label']).split('-')[1])}월에 보도 집중"
+    elif top_topic:
+        press_headcopy = f"{project.brand_name} 보도는 '{top_topic['label']}' 주제가 가장 많음"
+    else:
+        press_headcopy = f"조사 기간({project.period_start}~{project.period_end}) {project.brand_name} 국내 언론 보도 동향"
 
     slides.append(
         SlideDraft(
@@ -1072,12 +1101,7 @@ def build_own_section_slides(
             slide_order=order,
             slide_type="OWN_PRESS_ANALYSIS",
             title="1-8. 자사 분석 — 언론 보도(News/PR) 월별 추이 및 핵심 보도 논조",
-            headcopy=(
-                f"{project.brand_name} 관련 보도 {press_summary['total_articles']}건(고유 이슈 {press_summary['unique_issue_count']}건) 기준 "
-                "시기별 PR 스파이크와 보도자료 비중 분석"
-                if press_summary["total_articles"] > 0
-                else f"조사 기간({project.period_start}~{project.period_end}) 내 {project.brand_name} 국내 언론 보도 동향 점검"
-            ),
+            headcopy=press_headcopy,
             kpi_cards_json=press_kpis,
             table_json=(
                 {"headers": ["보도일", "주제 분류", "기사 제목", "매체"], "rows": press_rows}
@@ -1086,7 +1110,7 @@ def build_own_section_slides(
             ),
             visual_assets_json=press_visuals,
             bullets_json=facts_to_bullets(own_facts, fallback_claim="언론 보도 집중 시기와 핵심 브랜드 PR 메시지 요약"),
-            footnote="출처: 국내 뉴스 검색 수집 결과 및 보도 건수 집계",
+            footnote="출처: 국내 주요 언론 보도 기사",
         )
     )
     order += 1
@@ -1382,7 +1406,7 @@ def build_competitor_section_slides(
                     ],
                 },
                 bullets_json=facts_to_bullets(c_facts, fallback_claim=f"{comp.brand_name} {comp.product_name}의 핵심 강점·약점 및 마케팅 전술 요약"),
-                footnote=f"출처: Perplexity {comp.brand_name} 1:1 딥리서치·데이터랩·SNS·뉴스 수집 결과",
+                footnote=f"출처: Perplexity {comp.brand_name} 1:1 딥리서치·데이터랩·SNS·언론 보도",
             )
         )
         order += 1
@@ -1399,7 +1423,7 @@ def build_competitor_section_slides(
             kpi_cards_json=[],
             bullets_json=_sns_bullets_for_posts(
                 comp_sns,
-                empty_claim="등록된 경쟁사 SNS 계정 미수집 또는 기간 내 게시물 없음",
+                empty_claim="경쟁 브랜드 관심도 비교는 3-1 검색 점유율에서 확인",
                 platform_label="ScrapeCreators",
             ),
             visual_assets_json=_sns_cards_for_posts(comp_sns, asset_by_id),
@@ -1423,7 +1447,7 @@ def build_competitor_section_slides(
             slide_order=order,
             slide_type="COMPETITOR_PRESS",
             title="3-5. 경쟁사 분석 — 자사·경쟁사 언론 보도(News/PR) 비교",
-            headcopy=f"국내 뉴스 수집 결과 기준 {project.brand_name} vs 경쟁 브랜드 보도 비중과 핵심 PR 이슈 대조",
+            headcopy=f"{project.brand_name} vs 경쟁 브랜드 언론 보도 비중과 핵심 PR 이슈 대조",
             table_json=(
                 {"headers": ["브랜드", "주제 분류", "대표 보도 헤드라인", "매체"], "rows": headline_rows}
                 if headline_rows
@@ -1434,7 +1458,7 @@ def build_competitor_section_slides(
                     {
                         "asset_type": "PRESS_BRAND_TOPIC_STACKED",
                         "title": "브랜드별 언론 보도량 · 주제 구성 (건)",
-                        "caption": f"총 {press_summary['total_articles']}건 보도 원문 브랜드·주제 매칭 결과",
+                        "caption": "브랜드별 언론 보도 주제 구성",
                         "metadata": {
                             "unit": "건",
                             "items": press_summary["brand_items"],
@@ -1447,7 +1471,7 @@ def build_competitor_section_slides(
                 else []
             ),
             bullets_json=facts_to_bullets(comp_facts, fallback_claim="브랜드별 홍보(PR) 주력 주제 및 언론 노출 격차 분석"),
-            footnote="출처: Apify 국내 뉴스 수집 및 브랜드별 보도 정량 집계",
+            footnote="출처: 국내 주요 언론 보도 기사",
         )
     )
     order += 1
@@ -1477,7 +1501,7 @@ def build_competitor_section_slides(
                 cell["evidence"] = [
                     {
                         "title": smart_truncate(clean_slide_text(m.title or m.evidence_quote), 80),
-                        "channel": m.channel,
+                        "channel": channel_label(m.channel),
                         "source_url": m.source_url,
                     }
                     for m in matched[:3]
@@ -1500,17 +1524,17 @@ def build_competitor_section_slides(
                     {
                         "asset_type": "MARKETING_HEATMAP",
                         "title": "마케팅 활동 6분류 × 브랜드 실행 강도 (1~5점)",
-                        "caption": "수집된 리서치·SNS·커뮤니티·뉴스 근거 빈도 및 합성 평가 기준",
+                        "caption": "브랜드별 마케팅 활동 강도 (1~5점, 칸별 근거는 웹 장표에서 확인)",
                         "metadata": {"brands": comp_cols, "rows": heatmap_rows},
                     }
                 ],
-                "1~5점 강도는 수집 근거 빈도 기반이며 칸별 근거 원문은 웹 장표에서 확인",
+                "1~5점 = 브랜드별 활동 강도, 칸별 근거 원문은 웹 장표에서 확인",
             ),
             bullets_json=_with_bridge_bullet(
                 facts_to_bullets(comp_facts, fallback_claim="6분류 활동 축별 자사 공백 및 경쟁사 강점 영역"),
                 "COMPETITOR_MARKETING_6",
             ),
-            footnote="출처: Perplexity 마케팅 활동 리서치 및 SNS·커뮤니티·뉴스 수집 데이터",
+            footnote="출처: Perplexity 마케팅 활동 리서치 및 SNS·커뮤니티·언론 보도",
         )
     )
     order += 1
@@ -1542,7 +1566,7 @@ def build_competitor_section_slides(
     ]
     comp_voc_bubbles = [
         {
-            "source": s.channel or "수집 원문",
+            "source": channel_label(s.channel) if s.channel else "소비자 반응",
             "quote": smart_truncate(clean_slide_text(s.evidence_quote or s.title), 68),
             "tone": "positive" if s.sentiment == "POSITIVE" else "neutral",
         }
@@ -1573,7 +1597,7 @@ def build_competitor_section_slides(
             table_json=None,
             visual_assets_json=[comp_case_asset],
             bullets_json=facts_to_bullets(comp_facts[1:] or comp_facts, fallback_claim="경쟁사 주요 마케팅 실행 사례별 성과 포인트 분석"),
-            footnote="출처: Perplexity 마케팅 전술 리서치 및 SNS·언론 수집 원문",
+            footnote="출처: Perplexity 마케팅 전술 리서치 및 SNS·언론 보도",
         )
     )
     order += 1
@@ -1607,7 +1631,7 @@ def build_consumer_section_slides(
             section_code=SectionCode.CONSUMER.value,
             order=order,
             part_title="PART 4 · 4. 소비자 분석 및 트렌드 (소비자 반응·참고 사례)",
-            subtitle=f"실수집 VOC {len(consumer_sources)}건 기반 구매 요인(KBF)·브랜드별 인식·소셜 트렌드 및 유사 산업 벤치마크",
+            subtitle="구매 요인(KBF)·브랜드별 인식·소셜 트렌드 및 유사 산업 벤치마크",
             slide_topics=[
                 "4-1~4-3: 타깃 페르소나, VOC 감성·채널 비중 및 실발화 원문 대조",
                 "4-4~4-5: 자사·경쟁 인식 비교 및 소셜·콘텐츠 소비 트렌드",
@@ -1635,14 +1659,14 @@ def build_consumer_section_slides(
             # 장면별 득·실 카드는 LLM 이 실제 근거로 채운 경우에만 그린다 (고정 일반론 금지).
             table_json=None,
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="사용 상황별 제약 조건 및 기능의 얻는 것과 잃는 것 차이"),
-            footnote="출처: Perplexity 소비자 타깃 리서치 및 수집 커뮤니티 VOC 종합",
+            footnote="출처: Perplexity 소비자 타깃 리서치 및 커뮤니티 소비자 게시글",
         )
     )
     order += 1
 
     # 4-2. VOC 감성 & 출처 분포
     channel_items = [
-        {"label": localize_system_tokens(ch) or "기타", "value": cnt, "share_pct": round((cnt / max(1, len(consumer_sources))) * 100, 1)}
+        {"label": channel_label(ch), "value": cnt, "share_pct": round((cnt / max(1, len(consumer_sources))) * 100, 1)}
         for ch, cnt in channel_counts.most_common(6)
     ]
 
@@ -1653,19 +1677,23 @@ def build_consumer_section_slides(
             slide_order=order,
             slide_type="CONSUMER_VOC",
             title="4-2. 소비자 분석 — 커뮤니티·블로그·카페 VOC 감성 및 출처 분포",
-            headcopy=f"실수집 VOC {len(consumer_sources)}건 기준 긍정({pos_cnt}건)·아쉬움/고민({neg_cnt}건)·중립({neu_cnt}건) 분포와 채널 비중",
+            headcopy=(
+                f"{project.product_name} 소비자 반응 중 긍정 {pos_cnt / max(1, len(consumer_sources)) * 100:.1f}%, 아쉬움·고민 {neg_cnt / max(1, len(consumer_sources)) * 100:.1f}%"
+                if consumer_sources
+                else f"{project.product_name} 소비자 반응 긍정·아쉬움 분포와 채널 비중"
+            ),
             kpi_cards_json=[],
             table_json=None,
             visual_assets_json=[
                 {
                     "asset_type": "CONSUMER_KBF_CHART",
-                    "title": "수집 VOC 감성 분포 및 채널별 수집 건수",
+                    "title": "소비자 반응 긍정·부정 분포 및 채널별 비중",
                     "metadata": {"positive": pos_cnt, "negative": neg_cnt, "neutral": neu_cnt, "channels": channel_items},
-                    "caption": f"수집 원문 {len(consumer_sources)}건 감성 분류 (부정 {neg_strict} + 복합우려 {mixed_cnt})",
+                    "caption": "블로그·카페·커뮤니티 소비자 발화의 긍정·아쉬움·중립 비중",
                 }
             ],
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="채널별 VOC 집중 주제 및 감성 분포 해석"),
-            footnote="출처: 네이버 블로그·카페·더쿠·디시인사이드·에펨코리아·클리앙 실수집 원문",
+            footnote="출처: 네이버 블로그·카페·더쿠·디시인사이드·에펨코리아·클리앙 소비자 게시글",
         )
     )
     order += 1
@@ -1681,8 +1709,8 @@ def build_consumer_section_slides(
     for i in range(max(len(pos_quotes), len(neg_quotes), 1)):
         pq = smart_truncate(pos_quotes[i].evidence_quote or pos_quotes[i].title, 110) if i < len(pos_quotes) else ""
         nq = smart_truncate(neg_quotes[i].evidence_quote or neg_quotes[i].title, 110) if i < len(neg_quotes) else ""
-        p_cell = f"[{pos_quotes[i].channel}] {pq}" if pq else ""
-        n_cell = f"[{neg_quotes[i].channel}] {nq}" if nq else ""
+        p_cell = f"[{channel_label(pos_quotes[i].channel)}] {pq}" if pq else ""
+        n_cell = f"[{channel_label(neg_quotes[i].channel)}] {nq}" if nq else ""
         if p_cell or n_cell:
             voice_rows.append([p_cell, n_cell])
         if i < len(pos_quotes):
@@ -1690,7 +1718,7 @@ def build_consumer_section_slides(
             voc_evidence_items.append(
                 {
                     "sentiment": "POSITIVE",
-                    "channel": ps.channel,
+                    "channel": channel_label(ps.channel),
                     "title": clean_slide_text(ps.title)[:100],
                     "quote": pq,
                     "full_content": clean_slide_text(ps.evidence_quote or ps.content or ps.title)[:360],
@@ -1703,7 +1731,7 @@ def build_consumer_section_slides(
             voc_evidence_items.append(
                 {
                     "sentiment": "NEGATIVE",
-                    "channel": ns.channel,
+                    "channel": channel_label(ns.channel),
                     "title": clean_slide_text(ns.title)[:100],
                     "quote": nq,
                     "full_content": clean_slide_text(ns.evidence_quote or ns.content or ns.title)[:360],
@@ -1737,7 +1765,7 @@ def build_consumer_section_slides(
                 else []
             ),
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="실사용 후기 내 반복 등장 키워드 및 원문 신뢰 요인"),
-            footnote="출처: Apify 수집 커뮤니티·블로그·카페 원문 및 하이라이트 추출 문장",
+            footnote="출처: 커뮤니티·블로그·카페 소비자 게시글 원문",
         )
     )
     order += 1
@@ -1793,7 +1821,7 @@ def build_consumer_section_slides(
                     {
                         "asset_type": "SENTIMENT_STACKED_BAR",
                         "title": "브랜드별 VOC 감성 비율 (100% 누적 비교)",
-                        "caption": "수집 원문 기준 브랜드별 긍정·중립·부정 발화 비중 (n=브랜드별 표본 수, 5건 미만은 표본 부족)",
+                        "caption": "브랜드별 소비자 발화의 긍정·중립·부정 비중",
                         "metadata": {"brands": brand_sentiment_rows},
                     }
                 ]
@@ -1904,7 +1932,7 @@ def build_section5_slides(
             section_code=SectionCode.SUMMARY_CONCLUSION.value,
             order=order,
             part_title="PART 5 · 5. 종합 요약 및 전략 제언 (요약·부록)",
-            subtitle="1~4장 실증 팩트 종합 요약·AS-IS→TO-BE 전략 과제·데이터 공백 투명 공개 및 전체 검증 출처 인덱스",
+            subtitle="1~4장 핵심 사실 종합 요약·AS-IS→TO-BE 전략 과제 및 출처 목록",
             slide_topics=[
                 "5-1~5-2(또는 5-4): 3C+C 핵심 현황 요약",
                 "AS-IS → TO-BE 전략 방향 및 액션 플랜 도출",
@@ -2062,25 +2090,41 @@ def build_section5_slides(
             if idx < len(bucket):
                 ordered_pool.append(bucket[idx])
     # 고유 URL 을 모두 싣는다. 한 장에 다 들어가지 않으면 저장 직전에 이어지는 장으로 나눈다 (slide_pagination).
+    used_titles: set[str] = set()
     for src in ordered_pool:
         candidates = [src.source_url]
         meta = src.metadata_json if isinstance(src.metadata_json, dict) else {}
         candidates += [str(c) for c in (meta.get("citations") or []) if c]
+        citation_titles = meta.get("citation_titles") if isinstance(meta.get("citation_titles"), dict) else {}
+        is_research = src.provider == "PERPLEXITY" or bool(meta.get("citations"))
         for url in candidates:
             url = (url or "").strip()
             if not url.startswith("http") or url in picked_urls:
                 continue
             picked_urls.add(url)
+            if is_research:
+                # 리서치 한 건의 인용 URL 들이 같은 자료명으로 반복되지 않게, 행마다 그 페이지의 제목(없으면 사이트 이름)을 쓴다
+                ref_title = clean_slide_text(str(citation_titles.get(url) or "")) or site_name(url)
+                ref_channel = channel_label(classify_web_url(url))
+            else:
+                ref_title = clean_slide_text(src.title) or site_name(url)
+                ref_channel = channel_label(refine_channel(src.channel, url))
+            if ref_title in used_titles:
+                # 같은 사이트 이름이 반복되면 주소의 첫 경로(블로그 아이디·기사 분류 등)를 붙여 구분한다
+                first_seg = next((seg for seg in urlparse(url).path.split("/") if seg), "")
+                if first_seg and len(first_seg) <= 24:
+                    ref_title = f"{ref_title} · {first_seg}"
+            used_titles.add(ref_title)
             app_rows.append(
                 [
                     localize_system_tokens(src.section_code),
-                    localize_system_tokens(src.channel),
-                    smart_truncate(src.title, 36),
+                    ref_channel,
+                    smart_truncate(ref_title, 36),
                     url,
                 ]
             )
     if not app_rows:
-        app_rows.append(["전체", "다중 API", "수집 출처 URL 기록", "상세 URL 원문 풀 참조"])
+        app_rows.append(["전체", "-", "-", "-"])
 
     result.append(
         sanitize_slide_draft(
@@ -2090,21 +2134,21 @@ def build_section5_slides(
                 slide_order=order,
                 slide_type="APPENDIX_SOURCES",
                 title="부록 1. 주요 출처 및 검증 URL 목록",
-                headcopy=f"수집 원문 및 인용 근거에서 확인된 총 {len(all_unique_urls)}건의 고유 출처 URL을 섹션·채널별로 연결함",
+                headcopy=f"본문 근거 출처 {len(all_unique_urls)}건을 섹션·채널별 바로가기 링크로 정리",
                 table_json={
                     "headers": ["섹션", "채널", "자료명", "출처 URL"],
                     "rows": app_rows,
                 },
                 bullets_json=[
                     {
-                        "claim": f"전체 수집 원문 {len(sources)}건 중 검증된 고유 출처 URL {len(all_unique_urls)}건을 부록으로 정리함",
+                        "claim": "각 행의 출처 URL 을 누르면 원문으로 이동",
                         "evidence_quote": None,
                         "source_name": "출처 검증 인덱스",
                         "source_url": next(iter(picked_urls), None),
                         "fact_id": None,
                     }
                 ],
-                footnote="출처: 수집 원문 풀 전체 URL 및 리서치 인용 출처 인덱스",
+                footnote="출처: 본문 근거 원문 및 리서치 인용 페이지",
             )
         )
     )
