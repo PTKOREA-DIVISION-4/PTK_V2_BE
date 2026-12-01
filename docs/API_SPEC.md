@@ -270,11 +270,12 @@
     - `counts_24h` / `counts_7d`: 상태별 작업 수
     - `running[]`: 진행 중 작업 (`project_name`, `job_label`, `progress_pct`, `elapsed_seconds`, `last_log`, `stalled` = 10분 넘게 갱신 없음)
     - `recent_failures[]`: 최근 7일 `FAILED`·`PARTIAL_SUCCESS` 최대 20건 (`error_message`, `failed_subtasks[]`(`key`·`label`·`error_message`), `finished_at`, `duration_seconds`)
-    - `sources_7d[]`: 출처(서브태스크)별 `total`·`failed`·`last_error`·`last_failed_at`, 실패 많은 순
+    - `daily_14d[]`: KST 날짜별 끝난 작업 수 (`date`, `COMPLETED`, `PARTIAL_SUCCESS`, `FAILED`, `CANCELLED`)
     - `avg_duration_seconds_7d`: 작업 종류별 평균 소요 시간(완료 작업만)
-  - `costs`: `today`·`month`(`cost_krw`·`calls`·`unknown_calls`), `by_provider_month[]`, `top_projects_month[]`(상위 10), `daily_14d[]`(`date`·`cost_krw`)
+  - `costs`: `today`·`month`(`cost_krw`·`calls`·`unknown_calls`), `by_provider_month[]`, `top_projects_month[]`(상위 10), `daily_14d[]`(`date`·`cost_krw`·`by_provider`{제공사: 원화}), `provider_labels`(제공사 키 → 표시 이름)
 
 #### 2) 외부 API 연결 점검
 - `GET /api/v1/admin/monitor/connectivity`
   - 컨테이너 안에서 각 제공사 기본 주소로 인증 없이 접속해 본다(최대 10초). HTTP 응답이 오면(401·404 포함) `ok: true`.
   - `results[]`: `key`, `label`, `url`, `ok`, `status_code`, `latency_ms`, `error`(예: `연결 시간 초과(10초)`)
+  - `history[]`: 최근 점검 최대 60회 (`checked_at`, `latency_ms`{key: ms, 실패면 `null`}). 서버 메모리에만 있어 재배포하면 비워진다.

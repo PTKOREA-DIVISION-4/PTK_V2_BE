@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections import deque
 import shutil
 import time
 from datetime import datetime, timedelta
@@ -36,6 +37,8 @@ JOB_TYPE_LABELS = {
     "EXPORT": "PPTX 내보내기",
 }
 CONNECTIVITY_TIMEOUT_SECONDS = 10.0
+# 최근 점검 결과를 프로세스 메모리에 남겨 응답 시간 추이를 그린다 (재배포하면 비워진다)
+CONNECTIVITY_HISTORY: deque[dict[str, Any]] = deque(maxlen=60)
 
 
 def _kst_day_start_utc(now_utc: datetime) -> datetime:
@@ -123,7 +126,10 @@ async def job_status(session: AsyncSession, now: datetime) -> dict[str, Any]:
             await session.execute(
                 select(AsyncJob, Project.name)
                 .join(Project, Project.id == AsyncJob.project_id)
-                .where((AsyncJob.created_at >= since_7d) | AsyncJob.status.in_(["PENDING", "RUNNING"]))
+                .where(
+                    (AsyncJob.created_at >= _kst_day_start_utc(now) - timedelta(days=13))
+                    | AsyncJob.status.in_(["PENDING", "RUNNING"])
+                )
                 .order_by(AsyncJob.created_at.desc())
             )
         ).all()
@@ -141,9 +147,18 @@ async def job_status(session: AsyncSession, now: datetime) -> dict[str, Any]:
     durations: dict[str, list[float]] = {}
     running: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
-    sources: dict[str, dict[str, Any]] = {}
+    day_start = _kst_day_start_utc(now)
+    daily_jobs: dict[str, dict[str, int]] = {
+        (day_start - timedelta(days=13 - i) + KST).strftime("%Y-%m-%d"): {
+            "COMPLETED": 0, "PARTIAL_SUCCESS": 0, "FAILED": 0, "CANCELLED": 0
+        }
+        for i in range(14)
+    }
 
     for job, project_name in jobs:
+        day = daily_jobs.get((job.created_at + KST).strftime("%Y-%m-%d"))
+        if day is not None and job.status in day:
+            day[job.status] += 1
         if job.created_at >= since_7d:
             counts_7d[job.status] = counts_7d.get(job.status, 0) + 1
             if job.created_at >= since_24h:
@@ -186,25 +201,13 @@ async def job_status(session: AsyncSession, now: datetime) -> dict[str, Any]:
                     "duration_seconds": dur,
                 }
             )
-        for s in subtasks.get(job.id, []):
-            b = sources.setdefault(
-                s.subtask_key,
-                {"subtask_key": s.subtask_key, "label": s.label, "total": 0, "failed": 0,
-                 "last_error": None, "last_failed_at": None},
-            )
-            b["total"] += 1
-            if s.status == "FAILED":
-                b["failed"] += 1
-                if b["last_failed_at"] is None or s.updated_at > b["last_failed_at"]:
-                    b["last_failed_at"] = s.updated_at
-                    b["last_error"] = s.error_message
 
     return {
         "counts_24h": counts_24h,
         "counts_7d": counts_7d,
         "running": running,
         "recent_failures": failures,
-        "sources_7d": sorted(sources.values(), key=lambda b: (-b["failed"], b["subtask_key"])),
+        "daily_14d": [{"date": d, **v} for d, v in daily_jobs.items()],
         "avg_duration_seconds_7d": {
             k: round(sum(v) / len(v), 1) for k, v in durations.items() if v
         },
@@ -249,10 +252,13 @@ async def cost_status(session: AsyncSession, now: datetime) -> dict[str, Any]:
     daily: dict[str, float] = {
         (since_14d + KST + timedelta(days=i)).strftime("%Y-%m-%d"): 0.0 for i in range(14)
     }
+    daily_by_provider: dict[str, dict[str, float]] = {d: {} for d in daily}
     for created_at, provider, project_id, krw, usd in rows:
         day_key = (created_at + KST).strftime("%Y-%m-%d")
         if day_key in daily and krw is not None:
             daily[day_key] += krw
+            bucket = daily_by_provider[day_key]
+            bucket[provider] = bucket.get(provider, 0.0) + krw
         if created_at >= day_start:
             _add_cost(today, krw, usd)
         if created_at >= month_start:
@@ -271,7 +277,15 @@ async def cost_status(session: AsyncSession, now: datetime) -> dict[str, Any]:
             {"project_id": pid, "project_name": names.get(pid, pid), **v}
             for pid, v in sorted(by_project.items(), key=lambda kv: -kv[1]["cost_krw"])[:10]
         ],
-        "daily_14d": [{"date": d, "cost_krw": round(v, 1)} for d, v in daily.items()],
+        "daily_14d": [
+            {
+                "date": d,
+                "cost_krw": round(v, 1),
+                "by_provider": {p: round(x, 1) for p, x in daily_by_provider[d].items()},
+            }
+            for d, v in daily.items()
+        ],
+        "provider_labels": PROVIDER_LABELS,
     }
 
 
@@ -328,4 +342,11 @@ async def check_connectivity() -> dict[str, Any]:
     targets = connectivity_targets()
     async with httpx.AsyncClient(timeout=CONNECTIVITY_TIMEOUT_SECONDS, follow_redirects=False) as client:
         results = await asyncio.gather(*(_probe(client, t) for t in targets))
-    return {"checked_at": utcnow_naive(), "results": list(results)}
+    checked_at = utcnow_naive()
+    CONNECTIVITY_HISTORY.append(
+        {
+            "checked_at": checked_at,
+            "latency_ms": {r["key"]: (r["latency_ms"] if r["ok"] else None) for r in results},
+        }
+    )
+    return {"checked_at": checked_at, "results": list(results), "history": list(CONNECTIVITY_HISTORY)}

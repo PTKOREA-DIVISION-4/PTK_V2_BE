@@ -34,7 +34,9 @@ def _project() -> Project:
 
 
 @pytest.mark.asyncio
-async def test_monitor_is_closed_without_admin_token(async_client) -> None:
+async def test_monitor_is_closed_without_admin_token(async_client, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ADMIN_TOKEN", "")
+    get_settings.cache_clear()
     res = await async_client.get("/api/v1/admin/monitor/overview")
     assert res.status_code == 503
     assert res.json()["error"]["code"] == "ADMIN_DISABLED"
@@ -93,15 +95,17 @@ async def test_overview_reports_failures_running_jobs_and_costs(
     failure = jobs["recent_failures"][0]
     assert failure["project_name"] == "알파브랜드 팩트북"
     assert failure["failed_subtasks"][0]["key"] == "creator_collab"
-    collab = next(x for x in jobs["sources_7d"] if x["subtask_key"] == "creator_collab")
-    assert (collab["total"], collab["failed"]) == (1, 1)
-    assert "연결 시간 초과" in collab["last_error"]
+    assert "연결 시간 초과" in failure["failed_subtasks"][0]["error_message"]
+    assert "sources_7d" not in jobs
+    assert len(jobs["daily_14d"]) == 14
+    assert sum(d["PARTIAL_SUCCESS"] for d in jobs["daily_14d"]) == 1
 
     costs = body["costs"]
     assert costs["month"] == {"cost_krw": 140.0, "calls": 2, "unknown_calls": 1}
     assert costs["by_provider_month"][0]["provider"] == "anthropic"
     assert costs["top_projects_month"][0]["project_name"] == "알파브랜드 팩트북"
     assert len(costs["daily_14d"]) == 14
+    assert sum(d["by_provider"].get("anthropic", 0) for d in costs["daily_14d"]) == 140.0
 
 
 def test_kst_boundaries_convert_back_to_utc() -> None:
@@ -133,3 +137,5 @@ async def test_connectivity_reports_http_response_as_reachable_and_timeout_reaso
     assert by_key["anthropic"]["ok"] is True and by_key["anthropic"]["status_code"] == 401
     assert by_key["scrapecreators"]["ok"] is False
     assert by_key["scrapecreators"]["error"].startswith("연결 시간 초과")
+    last = res.json()["history"][-1]["latency_ms"]
+    assert last["scrapecreators"] is None and last["anthropic"] is not None
