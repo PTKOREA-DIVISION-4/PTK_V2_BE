@@ -24,6 +24,16 @@ healthy() {
 }
 
 compose "$NEW_IMAGE" pull api
+
+# 기본 네트워크 MTU 가 설정과 다르면 볼륨은 그대로 두고 네트워크만 다시 만든다 (#91)
+WANT_MTU="${DOCKER_NETWORK_MTU:-1442}"
+HAVE_MTU="$(docker network inspect ptk-v2_default \
+  --format '{{index .Options "com.docker.network.driver.mtu"}}' 2>/dev/null || true)"
+if docker network inspect ptk-v2_default >/dev/null 2>&1 && [ "$HAVE_MTU" != "$WANT_MTU" ]; then
+  echo "network MTU '${HAVE_MTU:-default}' -> '$WANT_MTU': recreating network"
+  compose "$NEW_IMAGE" down --remove-orphans
+fi
+
 compose "$NEW_IMAGE" up -d --remove-orphans
 
 if healthy; then

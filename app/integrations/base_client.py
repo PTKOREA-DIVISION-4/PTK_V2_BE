@@ -20,6 +20,22 @@ class _RetryableHttpError(Exception):
         self.retry_after = retry_after
 
 
+def describe_failure(exc: Exception | None, timeout_seconds: float) -> str:
+    """재시도 실패 원인을 사람이 읽을 수 있게 만든다. httpx 타임아웃은 str() 이 비어 있다 (#91)."""
+    if exc is None:
+        return "원인 미상"
+    if isinstance(exc, _RetryableHttpError):
+        return f"HTTP {exc.status_code}" + (f" {exc.message.strip()[:120]}" if exc.message.strip() else "")
+    if isinstance(exc, httpx.ConnectTimeout):
+        kind = f"연결 시간 초과({timeout_seconds:g}초)"
+    elif isinstance(exc, httpx.TimeoutException):
+        kind = f"응답 시간 초과({timeout_seconds:g}초)"
+    else:
+        kind = type(exc).__name__
+    detail = str(exc).strip()
+    return f"{kind}: {detail}" if detail else kind
+
+
 class BaseApiClient:
     """Shared async HTTP client with concurrency semaphore, exponential backoff, and caching."""
 
@@ -122,6 +138,6 @@ class BaseApiClient:
         raise ExternalApiError(
             provider=self.provider_name,
             code=f"{self.provider_name.upper()}_UNAVAILABLE",
-            message=f"{self.provider_name} 호출이 {max_attempts}회 재시도 후 실패했습니다: {last_exc}",
+            message=f"{self.provider_name} 호출이 {max_attempts}회 재시도 후 실패했습니다: {describe_failure(last_exc, self.timeout_seconds)}",
             retryable=True,
         )
