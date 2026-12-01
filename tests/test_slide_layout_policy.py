@@ -517,3 +517,35 @@ def test_bullet_only_body_has_no_duplicate_takeaway_strip(rendered_sanitized_dec
             if getattr(sh, "has_text_frame", False)
         ]
         assert not ("핵심 발견" in texts and "핵심\n발견" in texts), f"slide {idx}: 본문과 하단 띠가 중복"
+
+def test_footnote_drops_datalab_basis_when_slide_has_no_search_metric() -> None:
+    """실적 지표만 남은 장에 '검색량 상대지수' 산출 기준 각주가 남지 않는다 (검색 지표가 있으면 유지)."""
+    from app.models.factbook import SlideDraft
+    from app.services.deck_sections import sanitize_slide_draft
+
+    dl_note = (
+        "출처: Perplexity 리서치 및 네이버 데이터랩 | 기간: 2026-06-01~2026-11-30 (주 단위) | "
+        "기준: 검색량 상대지수(최댓값=100) 구간 합산 점유율"
+    )
+
+    def make(kpis, bullets):
+        return SlideDraft(
+            project_id="p", section_code="OWN", slide_order=5, slide_type="OWN_PROFILE",
+            title="1-1. 자사 분석", headcopy="알파브랜드 1위 지위 속 해외 성장 견인",
+            kpi_cards_json=kpis, table_json=None, visual_assets_json=[],
+            bullets_json=bullets, footnote=dl_note,
+        )
+
+    revenue = make(
+        [{"label": "2025년 연결 매출", "value": "3조 5,143억 원", "basis": "공시"}],
+        [{"claim": "국내 시장 1위, 2위와 2배 격차", "quote": "오프라인 POS 기준 16.4%"}],
+    )
+    out = sanitize_slide_draft(revenue).footnote or ""
+    assert "데이터랩" not in out and "상대지수" not in out
+    assert out.startswith("출처:") and "리서치" in out
+
+    search = make(
+        [{"label": "경쟁군 검색 점유율(SoS)", "value": "12.0%", "basis": "네이버 데이터랩 합산"}],
+        [{"claim": "검색 관심은 경쟁 4개 중 최하위", "quote": ""}],
+    )
+    assert "상대지수" in (sanitize_slide_draft(search).footnote or "")

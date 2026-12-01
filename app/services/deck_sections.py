@@ -336,6 +336,48 @@ def normalize_missing_cell(text: Any) -> str:
     return "-" if is_missing_value(text) else str(text)
 
 
+# 장표 내용에 검색량(데이터랩) 지표가 하나라도 있는지 보는 단어.
+_SEARCH_METRIC_WORDS = ("검색", "데이터랩", "SoS", "쇼핑 클릭", "쇼핑 관심")
+
+
+def _slide_uses_search_metrics(slide: SlideDraft) -> bool:
+    """차트·핵심 지표·본문·표 어디에든 데이터랩 검색 지표가 쓰였는지."""
+    if any(str(a.get("asset_type") or "").startswith("DATALAB") for a in (slide.visual_assets_json or [])):
+        return True
+    texts: list[str] = [slide.headcopy or ""]
+    for k in slide.kpi_cards_json or []:
+        texts += [str(k.get("label") or ""), str(k.get("basis") or ""), str(k.get("delta") or "")]
+    for b in slide.bullets_json or []:
+        texts += [str(b.get("claim") or ""), str(b.get("quote") or "")]
+    table = slide.table_json or {}
+    texts += [str(h) for h in (table.get("headers") or [])]
+    blob = " ".join(texts)
+    return any(w in blob for w in _SEARCH_METRIC_WORDS)
+
+
+def align_footnote_with_content(slide: SlideDraft) -> None:
+    """장표에 검색 지표가 없는데 각주에 데이터랩 출처·산출 기준이 남아 있으면 그 부분만 뺀다.
+
+    처음 장표 틀에는 검색 점유율 지표가 있었지만 AI 가 실적 지표로 바꾼 경우처럼,
+    본문과 맞지 않는 출처 설명이 남지 않게 한다.
+    """
+    fn = slide.footnote or ""
+    if "데이터랩" not in fn or _slide_uses_search_metrics(slide):
+        return
+    parts = [p.strip() for p in fn.split("|")]
+    kept: list[str] = []
+    for part in parts:
+        if "상대지수" in part or part.startswith("기간:"):
+            continue
+        part = re.sub(r"\s*및\s*(네이버\s*)?데이터랩", "", part)
+        part = re.sub(r"(네이버\s*)?데이터랩\s*및\s*", "", part)
+        part = re.sub(r"(네이버\s*)?데이터랩(\s*\([^)]*\))?", "", part).strip()
+        if part in ("", "출처:"):
+            continue
+        kept.append(part)
+    slide.footnote = " | ".join(kept) if kept else "출처: 웹 리서치"
+
+
 def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
     """Apply clean_slide_text, localization, precision normalization, and empty-KPI/column hygiene."""
     apply_slide_layout_policy(slide)
@@ -348,6 +390,7 @@ def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
         if slide.footnote
         else None
     )
+    align_footnote_with_content(slide)
     if slide.bullets_json:
         slide.bullets_json = [
             {
