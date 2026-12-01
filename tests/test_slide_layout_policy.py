@@ -505,3 +505,15 @@ def test_key_takeaway_strip_is_larger_than_body_and_table(rendered_sanitized_dec
             lines = -(-len(box.text_frame.text) // chars_per_line)
             assert lines * TYPO_INSIGHT.pt * 1.1 / 72 <= height_in + 0.02
     assert strips > 0
+
+
+def test_bullet_only_body_has_no_duplicate_takeaway_strip(rendered_sanitized_deck) -> None:
+    """표·시각 자료가 없어 본문이 곧 핵심 발견 목록이면, 같은 문장을 하단 띠에 또 쓰지 않는다."""
+    prs = Presentation(str(rendered_sanitized_deck))
+    for idx, slide in enumerate(prs.slides, 1):
+        texts = [
+            sh.text_frame.text.replace("\v", "\n")
+            for sh in slide.shapes
+            if getattr(sh, "has_text_frame", False)
+        ]
+        assert not ("핵심 발견" in texts and "핵심\n발견" in texts), f"slide {idx}: 본문과 하단 띠가 중복"
