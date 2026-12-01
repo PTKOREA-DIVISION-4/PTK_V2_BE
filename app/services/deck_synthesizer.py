@@ -7,6 +7,7 @@ import json
 import logging
 import re
 from typing import Any
+from urllib.parse import urlparse
 import uuid
 
 from app.integrations.anthropic_client import AnthropicClient
@@ -16,7 +17,9 @@ from app.models.project import Project
 from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.deck_sections import drop_mostly_empty_columns
+from app.services.localization import channel_label
 from app.services.press_metrics_service import PressMetricsService
+from app.services.press_relevance_service import is_rule_off_topic, press_item_date
 from app.services.product_showcase_service import PRODUCT_SHOWCASE_ASSET, ProductShowcaseService
 from app.services.sns_ranking_service import SnsRankingService
 from app.services.deck_blueprint import (
@@ -41,11 +44,17 @@ PPT_STYLE_PROMPT_RULES = (
     "6) 소수점 통일 & 포맷: 모든 '%' 수치는 소수점 1자리(예: 11.9%)로 통일. 마크다운(**), 각주([1]), 큰따옴표 대신 작은따옴표(')만 사용, 음수 '-' 유지.\n"
     "7) 지표 착시·비율 진단: 조회수가 높더라도 좋아요+댓글 참여율(ER)이 0.1% 미만이면 유료 광고·부스팅 노출 비중 높음으로 판별하며 팔로워 대비 조회 배수·협업 편중도를 함께 짚어줌.\n"
     "8) 장표 간 내비게이션 브릿지: 후속 파트가 이어지는 핵심 슬라이드(자사/시장/경쟁 6분류/트렌드)의 마지막 3번째 인사이트 슬롯에는 '상세 경쟁 비교는 PART 3에서 확인' 등 다음 파트 연결 문구 포함.\n"
-    "9) 읽는 법(reading_guide) 생성: 비교 기준·집계 주의점이 필요한 장표(가격·히트맵·보도 클러스터링·수요 비교)는 'reading_guide'(<=60자) 필드로 집계 기준 안내를 반환.\n"
+    "9) 읽는 법(reading_guide) 생성: 비교 기준이 필요한 장표(가격·히트맵·보도 추이·수요 비교)는 'reading_guide'(<=60자) 필드로 차트·표를 읽는 기준(축·단위·비교 대상)을 반환.\n"
     "10) 쉬운 말: 마케팅 실무자가 아닌 사람도 바로 읽도록, 대체할 말이 있는 전문 용어·영어 약어는 쉬운 우리말로 씀 "
     "(예: VOC→소비자 반응, USP→차별점, KBF→구매 결정 요인, ER→반응률(좋아요·댓글÷조회), SoS→검색 점유율, CAGR→연평균 성장률, "
     "PR→홍보, AS-IS/TO-BE→현재/개선 방향, 시사점→의미, 인사이트→발견한 점, 포지셔닝→시장 내 위치, 바이럴→입소문, 시딩→제품 협찬, "
-    "타깃→주요 고객, 벤치마크→참고 사례, 모멘텀→상승세, 편중→쏠림). SNS·브랜드명·제품명처럼 바꿀 말이 없는 것만 그대로 둠. 도구·시스템 이름(Apify, Perplexity 등)은 쓰지 않음."
+    "타깃→주요 고객, 벤치마크→참고 사례, 모멘텀→상승세, 편중→쏠림). SNS·브랜드명·제품명처럼 바꿀 말이 없는 것만 그대로 둠. 도구·시스템 이름(Apify, Perplexity 등)은 쓰지 않음.\n"
+    "11) 장표는 팩트북 내용만: 모든 문장(headcopy·bullet·KPI·reading_guide·표 셀)은 브랜드·제품·시장·경쟁사·소비자에 대한 사실과 의미만 씀. "
+    "자료를 모으고 정리한 과정에 대한 말은 절대 쓰지 않음 — 수집·검색 건수, 표본 수·표본 부족, 데이터 미확보·없음, 중복·클러스터링·고유 이슈, "
+    "무관 기사·타사 기사 혼재, 선별·추가 수집·추가 점검 필요, 분석 한계 같은 표현 금지 "
+    "(나쁜 예: '총 보도 41건 = 고유 이슈 41건', '타사 기사 혼재 — 선별 필요', '인스타 표본 없음'). "
+    "근거가 없는 항목은 표 셀 '-' 로 두거나 그 문장을 아예 빼고, 브랜드와 무관한 자료(행사 이름에만 브랜드가 붙은 기사, 다른 회사 기사)는 언급하지 않음. "
+    "내부 채널 키(naver_blog, community_web 등)는 쓰지 않고 한글 이름(네이버 블로그, 웹 문서 등)으로 씀."
 )
 
 SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
@@ -424,7 +433,7 @@ def attach_product_showcase_asset(slide: SlideDraft, items: list[dict[str, Any]]
                 "metadata": {"items": useful},
             }
         )
-        note = "제품 이미지·후기: 웹 검색 출처(Perplexity) 및 수집 VOC"
+        note = "제품 이미지·후기: 웹 검색 출처(Perplexity) 및 소비자 게시글"
         if note not in (slide.footnote or ""):
             slide.footnote = f"{slide.footnote} · {note}" if slide.footnote else f"출처: {note}"
     slide.visual_assets_json = assets
@@ -572,6 +581,7 @@ class DeckSynthesizer:
         datalab_series: list[DataLabSeries],
         sns_posts: list[SnsTopPost],
     ) -> dict[str, Any]:
+        brand_names = [project.brand_name, *[c.brand_name for c in project.competitors]]
         perplexity_reports = [
             {
                 "section": s.section_code,
@@ -587,13 +597,14 @@ class DeckSynthesizer:
             {
                 "title": clean_slide_text(s.title).replace('"', "'")[:100],
                 "content": clean_slide_text(s.content).replace('"', "'")[:220],
-                "domain": (s.metadata_json or {}).get("publisher", s.author or ""),
-                "date": (s.metadata_json or {}).get("published_at", ""),
-                "topic": (s.metadata_json or {}).get("topic", ""),
+                "brand": (s.metadata_json or {}).get("brand_name", ""),
+                "domain": (s.metadata_json or {}).get("publisher") or s.author or (urlparse(s.source_url or "").hostname or "").removeprefix("www."),
+                "date": press_item_date(s) or "-",
+                "topic": (s.metadata_json or {}).get("topic_tag", ""),
                 "url": s.source_url,
             }
             for s in sources
-            if s.channel == "news_press"
+            if s.channel == "news_press" and not is_rule_off_topic(s, brand_names)
         ][:16]
         # 통계청 KOSIS 공식 통계 (시장 환경 보조 근거). 수치·기간·단위는 수집 때 받은 값 그대로.
         kosis_stats = [
@@ -624,7 +635,7 @@ class DeckSynthesizer:
         voc_items = [
             {
                 "fact_id": f.id,
-                "channel": f.source_name,
+                "channel": channel_label(f.source_name),
                 "sentiment": f.category_tag,
                 "title": clean_slide_text(f.claim_text).replace('"', "'")[:100],
                 "quote": clean_slide_text(f.evidence_quote).replace('"', "'")[:150],
@@ -680,9 +691,9 @@ class DeckSynthesizer:
                 follower_count=yt_followers,
             ),
         }
-        press_clustering = PressMetricsService.summarize_press(
+        press_summary = PressMetricsService.summarize_press(
             sources=sources,
-            brand_names=[project.brand_name, *[c.brand_name for c in project.competitors[:3]]],
+            brand_names=brand_names[:4],
         )
         macro_own_decoupling = DataLabMetricsService.detect_macro_own_decoupling(datalab_series)
         hashtag_3way = SnsRankingService.analyze_three_way_hashtags(
@@ -706,13 +717,11 @@ class DeckSynthesizer:
             "sns_posts": sns_items,
             "consumer_voc": voc_items,
             "sns_anomalies": sns_anomalies,
-            "press_clustering": {
-                "total_articles": press_clustering["total_articles"],
-                "unique_issue_count": press_clustering["unique_issue_count"],
-                "syndicated_article_count": press_clustering["syndicated_article_count"],
-                "pr_release_ratio_pct": press_clustering["pr_release_ratio_pct"],
-                "editorial_ratio_pct": press_clustering["editorial_ratio_pct"],
-                "top_clusters": press_clustering["top_clusters"],
+            # 보도 주제·시기·브랜드별 분포 (장표에 쓸 내용). 수집 품질 지표는 넘기지 않는다.
+            "press_overview": {
+                "topics": press_summary["topic_items"],
+                "monthly": press_summary["monthly_items"],
+                "by_brand": press_summary["brand_items"],
             },
             "macro_own_decoupling": {
                 "is_decoupled": macro_own_decoupling["is_decoupled"],
@@ -764,18 +773,18 @@ class DeckSynthesizer:
             f"[자사 리서치]\n{json.dumps(own_reports, ensure_ascii=False)}\n\n"
             f"[SNS 계정/자사 게시물]\n{json.dumps({'profiles': ctx['sns_profiles'], 'posts': own_posts}, ensure_ascii=False)}\n\n"
             f"[SNS 참여율·착시 진단(ER/팔로워 배수/협업 비중)]\n{json.dumps(ctx.get('sns_anomalies', {}), ensure_ascii=False)}\n\n"
-            f"[언론 보도 클러스터링 & 샘플]\n{json.dumps({'clustering': ctx.get('press_clustering', {}), 'samples': ctx['news_items'][:10]}, ensure_ascii=False)}\n\n"
+            f"[언론 보도 주제·시기 분포 & 기사]\n{json.dumps({'overview': ctx.get('press_overview', {}), 'articles': ctx['news_items'][:10]}, ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 5개 자사 채널·PR 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
             "특히 SNS TOP 5(own_instagram_top5, own_youtube_top5)는 단순 수치 나열이 아니라 참여율(ER%)·유료광고 착시 여부를 함께 해석해 "
             "headcopy에 '왜 반응이 터졌는가 / 유료·협업 의존 실체' 핵심 결론 1줄(<=48자), bullets 3개에 [1) 바이럴/착시 원인, 2) 고반응 포맷·소재 패턴, 3) 자사 채널 적용 시사점] 작성.\n"
-            "own_press_analysis는 총 기사 건수(total_articles)와 동일 보도자료 클러스터링 고유 이슈 건수(unique_issue_count)를 반드시 구분해 PR 품질을 진단.\n"
+            "own_press_analysis는 자사 브랜드가 언론에서 어떤 주제(신제품·협업·매장·실적 등)로, 어느 시기에, 어떤 논조와 메시지로 다뤄졌는지 정리. 기사 건수 비교·중복 여부·기사 선별 이야기는 쓰지 않음.\n"
             "반환 JSON 키:\n"
             "- own_channels: {headcopy, bullets(3개 — 공식 채널 팔로워·효율 진단), footnote}\n"
             "- own_instagram_top5: {headcopy, bullets(3개 — 바이럴·참여율 진단·패턴·시사점), footnote}\n"
             "- own_youtube_top5: {headcopy, bullets(3개 — 고조회·참여율 진단·포맷 패턴·시사점), footnote}\n"
             "- own_creator_collabs: {headcopy, bullets(3개 — 고성과 협업 포맷·반응 원인·자사 시사점), footnote}\n"
-            "- own_press_analysis: {headcopy, reading_guide(보도자료 중복 클러스터링 기준 1줄), bullets(3개 — 총 보도 vs 고유 이슈 건수 및 PR 논조), footnote}"
+            "- own_press_analysis: {headcopy(보도 핵심 주제·메시지 1줄), reading_guide(월별 보도 추이 차트 읽는 법 1줄), bullets(3개 — 주요 보도 주제·핵심 메시지·논조와 브랜드에 주는 의미), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -942,7 +951,7 @@ class DeckSynthesizer:
             f"[1~4장 장표별 핵심 결론 요약(인과 연결용)]\n{digest_block}\n\n"
             f"[Perplexity 요약]\n{json.dumps([{'section': r['section'], 'title': r['title'], 'excerpt': r['content'][:700]} for r in ctx['perplexity_reports']], ensure_ascii=False)}\n\n"
             f"[데이터랩]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
-            f"[SNS·뉴스 요약]\n{json.dumps({'profiles': ctx['sns_profiles'], 'top_posts': ctx['sns_posts'][:6], 'press_count': len(ctx['news_items'])}, ensure_ascii=False)}\n\n"
+            f"[SNS·뉴스 요약]\n{json.dumps({'profiles': ctx['sns_profiles'], 'top_posts': ctx['sns_posts'][:6], 'press_topics': ctx.get('press_overview', {}).get('topics', [])[:4]}, ensure_ascii=False)}\n\n"
             f"[VOC 샘플]\n{json.dumps(ctx['consumer_voc'][:10], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 4개 섹션 JSON을 작성해줘. 특히 as_is_to_be와 overview는 1~4장 팩트를 독립 나열하지 말고 "
@@ -950,7 +959,8 @@ class DeckSynthesizer:
             "- overview: Executive Summary 장표용. {headcopy(전체 핵심 결론 1줄 <=44자), table:{headers:['핵심 영역','주요 현황 및 인사이트'], rows(정확히 4행: '1. 자사', '2. 시장', '3. 경쟁', '4. 소비자' — 각 행 인사이트 <=52자)}, bullets:[{claim, evidence_quote, source_name}](서로 다른 파트를 엮는 인과적 시사점 2~3개 <=45자)}\n"
             f"- summary_parts: 길이 {summary_count} 배열. 각 원소={{headcopy, table:{{headers:['영역','확인된 핵심 사실','전략적 의미'], rows}}, bullets:[{{claim, evidence_quote, source_name}}] (So What 핵심 시사점 2개)}}\n"
             "- as_is_to_be: {headcopy, as_is_points(1·3장 근거 기반 현재 진단 3개), key_issues(4장 VOC·시장 결과와 연결된 핵심 원인 3개), to_be_directions(인과를 해결할 실행 전략 3개)}\n"
-            "- data_gaps: {headcopy, table:{headers:['미확인(공백) 항목','미수집 사유','보완 과제'], rows(4~5행)}, bullets:[{{claim, evidence_quote, source_name}}] (2개)}"
+            "- data_gaps: {headcopy, table:{headers:['미확인(공백) 항목','미수집 사유','보완 과제'], rows(4~5행)}, bullets:[{{claim, evidence_quote, source_name}}] (2개)}\n"
+            "공백·미수집 이야기는 data_gaps(부록 2) 블록에만 쓰고, overview·summary_parts·as_is_to_be 에는 쓰지 않음 (규칙 11)."
         )
         return await self.claude.complete_json(
             system_prompt=(

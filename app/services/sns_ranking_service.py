@@ -203,7 +203,7 @@ class SnsRankingService:
             account_archetype = "오가닉·브랜드 콘텐츠 균형형"
 
         if not posts or total_views == 0:
-            diagnostic_summary = "조회수·참여율 교차 판별을 위한 게시물 표본 부족"
+            diagnostic_summary = ""
         elif paid_ad_post_count > 0:
             diagnostic_summary = (
                 f"고조회(5만+)·저참여(ER 0.1% 미만) 게시물 {paid_ad_post_count}건 탐지 "
@@ -329,7 +329,7 @@ class SnsRankingService:
 
         top_beh_label = ", ".join(item["tag"] for item in behavior_list[:3]) or "실사용·장면형"
         if not own_captions:
-            gap_diag = f"소비자 행동 트렌드({top_beh_label}) 대비 자사 채널 포맷 표본 부족으로 추가 점검 필요"
+            gap_diag = f"소비자 행동·장면 트렌드는 {top_beh_label} 중심"
         elif owned_alignment_pct < 35.0:
             gap_diag = (
                 f"행동·장면 트렌드({top_beh_label}) 대비 자사 콘텐츠 반영률 {owned_alignment_pct:.1f}%로 낮아 "

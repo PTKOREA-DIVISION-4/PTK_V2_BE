@@ -31,6 +31,8 @@ from app.services.deck_blueprint import (
     clean_slide_text,
     sanitize_slide_draft,
 )
+from app.services.localization import channel_label, refine_channel
+from app.services.press_relevance_service import filter_relevant_press
 from app.services.product_showcase_service import ProductShowcaseService
 from app.services.slide_pagination import paginate_and_reindex, paginate_deck
 from app.services.deck_synthesizer import (
@@ -91,16 +93,7 @@ class LlmStructuringService:
         sns_posts = await self.source_repo.list_sns_top_posts(project_id)
         media_assets = await self.source_repo.list_media_assets(project_id)
 
-        relevant_sources = sources
-        tag_by_source_id: dict[str, str] = {}
-        if self.claude.is_configured() and sources:
-            try:
-                relevant_sources, tag_by_source_id = await self._classify_and_filter_sources(
-                    project, sources
-                )
-            except Exception as exc:
-                logger.warning("Claude source classification failed, keeping all sources: %s", exc)
-                relevant_sources = sources
+        relevant_sources, tag_by_source_id = await self._select_relevant_sources(project, sources)
 
         facts = self._build_fact_items(project, relevant_sources, tag_by_source_id)
         await self.fact_repo.replace_for_project(project_id, facts)
@@ -196,16 +189,7 @@ class LlmStructuringService:
             sns_posts = await src_repo.list_sns_top_posts(project_id)
             media_assets = await src_repo.list_media_assets(project_id)
 
-        relevant_sources = sources
-        tag_by_source_id: dict[str, str] = {}
-        if self.claude.is_configured() and sources:
-            try:
-                relevant_sources, tag_by_source_id = await self._classify_and_filter_sources(
-                    project, sources
-                )
-            except Exception as exc:
-                logger.warning("Claude source classification failed, keeping all sources: %s", exc)
-                relevant_sources = sources
+        relevant_sources, tag_by_source_id = await self._select_relevant_sources(project, sources)
 
         facts = self._build_fact_items(project, relevant_sources, tag_by_source_id)
         async with db_write_lock:
@@ -505,6 +489,34 @@ class LlmStructuringService:
         await self.session.commit()
         return await self.slide_repo.list_by_project(project_id)
 
+    async def _select_relevant_sources(
+        self, project: Project, sources: list[RawSourceItem]
+    ) -> tuple[list[RawSourceItem], dict[str, str]]:
+        """장표에 쓸 자료만 고른다: 채널 재분류 → 무관 기사 제외 → 주제·감성 분류.
+
+        무관한 자료는 여기서 빠지므로, 장표에는 '무관 기사가 섞였다' 같은 설명이 필요 없다."""
+        for src in sources:
+            # 예전 수집분의 일반 웹 결과(community_web)를 주소로 다시 분류 (블로그·유튜브·언론·웹 문서 등)
+            src.channel = refine_channel(src.channel, src.source_url)
+        sources = await filter_relevant_press(
+            self.claude,
+            brand_names=[project.brand_name, *[c.brand_name for c in project.competitors]],
+            product_name=project.product_name,
+            industry=project.industry_category,
+            sources=sources,
+        )
+        relevant_sources = sources
+        tag_by_source_id: dict[str, str] = {}
+        if self.claude.is_configured() and sources:
+            try:
+                relevant_sources, tag_by_source_id = await self._classify_and_filter_sources(
+                    project, sources
+                )
+            except Exception as exc:
+                logger.warning("Claude source classification failed, keeping all sources: %s", exc)
+                relevant_sources = sources
+        return relevant_sources, tag_by_source_id
+
     async def _classify_and_filter_sources(
         self, project: Project, sources: list[RawSourceItem]
     ) -> tuple[list[RawSourceItem], dict[str, str]]:
@@ -581,7 +593,7 @@ class LlmStructuringService:
                 or src.title
             )
             quote = clean_slide_text(raw_quote)
-            claim = f"[{src.channel}] {clean_slide_text(src.title)}"
+            claim = f"[{channel_label(src.channel)}] {clean_slide_text(src.title)}"
             facts.append(
                 FactItem(
                     project_id=project.id,
@@ -590,7 +602,7 @@ class LlmStructuringService:
                     claim_text=claim[:450],
                     evidence_quote=quote[:600],
                     source_item_id=src.id,
-                    source_name=src.channel,
+                    source_name=channel_label(src.channel),
                     source_url=src.source_url,
                     published_at=src.published_at,
                     is_quote_verified=bool(

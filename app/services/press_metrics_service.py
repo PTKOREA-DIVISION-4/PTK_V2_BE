@@ -5,6 +5,8 @@ import re
 from collections import Counter
 from typing import Any
 
+from app.services.press_relevance_service import format_press_date, is_rule_off_topic, press_item_date
+
 
 def _extract_year_month(raw: Any) -> str | None:
     if not raw:
@@ -129,6 +131,8 @@ def _is_relevant_press_item(item: Any, brand_names: list[str]) -> bool:
     clean_brands = [b.strip().lower() for b in brand_names if b and b.strip()]
     if not clean_brands:
         return True
+    if is_rule_off_topic(item, brand_names):
+        return False
     in_title = any(b in lower_title for b in clean_brands)
     if any(tok in title for tok in _NOISE_AWARD_TOKENS) and not in_title:
         return False
@@ -172,7 +176,7 @@ class PressMetricsService:
             blob = f"{title} {content}"
 
             # Only count month if explicitly parsed from date metadata/article text (never invent fake months)
-            ym = _extract_year_month(meta.get("published_date_raw")) or _extract_year_month(title)
+            ym = _extract_year_month(press_item_date(item)) or _extract_year_month(title)
             if ym:
                 monthly[ym] += 1
 
@@ -199,7 +203,7 @@ class PressMetricsService:
                 brand_topic[resolved_brand][topic] += 1
                 if resolved_brand not in headline_by_brand:
                     headline_by_brand[resolved_brand] = [
-                        str(meta.get("published_date_raw") or "-")[:12],
+                        format_press_date(press_item_date(item)),
                         resolved_brand,
                         topic,
                         title[:60],
@@ -213,15 +217,17 @@ class PressMetricsService:
             for idx, b in enumerate(brand_names)
             if b
         ]
+        # 최근 보도부터 (보도일을 모르는 기사는 뒤로)
+        dated = sorted(press_items, key=lambda it: press_item_date(it) or "", reverse=True)
         sample_rows = [
             [
-                str((getattr(it, "metadata_json", None) or {}).get("published_date_raw") or "-")[:12],
+                format_press_date(press_item_date(it)),
                 str((getattr(it, "metadata_json", None) or {}).get("brand_name") or "-"),
                 str((getattr(it, "metadata_json", None) or {}).get("topic_tag") or "보도"),
                 (getattr(it, "title", "") or "")[:60],
                 str(getattr(it, "source_url", "") or ""),
             ]
-            for it in press_items[:8]
+            for it in dated
         ]
         topic_order = [t for t, _ in sorted_topics]
         brand_topic_matrix = {
