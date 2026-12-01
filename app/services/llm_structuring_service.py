@@ -235,17 +235,24 @@ class LlmStructuringService:
                 key: str, label: str, snapshot: list[SlideDraft], err: Exception | None
             ) -> None:
                 await _save_snapshot(snapshot)
-                msg = (
-                    f"{label} 완료 (총 {len(snapshot)}장 실시간 반영)"
-                    if err is None
-                    else f"{label} 폴백 반영 ({err})"
-                )
+                if err is None:
+                    await ctx.update_subtask(
+                        key,
+                        status="COMPLETED",
+                        progress_pct=100,
+                        collected_count=len(snapshot),
+                        log_message=f"{label} 완료 (총 {len(snapshot)}장 실시간 반영)",
+                    )
+                    return
+                # 장표는 기본 골격 내용으로 남지만, 실패를 숨기지 않고 작업을 '일부 실패'로 남긴다
+                reason = str(err).strip() or type(err).__name__
                 await ctx.update_subtask(
                     key,
-                    status="COMPLETED",
+                    status="FAILED",
                     progress_pct=100,
                     collected_count=len(snapshot),
-                    log_message=msg,
+                    error_message=f"AI 합성 실패, 기본 내용 유지: {reason}",
+                    log_message=f"{label} AI 합성 실패 → 기본 내용 유지 ({reason})",
                 )
 
             try:
@@ -280,8 +287,16 @@ class LlmStructuringService:
                 await _save_snapshot(fallback)
                 deck_for_fill = fallback
                 await ctx.update_subtask("init_blueprint", status="COMPLETED", progress_pct=100, collected_count=len(fallback))
+                reason = str(exc).strip() or type(exc).__name__
                 for k, lbl in SYNTHESIS_BATCH_SPECS:
-                    await ctx.update_subtask(k, status="COMPLETED", progress_pct=100, collected_count=len(fallback), log_message=f"{lbl} 기본 덱 반영")
+                    await ctx.update_subtask(
+                        k,
+                        status="FAILED",
+                        progress_pct=100,
+                        collected_count=len(fallback),
+                        error_message=f"AI 합성 실패, 기본 덱 사용: {reason}",
+                        log_message=f"{lbl} AI 합성 실패 → 기본 덱 사용",
+                    )
         else:
             fallback = build_deterministic_deck(
                 project=project,

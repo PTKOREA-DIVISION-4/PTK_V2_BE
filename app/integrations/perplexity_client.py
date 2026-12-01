@@ -69,6 +69,7 @@ class PerplexityClient(BaseApiClient):
             headers=headers,
             json_body=payload,
             cache_key_params={
+                "model": payload.get("model"),
                 "topic": topic_title,
                 "prompt": query_prompt,
                 "recency": recency_filter,
