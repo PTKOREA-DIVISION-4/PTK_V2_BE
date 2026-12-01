@@ -202,7 +202,12 @@ def evaluate(pid: str, pptx_path: Path, api_base: str = API) -> dict:
     if dup_bullet_slides:
         s4 -= 2.5
         deductions.append(f"[Synthesis] Duplicate bullets on slides {dup_bullet_slides} (-2.5)")
-    hcs = [s["headcopy"] for s in slides]
+    # 한 장에 다 들어가지 않아 나눈 이어지는 장('... (2/3)')은 같은 장표라 헤드카피가 같다 — 첫 장만 센다
+    hcs = [
+        s["headcopy"]
+        for s in slides
+        if not ((m := re.search(r"\((\d+)/(\d+)\)\s*$", s.get("title") or "")) and int(m.group(1)) > 1)
+    ]
     if len(hcs) != len(set(hcs)):
         s4 -= 2.0
         deductions.append("[Synthesis] Duplicate headcopies detected (-2.0)")
