@@ -43,6 +43,8 @@ existing = parse_env(out_path)
 
 mysql_password = existing.get("MYSQL_PASSWORD") or secrets.token_hex(24)
 mysql_root_password = existing.get("MYSQL_ROOT_PASSWORD") or secrets.token_hex(24)
+# 모니터링 화면(/admin/monitor) 접근 토큰. 한 번 만들면 유지한다
+admin_token = existing.get("ADMIN_TOKEN") or src.get("ADMIN_TOKEN") or secrets.token_urlsafe(32)
 
 ncp_key_id = (
     src.get("X_NCP_APIGW_API_KEY_ID")
@@ -91,6 +93,7 @@ lines: list[str] = [
     r"CORS_ORIGIN_REGEX=^https://[a-zA-Z0-9-]+\.vercel\.app$",
     f"MYSQL_PASSWORD={mysql_password}",
     f"MYSQL_ROOT_PASSWORD={mysql_root_password}",
+    f"ADMIN_TOKEN={admin_token}",
     f"X_NCP_APIGW_API_KEY_ID={ncp_key_id}",
     f"X_NCP_APIGW_API_KEY={ncp_key}",
 ]
@@ -104,6 +107,7 @@ written_keys = [
     "CORS_ORIGIN_REGEX",
     "MYSQL_PASSWORD",
     "MYSQL_ROOT_PASSWORD",
+    "ADMIN_TOKEN",
     "X_NCP_APIGW_API_KEY_ID",
     "X_NCP_APIGW_API_KEY",
 ]

@@ -89,6 +89,12 @@ tsh ssh ubuntu@ptk-api 'docker compose -f /opt/ptk-v2/docker-compose.yml logs -f
 tsh ssh ubuntu@ptk-api 'ip -o link | grep -E "ens|docker|br-" ; docker network inspect ptk-v2_default --format "{{json .Options}}"'
 ```
 
+### 운영 모니터링 화면 (`/admin/monitor`)
+프론트 `/admin/monitor` 에서 서버 상태·외부 API 연결·작업 실패 원인·API 비용을 본다 (#97). 서버 `.env` 의 `ADMIN_TOKEN` 을 화면에 한 번 입력하면 브라우저에 저장된다. 토큰은 `make-env.sh` 가 처음 한 번 만들어 `deploy/.env.server` 에 유지한다.
+```bash
+tsh ssh ubuntu@ptk-api 'grep -c ^ADMIN_TOKEN= /opt/ptk-v2/.env'   # 1 이면 설정됨 (값은 출력하지 않는다)
+```
+
 ### 직전 이미지로 수동 롤백
 ```bash
 tsh ssh ubuntu@ptk-api '

@@ -254,3 +254,27 @@
 - `POST /api/v1/projects/{project_id}/exports/pptx` (`{ "allow_warnings": true }`) → `ExportRecordResponse` (`id`, `slide_count`, `file_size_bytes`, `download_url`)
 - `GET /api/v1/projects/{project_id}/exports` → 출력 이력 목록
 - `GET /api/v1/projects/{project_id}/exports/{export_id}/download` → `.pptx` 파일 스트리밍 다운로드
+
+---
+
+### 운영 모니터링 (`/admin/monitor`, 관리자 전용)
+> **핵심 UX**: 운영자가 서버에 접속하지 않고 작업 실패 원인·외부 API 연결·API 비용·서버 상태를 한 화면에서 본다.
+
+- **인증**: 모든 요청에 `X-Admin-Token: <ADMIN_TOKEN>` 헤더. 서버에 `ADMIN_TOKEN` 이 없으면 `503 ADMIN_DISABLED`, 토큰이 틀리면 `403 ADMIN_FORBIDDEN`.
+- 시각은 UTC(naive) ISO 문자열, 금액은 원화(`cost_krw`). '오늘'·'이번 달'은 KST 기준.
+
+#### 1) 운영 현황
+- `GET /api/v1/admin/monitor/overview`
+  - `server`: `commit`(배포 커밋 SHA), `app_env`, `started_at`, `uptime_seconds`, `disk`(`total_bytes`·`free_bytes`·`used_pct`), `memory`(`total_bytes`·`available_bytes`·`used_pct`, 리눅스가 아니면 `null`), `load_avg`, `db`(`ok`·`latency_ms`·`error`), `api_keys`(제공사별 키 설정 여부)
+  - `jobs`
+    - `counts_24h` / `counts_7d`: 상태별 작업 수
+    - `running[]`: 진행 중 작업 (`project_name`, `job_label`, `progress_pct`, `elapsed_seconds`, `last_log`, `stalled` = 10분 넘게 갱신 없음)
+    - `recent_failures[]`: 최근 7일 `FAILED`·`PARTIAL_SUCCESS` 최대 20건 (`error_message`, `failed_subtasks[]`(`key`·`label`·`error_message`), `finished_at`, `duration_seconds`)
+    - `sources_7d[]`: 출처(서브태스크)별 `total`·`failed`·`last_error`·`last_failed_at`, 실패 많은 순
+    - `avg_duration_seconds_7d`: 작업 종류별 평균 소요 시간(완료 작업만)
+  - `costs`: `today`·`month`(`cost_krw`·`calls`·`unknown_calls`), `by_provider_month[]`, `top_projects_month[]`(상위 10), `daily_14d[]`(`date`·`cost_krw`)
+
+#### 2) 외부 API 연결 점검
+- `GET /api/v1/admin/monitor/connectivity`
+  - 컨테이너 안에서 각 제공사 기본 주소로 인증 없이 접속해 본다(최대 10초). HTTP 응답이 오면(401·404 포함) `ok: true`.
+  - `results[]`: `key`, `label`, `url`, `ok`, `status_code`, `latency_ms`, `error`(예: `연결 시간 초과(10초)`)

@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     APP_NAME: str = "PTKOREA Factbook API"
     APP_ENV: str = "development"
     DEBUG: bool = True
+    # 배포 이미지의 커밋 SHA (Dockerfile 의 GIT_SHA 빌드 인자). 로컬에선 비어 있다
+    APP_COMMIT: str = ""
+    # 운영 모니터링 API(/admin/monitor) 접근 토큰. 비어 있으면 모니터링 API 를 막는다
+    ADMIN_TOKEN: str = ""
     API_V1_PREFIX: str = "/api/v1"
     CORS_ORIGINS: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
