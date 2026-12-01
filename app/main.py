@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routers import (
+    admin_monitor,
     collections,
     exports,
     jobs,
@@ -112,6 +113,7 @@ def create_app() -> FastAPI:
     app.include_router(reviews.router, prefix=prefix)
     app.include_router(exports.router, prefix=prefix)
     app.include_router(jobs.router, prefix=prefix)
+    app.include_router(admin_monitor.router, prefix=prefix)
 
     # Serve locally archived thumbnails & captures for frontend review UI
     app.mount("/media", StaticFiles(directory=str(settings.media_dir)), name="media")

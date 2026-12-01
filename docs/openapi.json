@@ -134,6 +134,83 @@
         }
       }
     },
+    "/api/v1/projects/api-costs": {
+      "get": {
+        "tags": [
+          "Step 0. Project Setup"
+        ],
+        "summary": "팩트북별 API 비용 합계 (원화, 호출 시점 환율 기준)",
+        "operationId": "list_project_api_costs_api_v1_projects_api_costs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/ProjectApiCostTotal"
+                  },
+                  "type": "object",
+                  "title": "Response List Project Api Costs Api V1 Projects Api Costs Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/api-costs": {
+      "get": {
+        "tags": [
+          "Step 0. Project Setup"
+        ],
+        "summary": "팩트북 1개의 API 비용 상세 (원천·단계별, 원화)",
+        "operationId": "get_project_api_costs_api_v1_projects__project_id__api_costs_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectApiCostResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}": {
       "get": {
         "tags": [
@@ -631,6 +708,66 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/collections/status": {
+      "get": {
+        "tags": [
+          "Step 2. Data Collection & Bulk Review"
+        ],
+        "summary": "가장 최근 수집 작업 상태·로그 조회 (새로고침 후 진행 중인 수집을 이어서 보기 위함)",
+        "operationId": "get_collection_status_api_v1_projects__project_id__collections_status_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JobStatusResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Collection Status Api V1 Projects  Project Id  Collections Status Get"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/sources": {
       "get": {
         "tags": [
@@ -1056,6 +1193,156 @@
                     "$ref": "#/components/schemas/SlideDraftResponse"
                   },
                   "title": "Response Generate Slides Api V1 Projects  Project Id  Slides Generate Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/slides/generate-async": {
+      "post": {
+        "tags": [
+          "Step 3. Slide Review & Planner Comments"
+        ],
+        "summary": "비동기 실시간 장표 생성 시작 (Job ID 즉시 반환 및 중간 스냅샷 반영)",
+        "operationId": "generate_slides_async_api_v1_projects__project_id__slides_generate_async_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlideGenerateRequest",
+                "default": {
+                  "use_approved_only": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatusResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/slides/generation-status": {
+      "get": {
+        "tags": [
+          "Step 3. Slide Review & Planner Comments"
+        ],
+        "summary": "가장 최근 장표 생성 비동기 작업 상태 조회",
+        "operationId": "get_slide_generation_status_api_v1_projects__project_id__slides_generation_status_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JobStatusResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Slide Generation Status Api V1 Projects  Project Id  Slides Generation Status Get"
                 }
               }
             }
@@ -1871,6 +2158,148 @@
           }
         }
       }
+    },
+    "/api/v1/admin/monitor/overview": {
+      "get": {
+        "tags": [
+          "Admin. Monitoring"
+        ],
+        "summary": "운영 현황: 서버 상태·작업 현황과 실패 원인·API 비용",
+        "operationId": "get_overview_api_v1_admin_monitor_overview_get",
+        "parameters": [
+          {
+            "name": "X-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Overview Api V1 Admin Monitor Overview Get"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/monitor/connectivity": {
+      "get": {
+        "tags": [
+          "Admin. Monitoring"
+        ],
+        "summary": "컨테이너에서 외부 API 접속 점검 (응답 시간·실패 원인)",
+        "operationId": "get_connectivity_api_v1_admin_monitor_connectivity_get",
+        "parameters": [
+          {
+            "name": "X-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Connectivity Api V1 Admin Monitor Connectivity Get"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1882,6 +2311,114 @@
           "MARKET_CENTRIC"
         ],
         "title": "AnalysisTrack"
+      },
+      "ApiCostBucket": {
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "title": "Calls",
+            "default": 0
+          },
+          "cost_usd": {
+            "type": "number",
+            "title": "Cost Usd",
+            "default": 0.0
+          },
+          "cost_krw": {
+            "type": "number",
+            "title": "Cost Krw",
+            "default": 0.0
+          },
+          "unknown_calls": {
+            "type": "integer",
+            "title": "Unknown Calls",
+            "description": "금액을 확인하지 못한 호출 수 (합계에 포함되지 않음)",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "ApiCostBucket"
+      },
+      "ApiCostProviderRow": {
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "title": "Calls",
+            "default": 0
+          },
+          "cost_usd": {
+            "type": "number",
+            "title": "Cost Usd",
+            "default": 0.0
+          },
+          "cost_krw": {
+            "type": "number",
+            "title": "Cost Krw",
+            "default": 0.0
+          },
+          "unknown_calls": {
+            "type": "integer",
+            "title": "Unknown Calls",
+            "description": "금액을 확인하지 못한 호출 수 (합계에 포함되지 않음)",
+            "default": 0
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "basis": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Basis",
+            "description": "REPORTED·PRICE_TABLE·FREE·UNKNOWN"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "label"
+        ],
+        "title": "ApiCostProviderRow"
+      },
+      "ApiCostStageRow": {
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "title": "Calls",
+            "default": 0
+          },
+          "cost_usd": {
+            "type": "number",
+            "title": "Cost Usd",
+            "default": 0.0
+          },
+          "cost_krw": {
+            "type": "number",
+            "title": "Cost Krw",
+            "default": 0.0
+          },
+          "unknown_calls": {
+            "type": "integer",
+            "title": "Unknown Calls",
+            "description": "금액을 확인하지 못한 호출 수 (합계에 포함되지 않음)",
+            "default": 0
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stage"
+        ],
+        "title": "ApiCostStageRow"
       },
       "ApplyCommentRequest": {
         "properties": {
@@ -2971,6 +3508,113 @@
         ],
         "title": "OwnerType"
       },
+      "ProjectApiCostResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "has_records": {
+            "type": "boolean",
+            "title": "Has Records"
+          },
+          "total": {
+            "$ref": "#/components/schemas/ApiCostBucket"
+          },
+          "by_provider": {
+            "items": {
+              "$ref": "#/components/schemas/ApiCostProviderRow"
+            },
+            "type": "array",
+            "title": "By Provider"
+          },
+          "by_stage": {
+            "items": {
+              "$ref": "#/components/schemas/ApiCostStageRow"
+            },
+            "type": "array",
+            "title": "By Stage"
+          },
+          "first_call_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Call At"
+          },
+          "last_call_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Call At"
+          },
+          "fx_rate_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Rate Min"
+          },
+          "fx_rate_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Rate Max"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "has_records",
+          "total",
+          "by_provider",
+          "by_stage"
+        ],
+        "title": "ProjectApiCostResponse"
+      },
+      "ProjectApiCostTotal": {
+        "properties": {
+          "cost_krw": {
+            "type": "number",
+            "title": "Cost Krw"
+          },
+          "calls": {
+            "type": "integer",
+            "title": "Calls"
+          },
+          "unknown_calls": {
+            "type": "integer",
+            "title": "Unknown Calls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cost_krw",
+          "calls",
+          "unknown_calls"
+        ],
+        "title": "ProjectApiCostTotal"
+      },
       "ProjectCreateRequest": {
         "properties": {
           "name": {
@@ -3956,6 +4600,20 @@
               }
             ],
             "title": "Footnote"
+          },
+          "visual_assets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SlideVisualAsset"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visual Assets"
           },
           "review_status": {
             "anyOf": [

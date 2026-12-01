@@ -25,6 +25,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
+# 모니터링 화면에 배포된 커밋을 보여 주기 위해 기록한다
+ARG GIT_SHA=""
+ENV APP_COMMIT=$GIT_SHA
+
 RUN mkdir -p /app/storage/media /app/storage/exports /app/storage/cache
 
 EXPOSE 8000
