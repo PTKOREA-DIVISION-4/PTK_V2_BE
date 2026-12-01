@@ -18,11 +18,16 @@ CHANNEL_SPECS: dict[str, dict[str, str]] = {
     "clien": {"label": "클리앙", "bg": "#0F766E", "fg": "#FFFFFF", "glyph": "CL"},
     "news_press": {"label": "뉴스·홍보", "bg": "#111111", "fg": "#FFFFFF", "glyph": "NEWS"},
     "perplexity_research": {"label": "웹 리서치", "bg": "#0E7490", "fg": "#FFFFFF", "glyph": "AI"},
+    "naver_kin": {"label": "네이버 지식iN", "bg": "#03C75A", "fg": "#FFFFFF", "glyph": "iN"},
+    "web_blog": {"label": "블로그", "bg": "#F59E0B", "fg": "#FFFFFF", "glyph": "B"},
+    "web_community": {"label": "해외·SNS 커뮤니티", "bg": "#475569", "fg": "#FFFFFF", "glyph": "COM"},
+    "web_document": {"label": "웹 문서", "bg": "#64748B", "fg": "#FFFFFF", "glyph": "WEB"},
     "official": {"label": "공식", "bg": "#E9501F", "fg": "#FFFFFF", "glyph": "OFF"},
 }
 
 
 def normalize_channel_key(raw: str | None) -> str:
+    """채널 키·한글 채널 이름 → 아이콘 키. 모르는 값은 '웹 문서' (공식 채널로 가정하지 않는다)."""
     val = (raw or "").strip().lower()
     if "kosis" in val or "통계청" in val:
         return "kosis_stats"
@@ -30,8 +35,12 @@ def normalize_channel_key(raw: str | None) -> str:
         return "instagram"
     if "youtube" in val or val == "yt" or "shorts" in val or "유튜브" in val or "쇼츠" in val:
         return "youtube"
-    if "blog" in val or "블로그" in val:
+    if "naver_kin" in val or "지식in" in val or "kin.naver" in val:
+        return "naver_kin"
+    if "naver_blog" in val or "네이버 블로그" in val or "blog.naver" in val:
         return "naver_blog"
+    if "blog" in val or "블로그" in val or "tistory" in val or "brunch" in val or "velog" in val:
+        return "web_blog"
     if "cafe" in val or "카페" in val:
         return "naver_cafe"
     if "datalab" in val or "데이터랩" in val or "naver" in val:
@@ -48,9 +57,11 @@ def normalize_channel_key(raw: str | None) -> str:
         return "news_press"
     if "perplexity" in val or "research" in val or "리서치" in val:
         return "perplexity_research"
+    if "web_community" in val or "커뮤니티" in val or "reddit" in val or "facebook" in val:
+        return "web_community"
     if "official" in val or "공식" in val:
         return "official"
-    return "official"
+    return "web_document"
 
 
 @lru_cache(maxsize=8)

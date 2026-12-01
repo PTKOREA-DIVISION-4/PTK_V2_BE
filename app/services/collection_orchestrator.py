@@ -30,6 +30,8 @@ from app.schemas.collection import CollectionRetryRequest, CollectionRunRequest
 from app.schemas.common import ProjectStage, SectionCode
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.kosis_stats_service import KOSIS_PROVIDER, collect_kosis_items
+from app.services.localization import refine_channel
+from app.services.press_relevance_service import normalize_press_date, split_snippet_date
 from app.services.research_query_planner import build_perplexity_queries
 from app.services.sns_ranking_service import SnsRankingService
 
@@ -322,7 +324,16 @@ class CollectionOrchestrator:
                         highlight_spans=spans,
                         sentiment="NEUTRAL",
                         review_status="PENDING",
-                        metadata_json={"citations": citations, "is_quote_verified": verified},
+                        metadata_json={
+                            "citations": citations,
+                            # 부록 출처 표에서 인용 URL 마다 페이지 제목을 보여 주기 위해 보관
+                            "citation_titles": {
+                                str(sr.get("url")): str(sr.get("title"))[:120]
+                                for sr in (res.get("search_results") or [])
+                                if isinstance(sr, dict) and sr.get("url") and sr.get("title")
+                            },
+                            "is_quote_verified": verified,
+                        },
                     )
                 )
 
@@ -562,7 +573,12 @@ class CollectionOrchestrator:
             for r in rows:
                 b_name = str(r.get("brand_name") or project.brand_name)
                 sec = SectionCode.OWN.value if b_name == project.brand_name else SectionCode.COMPETITOR.value
-                content = str(r.get("content") or r.get("title") or "")
+                # 검색 요약문 앞의 '2025. 5. 19. —' 같은 날짜를 보도일로 읽고 본문에서는 뗀다
+                snippet_date, snippet_body = split_snippet_date(
+                    str(r.get("content") or ""), reference=datetime.now(KST)
+                )
+                content = snippet_body or str(r.get("title") or "")
+                published_date = normalize_press_date(r.get("published_at")) or snippet_date
                 quote = extract_best_evidence_quote(content, [b_name, project.product_name])
                 spans, verified = compute_highlight_spans(content, quote)
                 entities.append(
@@ -582,7 +598,7 @@ class CollectionOrchestrator:
                         metadata_json={
                             "brand_name": b_name,
                             "topic_tag": r.get("topic_tag") or "일반 보도",
-                            "published_date_raw": r.get("published_at"),
+                            "published_date_raw": published_date,
                             "is_quote_verified": verified,
                         },
                     )
@@ -946,7 +962,8 @@ class CollectionOrchestrator:
                         project_id=project.id,
                         section_code=SectionCode.CONSUMER.value,
                         provider="APIFY",
-                        channel=str(r.get("channel") or "community_web"),
+                        # 일반 웹 결과는 주소로 나눈다 (블로그·유튜브·언론·지식iN·커뮤니티·웹 문서)
+                        channel=refine_channel(r.get("channel"), r.get("source_url")),
                         title=str(r.get("title") or "커뮤니티 게시글")[:480],
                         content=content,
                         source_url=r.get("source_url"),

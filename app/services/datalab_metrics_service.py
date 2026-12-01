@@ -126,7 +126,7 @@ class DataLabMetricsService:
                 "gap_pct": 0.0,
                 "macro_points": [],
                 "own_points": list(own_series.points_json or []) if own_series else [],
-                "headline_hint": "거시 수요와 자사 검색 추이의 비교 표본 부족",
+                "headline_hint": "",
             }
 
         if macro_series is not None:
@@ -169,7 +169,7 @@ class DataLabMetricsService:
         if is_decoupled and gap_pct < 0:
             headline_hint = (
                 f"거시 수요({macro_label} {macro_growth_pct:+.1f}%) 대비 자사({own_growth_pct:+.1f}%) "
-                f"역행 디커플링({gap_pct:+.1f}%p) 발생 — 시장 확대 수혜 이탈 점검 필요"
+                f"역행 디커플링({gap_pct:+.1f}%p) — 시장 확대 흐름에서 이탈"
             )
         elif is_decoupled and gap_pct > 0:
             headline_hint = (
