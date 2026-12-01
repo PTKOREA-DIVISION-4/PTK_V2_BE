@@ -388,12 +388,15 @@ class SlideBuilder:
             self._draw_reading_guide_bar(slide, reading_guide, top=body_top)
             body_top += 0.40
 
+        # 표·시각 자료가 없으면 본문이 곧 bullet 목록이므로, 같은 문장을 하단 띠에 다시 쓰지 않는다.
+        body_is_bullets = not has_table and not has_visual and not is_sns_top5 and not is_asis_tobe
         show_insight_strip = (
             bool(bullets)
             and not is_sns_top5
             and not is_asis_tobe
             and not is_appendix
             and not is_data_gap
+            and not body_is_bullets
         )
         body_bottom = 5.42 if show_insight_strip else 6.84
         body_height = max(2.0, body_bottom - body_top)
