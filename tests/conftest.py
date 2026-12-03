@@ -28,6 +28,9 @@ def _isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APIFY_API_TOKEN", "")
     monkeypatch.setenv("X_NCP_APIGW_API_KEY_ID", "")
     monkeypatch.setenv("X_NCP_APIGW_API_KEY", "")
+    # 로컬 .env 에 값이 있어도 테스트가 실제 KOSIS 를 부르거나 관리자 토큰에 영향받지 않게 한다
+    monkeypatch.setenv("KOSIS_API_KEY", "")
+    monkeypatch.setenv("ADMIN_TOKEN", "")
     get_settings.cache_clear()
 
 

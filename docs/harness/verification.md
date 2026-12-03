@@ -12,7 +12,7 @@ python3.12 -m venv .venv && source .venv/bin/activate && pip install -r requirem
 PYTHONPATH=. pytest -v
 ```
 
-- **V-1 [A 2026-11-27]** `pytest` 는 **실패 0건**이어야 한다. 2026-11-27 기준 결과: `6 passed`.
+- **V-1 [A 2026-11-27]** `pytest` 는 **실패 0건**이어야 한다. 2026-12-01 기준 결과: `111 passed`.
 - **V-2 [D]** PR 의 `## 검증` 에는 실행한 명령과 **실제 출력의 요약(통과/실패 개수)** 을 그대로 적는다. 실행하지 않았으면 "미실행"이라고 쓴다.
 
 ## 2. 상황별 추가 검증 [D]

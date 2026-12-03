@@ -88,7 +88,12 @@ class AnthropicClient(BaseApiClient):
                 "/v1/messages",
                 headers=headers,
                 json_body=payload,
-                cache_key_params={"system": system_prompt, "user": user_prompt, "attempt": attempt},
+                cache_key_params={
+                    "model": self.model,
+                    "system": system_prompt,
+                    "user": user_prompt,
+                    "attempt": attempt,
+                },
                 force_refresh=force_refresh or attempt > 0,
             )
             blocks = raw.get("content") or []

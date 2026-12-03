@@ -142,6 +142,30 @@ def merge_unique_rows(
         merged.append(r)
     return merged
 
+async def replace_source_items(session: AsyncSession, *conditions: Any, new_items: list[RawSourceItem]) -> None:
+    """조건에 맞는 기존 자료를 지우고 새로 넣되, 같은 URL 자료에 기획자가 해 둔 채택/제외 표시는 이어 붙인다.
+
+    재수집은 지우고 다시 넣는 방식이라 예전에는 채택·제외가 모두 PENDING 으로 돌아갔다.
+    """
+    decided = {
+        url: status
+        for url, status in (
+            await session.execute(
+                select(RawSourceItem.source_url, RawSourceItem.review_status).where(
+                    *conditions,
+                    RawSourceItem.source_url.is_not(None),
+                    RawSourceItem.review_status != "PENDING",
+                )
+            )
+        ).all()
+    }
+    await session.execute(delete(RawSourceItem).where(*conditions))
+    for item in new_items:
+        if item.source_url and item.source_url in decided:
+            item.review_status = decided[item.source_url]
+    session.add_all(new_items)
+
+
 class CollectionOrchestrator:
     """Runs multi-source async collection jobs with fault isolation, media archiving, and selective retry."""
 
@@ -176,11 +200,8 @@ class CollectionOrchestrator:
         if not subtasks:
             subtasks = list(ALL_COLLECTION_SUBTASKS)
 
-        project.current_stage = ProjectStage.COLLECT.value
-        await session.commit()
-
         subtask_keys = [s[0] for s in subtasks]
-        return await self.job_manager.start_job(
+        job = await self.job_manager.start_job(
             session,
             project_id=project_id,
             job_type="COLLECTION",
@@ -193,6 +214,12 @@ class CollectionOrchestrator:
             ),
             idempotency_key=idempotency_key,
         )
+        # 작업이 받아들여진 뒤에만, 그리고 앞 단계(설정·계획)에서만 수집 단계로 올린다.
+        # 검토·출력 단계에서 일부 출처를 다시 수집해도 단계를 되돌리지 않는다.
+        if project.current_stage in (ProjectStage.SETUP.value, ProjectStage.PLAN.value):
+            project.current_stage = ProjectStage.COLLECT.value
+            await session.commit()
+        return job
 
     async def retry_subtasks(
         self,
@@ -342,14 +369,13 @@ class CollectionOrchestrator:
 
             async with self._db_write_lock:
                 async with self.session_factory() as session:
-                    await session.execute(
-                        delete(RawSourceItem).where(
-                            RawSourceItem.project_id == project.id,
-                            RawSourceItem.provider == "PERPLEXITY",
-                            RawSourceItem.channel != "gap_fill",  # 장표 빈칸 보강 근거는 장표 생성 때 관리
-                        )
+                    await replace_source_items(
+                        session,
+                        RawSourceItem.project_id == project.id,
+                        RawSourceItem.provider == "PERPLEXITY",
+                        RawSourceItem.channel != "gap_fill",  # 장표 빈칸 보강 근거는 장표 생성 때 관리
+                        new_items=items,
                     )
-                    session.add_all(items)
                     await session.commit()
 
             msg = f"Perplexity 심층 리서치 {len(items)}/{len(queries)}건 저장 완료"
@@ -408,13 +434,12 @@ class CollectionOrchestrator:
 
             async with self._db_write_lock:
                 async with self.session_factory() as session:
-                    await session.execute(
-                        delete(RawSourceItem).where(
-                            RawSourceItem.project_id == project.id,
-                            RawSourceItem.provider == KOSIS_PROVIDER,
-                        )
+                    await replace_source_items(
+                        session,
+                        RawSourceItem.project_id == project.id,
+                        RawSourceItem.provider == KOSIS_PROVIDER,
+                        new_items=items,
                     )
-                    session.add_all(items)
                     await session.commit()
 
             await ctx.update_subtask(
@@ -606,13 +631,12 @@ class CollectionOrchestrator:
 
             async with self._db_write_lock:
                 async with self.session_factory() as session:
-                    await session.execute(
-                        delete(RawSourceItem).where(
-                            RawSourceItem.project_id == project.id,
-                            RawSourceItem.channel == "news_press",
-                        )
+                    await replace_source_items(
+                        session,
+                        RawSourceItem.project_id == project.id,
+                        RawSourceItem.channel == "news_press",
+                        new_items=entities,
                     )
-                    session.add_all(entities)
                     await session.commit()
 
             await ctx.update_subtask(
@@ -776,11 +800,11 @@ class CollectionOrchestrator:
             collab_label = f"{project.brand_name} 협업"
             async with self._db_write_lock:
                 async with self.session_factory() as session:
-                    await session.execute(
-                        delete(RawSourceItem).where(
-                            RawSourceItem.project_id == project.id,
-                            RawSourceItem.provider == "SCRAPECREATORS",
-                        )
+                    await replace_source_items(
+                        session,
+                        RawSourceItem.project_id == project.id,
+                        RawSourceItem.provider == "SCRAPECREATORS",
+                        new_items=raw_sources,
                     )
                     await session.execute(
                         delete(SnsTopPost).where(
@@ -788,7 +812,6 @@ class CollectionOrchestrator:
                             SnsTopPost.brand_label != collab_label,
                         )
                     )
-                    session.add_all(raw_sources)
                     session.add_all(top_entities)
                     await session.commit()
 
@@ -981,14 +1004,13 @@ class CollectionOrchestrator:
 
             async with self._db_write_lock:
                 async with self.session_factory() as session:
-                    await session.execute(
-                        delete(RawSourceItem).where(
-                            RawSourceItem.project_id == project.id,
-                            RawSourceItem.provider == "APIFY",
-                            RawSourceItem.channel != "news_press",
-                        )
+                    await replace_source_items(
+                        session,
+                        RawSourceItem.project_id == project.id,
+                        RawSourceItem.provider == "APIFY",
+                        RawSourceItem.channel != "news_press",
+                        new_items=entities,
                     )
-                    session.add_all(entities)
                     await session.commit()
 
             await ctx.update_subtask(
