@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from pptx import Presentation
+from pptx.oxml.ns import qn
 
 from app.models.collection import DataLabSeries
 from app.models.factbook import SlideDraft
@@ -56,6 +57,14 @@ class PPTXRenderer:
                 total_slides=len(ordered),
             )
 
+        _remove_default_shadows(prs)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         prs.save(str(output_path))
         return len(prs.slides)
+
+
+def _remove_default_shadows(prs: Presentation) -> None:
+    """도형마다 붙는 기본 테마 그림자를 끈다 (웹 카드처럼 그림자 없이 선 1px 만)."""
+    for slide in prs.slides:
+        for ref in slide.shapes._spTree.iter(qn("a:effectRef")):
+            ref.set("idx", "0")

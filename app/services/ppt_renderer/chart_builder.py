@@ -90,7 +90,7 @@ def build_datalab_trend_chart(
     _configure_korean_font()
     fig, ax = plt.subplots(figsize=(6.4, 3.3), dpi=200)
     # Division 4 monochrome + orange accent palette
-    palette = ["#111111", "#E9501F", "#6B7280", "#9CA3AF", "#D1D5DB"]
+    palette = ["#111111", "#E9501F", "#4A4A4A", "#8C8C8C", "#E5E5E5"]
 
     has_points = False
     x: list[str] = []
@@ -142,8 +142,8 @@ def build_datalab_trend_chart(
     ax.grid(axis="y", linestyle="--", alpha=0.35, color="#E5E5E5")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#D4D4D4")
-    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.spines["left"].set_color("#E5E5E5")
+    ax.spines["bottom"].set_color("#E5E5E5")
     if len(x) > 8:
         ax.xaxis.set_major_locator(MaxNLocator(nbins=8))
     ax.tick_params(axis="x", labelsize=7.5, rotation=20, colors="#4A4A4A")
@@ -225,7 +225,7 @@ def build_share_of_search_chart(
         ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
     else:
         colors = [
-            "#E9501F" if getattr(s, "owner_type", "") == "OWN" else "#262626"
+            "#E9501F" if getattr(s, "owner_type", "") == "OWN" else "#111111"
             for s in search_items
         ]
         bars = ax.barh(y_pos, search_vals, color=colors, height=0.52)
@@ -248,8 +248,8 @@ def build_share_of_search_chart(
     ax.set_xlabel("구간 합산 점유율 (%)", fontsize=8, color="#4A4A4A")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#D4D4D4")
-    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.spines["left"].set_color("#E5E5E5")
+    ax.spines["bottom"].set_color("#E5E5E5")
     ax.grid(axis="x", linestyle="--", alpha=0.35, color="#E5E5E5")
 
     fig.tight_layout()
@@ -292,8 +292,8 @@ def build_horizontal_bar_chart(
         ax.set_xlabel(f"단위: {unit}", fontsize=8, color="#4A4A4A")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#D4D4D4")
-    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.spines["left"].set_color("#E5E5E5")
+    ax.spines["bottom"].set_color("#E5E5E5")
     ax.grid(axis="x", linestyle="--", alpha=0.35, color="#E5E5E5")
 
     for bar, val in zip(bars, values):
@@ -377,8 +377,8 @@ def build_consumer_sentiment_chart(
     y_pos = list(range(len(labels)))
     bar_h = 0.48 if len(rows) > 1 else 0.40
 
-    ax.barh(y_pos, pos_pcts, height=bar_h, color="#1F8A5B", label="긍정")
-    ax.barh(y_pos, neu_pcts, left=pos_pcts, height=bar_h, color="#9CA3AF", label="중립")
+    ax.barh(y_pos, pos_pcts, height=bar_h, color="#111111", label="긍정")
+    ax.barh(y_pos, neu_pcts, left=pos_pcts, height=bar_h, color="#8C8C8C", label="중립")
     left_neg = [p + n for p, n in zip(pos_pcts, neu_pcts)]
     ax.barh(y_pos, neg_pcts, left=left_neg, height=bar_h, color="#DC2626", label="부정·우려")
 
@@ -399,8 +399,8 @@ def build_consumer_sentiment_chart(
     ax.legend(fontsize=8.2, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=3)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#D4D4D4")
-    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.spines["left"].set_color("#E5E5E5")
+    ax.spines["bottom"].set_color("#E5E5E5")
     ax.grid(axis="x", linestyle="--", alpha=0.30, color="#E5E5E5")
 
     if ax_ch is not None:
@@ -428,8 +428,8 @@ def build_consumer_sentiment_chart(
         ax_ch.set_title("채널별 소비자 발화 수", fontsize=9.5, fontweight="bold", color="#111111", loc="left", pad=6)
         for side in ("top", "right"):
             ax_ch.spines[side].set_visible(False)
-        ax_ch.spines["left"].set_color("#D4D4D4")
-        ax_ch.spines["bottom"].set_color("#D4D4D4")
+        ax_ch.spines["left"].set_color("#E5E5E5")
+        ax_ch.spines["bottom"].set_color("#E5E5E5")
         ax_ch.tick_params(axis="x", labelsize=8, colors="#4A4A4A")
 
     fig.tight_layout()
@@ -465,8 +465,8 @@ def build_price_discount_chart(
     fig, ax = plt.subplots(figsize=(5.8, fig_h), dpi=200)
     y_pos = list(range(len(labels)))
     for y, lp, sp in zip(y_pos, list_vals, sale_vals):
-        ax.plot([sp, lp], [y, y], color="#D4D4D4", linewidth=3.2, solid_capstyle="round", zorder=1)
-    ax.scatter(list_vals, y_pos, s=58, color="#9CA3AF", zorder=2, label="공식 정가")
+        ax.plot([sp, lp], [y, y], color="#E5E5E5", linewidth=3.2, solid_capstyle="round", zorder=1)
+    ax.scatter(list_vals, y_pos, s=58, color="#8C8C8C", zorder=2, label="공식 정가")
     ax.scatter(sale_vals, y_pos, s=58, color="#E9501F", zorder=3, label="실판매/할인가")
 
     max_v = max(list_vals + sale_vals + [1.0])
@@ -495,7 +495,7 @@ def build_price_discount_chart(
     ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
     for side in ("top", "right", "left"):
         ax.spines[side].set_visible(False)
-    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.spines["bottom"].set_color("#E5E5E5")
     ax.tick_params(axis="y", length=0)
     ax.grid(axis="x", linestyle="--", alpha=0.35, color="#E5E5E5")
 
@@ -580,7 +580,7 @@ def build_press_brand_topic_chart(
         return None
     _configure_korean_font()
     topic_list = [str(t)[:12] for t in topics[:5]]
-    palette = ["#111111", "#E9501F", "#6B7280", "#9CA3AF", "#D1D5DB"]
+    palette = ["#111111", "#E9501F", "#4A4A4A", "#8C8C8C", "#E5E5E5"]
     labels = [str(r["brand"])[:14] for r in valid]
     counts = [[int(v or 0) for v in (r.get("counts") or [])][: len(topic_list)] for r in valid]
     counts = [c + [0] * (len(topic_list) - len(c)) for c in counts]
@@ -610,8 +610,8 @@ def build_press_brand_topic_chart(
     ax.legend(fontsize=7.8, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=min(5, len(topic_list)))
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
-    ax.spines["left"].set_color("#D4D4D4")
-    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.spines["left"].set_color("#E5E5E5")
+    ax.spines["bottom"].set_color("#E5E5E5")
     ax.grid(axis="x", linestyle="--", alpha=0.30, color="#E5E5E5")
 
     fig.tight_layout()
@@ -688,10 +688,10 @@ def build_marketing_heatmap_chart(
         matrix.append(row_vals)
 
     color_map = {
-        1: ("#F5F5F5", "#8C8C8C"),
+        1: ("#FAFAFA", "#8C8C8C"),
         2: ("#E5E5E5", "#111111"),
-        3: ("#262626", "#FFFFFF"),
-        4: ("#F48A66", "#111111"),
+        3: ("#F9C8B8", "#111111"),
+        4: ("#111111", "#FFFFFF"),
         5: ("#E9501F", "#FFFFFF"),
     }
 
@@ -701,8 +701,8 @@ def build_marketing_heatmap_chart(
     for r_idx, row_vals in enumerate(matrix):
         y = len(axes_labels) - 1 - r_idx
         for c_idx, val in enumerate(row_vals):
-            bg, fg = color_map.get(val, ("#F5F5F5", "#111111"))
-            rect = plt.Rectangle((c_idx + 0.05, y + 0.08), 0.90, 0.84, facecolor=bg, edgecolor="#D4D4D4", linewidth=0.8)
+            bg, fg = color_map.get(val, ("#FAFAFA", "#111111"))
+            rect = plt.Rectangle((c_idx + 0.05, y + 0.08), 0.90, 0.84, facecolor=bg, edgecolor="#E5E5E5", linewidth=0.8)
             ax.add_patch(rect)
             ax.text(
                 c_idx + 0.5,
@@ -753,8 +753,8 @@ def build_positioning_map_chart(
     max_y = max(growth_vals + [10.0]) + 10.0
 
     fig, ax = plt.subplots(figsize=(5.8, 3.3), dpi=200)
-    ax.axvline(mid_x, color="#D4D4D4", linestyle="--", linewidth=1.1, zorder=1)
-    ax.axhline(mid_y, color="#D4D4D4", linestyle="--", linewidth=1.1, zorder=1)
+    ax.axvline(mid_x, color="#E5E5E5", linestyle="--", linewidth=1.1, zorder=1)
+    ax.axhline(mid_y, color="#E5E5E5", linestyle="--", linewidth=1.1, zorder=1)
 
     for idx, p in enumerate(valid):
         x = float(p.get("sos") or 0.0)
@@ -786,7 +786,7 @@ def build_positioning_map_chart(
 
     ax.set_xlim(0, max_x)
     ax.set_ylim(min_y, max_y)
-    ax.text(max_x * 0.97, max_y - 2.0, "고점유·성장 우위", ha="right", va="top", fontsize=7.5, color="#1F8A5B", fontweight="bold")
+    ax.text(max_x * 0.97, max_y - 2.0, "고점유·성장 우위", ha="right", va="top", fontsize=7.5, color="#111111", fontweight="bold")
     ax.text(max_x * 0.03, min_y + 2.0, "저점유·정체 구간", ha="left", va="bottom", fontsize=7.5, color="#8C8C8C")
     ax.set_title(title[:46], fontsize=9.8, fontweight="bold", color="#111111", pad=22, loc="left")
     ax.set_xlabel("검색 점유율 (%)", fontsize=8.2, color="#4A4A4A")
@@ -794,8 +794,8 @@ def build_positioning_map_chart(
     ax.legend(fontsize=8.0, frameon=False, loc="lower left", bbox_to_anchor=(0.0, 1.01), ncol=2)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.spines["left"].set_color("#D4D4D4")
-    ax.spines["bottom"].set_color("#D4D4D4")
+    ax.spines["left"].set_color("#E5E5E5")
+    ax.spines["bottom"].set_color("#E5E5E5")
     ax.grid(linestyle=":", alpha=0.35, color="#E5E5E5")
 
     fig.tight_layout()
@@ -825,7 +825,7 @@ def build_decoupling_dual_chart(
 
     fig, axes = plt.subplots(1, 2, figsize=(6.4, 3.3), dpi=200)
     panels = [
-        (axes[0], macro_pts, f"{macro_lbl} ({macro_g:+.1f}%)", "#1F8A5B" if macro_g >= 0 else "#475569"),
+        (axes[0], macro_pts, f"{macro_lbl} ({macro_g:+.1f}%)", "#111111" if macro_g >= 0 else "#4A4A4A"),
         (axes[1], own_pts, f"{own_lbl} ({own_g:+.1f}%)", "#DC2626" if own_g < 0 else "#E9501F"),
     ]
     for ax, pts, subtitle, color in panels:
@@ -840,8 +840,8 @@ def build_decoupling_dual_chart(
         ax.set_title(subtitle, fontsize=9.0, fontweight="bold", color=color, loc="left", pad=8)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
-        ax.spines["left"].set_color("#D4D4D4")
-        ax.spines["bottom"].set_color("#D4D4D4")
+        ax.spines["left"].set_color("#E5E5E5")
+        ax.spines["bottom"].set_color("#E5E5E5")
         ax.grid(axis="y", linestyle="--", alpha=0.35, color="#E5E5E5")
         ax.tick_params(axis="y", labelsize=7.5, colors="#4A4A4A")
         ax.yaxis.set_major_formatter(_KOREAN_FORMATTER)

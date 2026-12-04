@@ -12,16 +12,17 @@ COLOR_BLACK = RGBColor(17, 17, 17)         # #111111 Primary ink, cover, table h
 COLOR_ORANGE = RGBColor(233, 80, 31)       # #E9501F Point accent (restrained)
 COLOR_WHITE = RGBColor(255, 255, 255)      # #FFFFFF Slide surface
 COLOR_SURFACE = RGBColor(250, 250, 250)    # #FAFAFA Subtle card fill
-COLOR_MUTED_BG = RGBColor(245, 245, 245)   # #F5F5F5 Tag / strip background
+COLOR_ACCENT_SOFT = RGBColor(255, 243, 238)  # #FFF3EE Orange tint (highlight fill)
+COLOR_MUTED_BG = COLOR_SURFACE  # 호환용 별칭
 COLOR_BORDER = RGBColor(229, 229, 229)     # #E5E5E5 1px divider
-COLOR_BORDER_STRONG = RGBColor(212, 212, 212)
+COLOR_BORDER_STRONG = COLOR_BORDER  # 호환용 별칭
 COLOR_TEXT_MAIN = RGBColor(17, 17, 17)     # #111111
 COLOR_TEXT_SUB = RGBColor(74, 74, 74)      # #4A4A4A
 COLOR_TEXT_MUTED = RGBColor(140, 140, 140) # #8C8C8C
 
 # Semantic feedback accents
-COLOR_GREEN = RGBColor(31, 138, 91)        # #1F8A5B Positive
-COLOR_AMBER = RGBColor(217, 119, 6)        # #D97706 Key Issue / Warning
+COLOR_GREEN = COLOR_BLACK  # 긍정도 검정 (웹과 동일, 색 수 최소화)
+COLOR_AMBER = COLOR_ORANGE  # 경고도 주황 하나로
 COLOR_RED = RGBColor(220, 38, 38)          # #DC2626 Negative / Risk
 
 # Backward-compatible aliases for existing helpers/tests
@@ -33,6 +34,11 @@ COLOR_SLATE_700 = COLOR_TEXT_SUB
 COLOR_SLATE_500 = COLOR_TEXT_MUTED
 COLOR_CARD_BG = COLOR_SURFACE
 COLOR_HEADCOPY_BG = COLOR_SURFACE
+
+# 두께·라운드는 한 가지씩 (웹 1px 선, 8px 라운드와 같은 기준)
+LINE_PT = 0.75   # 모든 테두리·구분선
+RULE_IN = 0.0104  # 사각형으로 그리는 구분선 높이 (1px)
+RADIUS_IN = 0.08  # 모든 둥근 도형의 반경
 
 FONT_FAMILY = "Pretendard"
 
