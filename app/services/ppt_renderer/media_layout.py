@@ -12,7 +12,6 @@ from pptx.util import Inches, Pt
 from app.services.deck_blueprint import clean_slide_text, smart_truncate
 from app.services.ppt_renderer.theme import (
     COLOR_BORDER,
-    COLOR_BORDER_STRONG,
     COLOR_ORANGE,
     COLOR_SURFACE,
     COLOR_TEXT_MAIN,
@@ -86,16 +85,6 @@ def render_sns_top5_grid(
 
     for idx, card in enumerate(cards):
         left = margin_x + idx * (card_w + gap)
-        top_rule = slide.shapes.add_shape(
-            MSO_SHAPE.RECTANGLE,
-            Inches(left),
-            Inches(top),
-            Inches(card_w),
-            Inches(0.035),
-        )
-        top_rule.fill.solid()
-        top_rule.fill.fore_color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER_STRONG
-        top_rule.line.fill.background()
 
         meta = card.get("metadata") or {}
         rank_title = clean_slide_text(str(card.get("title") or f"TOP {idx + 1}"))
@@ -143,7 +132,7 @@ def render_sns_top5_grid(
             placeholder.fill.solid()
             placeholder.fill.fore_color.rgb = COLOR_SURFACE
             placeholder.line.color.rgb = COLOR_BORDER
-            placeholder.line.width = Pt(0.5)
+            placeholder.line.width = Pt(0.75)
             ptf = placeholder.text_frame
             ptf.word_wrap = True
             pp = ptf.paragraphs[0]

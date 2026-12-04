@@ -35,11 +35,13 @@ from app.services.ppt_renderer.channel_icons import CHANNEL_SPECS, normalize_cha
 from app.services.ppt_renderer.media_layout import add_contained_image, render_sns_top5_grid
 from app.services.slide_pagination import APPENDIX_ROWS_PER_PAGE, MAX_TABLE_ROWS
 from app.services.ppt_renderer.theme import (
+    COLOR_ACCENT_SOFT,
     COLOR_BORDER,
-    COLOR_BORDER_STRONG,
+    LINE_PT,
+    RADIUS_IN,
+    RULE_IN,
     COLOR_BLACK,
     COLOR_GREEN,
-    COLOR_MUTED_BG,
     COLOR_ORANGE,
     COLOR_RED,
     COLOR_SURFACE,
@@ -66,6 +68,11 @@ from app.services.ppt_renderer.theme import (
     TYPO_TABLE_CELL,
     TYPO_TABLE_HEADER,
 )
+
+def _radius_adj(shape: Any) -> float:
+    """둥근 도형의 반경을 크기와 상관없이 RADIUS_IN 하나로 맞춘다."""
+    short = min(int(shape.width), int(shape.height)) or 1
+    return min(0.5, int(Inches(RADIUS_IN)) / short)
 
 
 def short_url_label(url: str, max_len: int = 46) -> str:
@@ -269,15 +276,7 @@ class SlideBuilder:
         bg.fill.fore_color.rgb = COLOR_BLACK
         bg.line.fill.background()
 
-        top_bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), SLIDE_WIDTH, Inches(0.06))
-        top_bar.fill.solid()
-        top_bar.fill.fore_color.rgb = COLOR_ORANGE
-        top_bar.line.fill.background()
 
-        accent = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.85), Inches(1.85), Inches(0.10), Inches(3.2))
-        accent.fill.solid()
-        accent.fill.fore_color.rgb = COLOR_ORANGE
-        accent.line.fill.background()
 
         tb = slide.shapes.add_textbox(Inches(1.18), Inches(1.80), Inches(10.8), Inches(3.8))
         tf = tb.text_frame
@@ -493,10 +492,6 @@ class SlideBuilder:
         bg.fill.fore_color.rgb = COLOR_BLACK
         bg.line.fill.background()
 
-        top_edge = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), SLIDE_WIDTH, Inches(0.06))
-        top_edge.fill.solid()
-        top_edge.fill.fore_color.rgb = COLOR_ORANGE
-        top_edge.line.fill.background()
 
         num_box = slide.shapes.add_textbox(Inches(11.6), Inches(0.68), Inches(1.2), Inches(0.36))
         np = num_box.text_frame.paragraphs[0]
@@ -506,10 +501,6 @@ class SlideBuilder:
         np.font.bold = True
         np.font.color.rgb = COLOR_TEXT_MUTED
 
-        stripe = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.85), Inches(2.15), Inches(0.10), Inches(2.55))
-        stripe.fill.solid()
-        stripe.fill.fore_color.rgb = COLOR_ORANGE
-        stripe.line.fill.background()
 
         label_box = slide.shapes.add_textbox(Inches(1.18), Inches(2.12), Inches(11.3), Inches(0.42))
         ltf = label_box.text_frame
@@ -554,10 +545,6 @@ class SlideBuilder:
     ) -> None:
         """Minimal 2-column editorial INDEX layout synchronized with Web Studio."""
         slide = prs.slides.add_slide(prs.slide_layouts[6])
-        top_edge = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), SLIDE_WIDTH, Inches(0.03))
-        top_edge.fill.solid()
-        top_edge.fill.fore_color.rgb = COLOR_ORANGE
-        top_edge.line.fill.background()
 
         # Left minimal anchor column
         left_box = slide.shapes.add_textbox(Inches(0.65), Inches(0.75), Inches(3.2), Inches(2.6))
@@ -570,10 +557,6 @@ class SlideBuilder:
         p_idx.font.bold = True
         p_idx.font.color.rgb = COLOR_BLACK
 
-        bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.68), Inches(1.52), Inches(0.55), Inches(0.05))
-        bar.fill.solid()
-        bar.fill.fore_color.rgb = COLOR_ORANGE
-        bar.line.fill.background()
 
         sub_box = slide.shapes.add_textbox(Inches(0.65), Inches(1.78), Inches(3.2), Inches(1.4))
         stf = sub_box.text_frame
@@ -627,7 +610,7 @@ class SlideBuilder:
             mp.font.bold = True
             mp.font.color.rgb = COLOR_TEXT_SUB
 
-            line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(4.30), Inches(ry + row_h - 0.08), Inches(8.40), Inches(0.015))
+            line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(4.30), Inches(ry + row_h - 0.08), Inches(8.40), Inches(RULE_IN))
             line.fill.solid()
             line.fill.fore_color.rgb = COLOR_BORDER
             line.line.fill.background()
@@ -643,10 +626,6 @@ class SlideBuilder:
         *,
         title_style: dict[str, Any] | None = None,
     ) -> None:
-        top_edge = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0), Inches(0), SLIDE_WIDTH, Inches(0.025))
-        top_edge.fill.solid()
-        top_edge.fill.fore_color.rgb = COLOR_ORANGE
-        top_edge.line.fill.background()
 
         badge_text = "00. 목차" if draft.slide_type == "INDEX" else SECTION_BADGE_LABELS.get(draft.section_code, draft.section_code)
         title_txt = clean_slide_text(draft.title)
@@ -713,7 +692,7 @@ class SlideBuilder:
         p.font.color.rgb = COLOR_TEXT_MAIN
         _apply_style_to_paragraph(p, style, apply_runs=False)
 
-        divider = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(1.14), Inches(12.23), Inches(0.012))
+        divider = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(1.14), Inches(12.23), Inches(RULE_IN))
         divider.fill.solid()
         divider.fill.fore_color.rgb = COLOR_BORDER
         divider.line.fill.background()
@@ -753,10 +732,6 @@ class SlideBuilder:
             bg.fill.fore_color.rgb = COLOR_SURFACE
             bg.line.fill.background()
 
-            accent = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(left), Inches(top), Inches(card_w), Inches(0.03))
-            accent.fill.solid()
-            accent.fill.fore_color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BLACK
-            accent.line.fill.background()
 
             tb = slide.shapes.add_textbox(Inches(left + 0.12), Inches(top + 0.06), Inches(card_w - 0.24), Inches(height - 0.08))
             tf = tb.text_frame
@@ -1153,9 +1128,9 @@ class SlideBuilder:
         width: float,
         height: float,
     ) -> None:
-        top_rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(left), Inches(top), Inches(width), Inches(0.025))
+        top_rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(left), Inches(top), Inches(width), Inches(RULE_IN))
         top_rule.fill.solid()
-        top_rule.fill.fore_color.rgb = COLOR_BLACK
+        top_rule.fill.fore_color.rgb = COLOR_BORDER
         top_rule.line.fill.background()
 
         hdr_tb = slide.shapes.add_textbox(Inches(left), Inches(top + 0.06), Inches(width), Inches(0.24))
@@ -1218,7 +1193,7 @@ class SlideBuilder:
                     Inches(left),
                     Inches(ry + row_h - 0.04),
                     Inches(width),
-                    Inches(0.01),
+                    Inches(RULE_IN),
                 )
                 sep.fill.solid()
                 sep.fill.fore_color.rgb = COLOR_BORDER
@@ -1235,10 +1210,6 @@ class SlideBuilder:
         col_w = (12.23 - col_gap * max(0, len(items) - 1)) / len(items)
         for idx, b in enumerate(items):
             cx = 0.55 + idx * (col_w + col_gap)
-            bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(cx), Inches(top), Inches(col_w), Inches(0.025))
-            bar.fill.solid()
-            bar.fill.fore_color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BLACK
-            bar.line.fill.background()
 
             box = slide.shapes.add_textbox(Inches(cx), Inches(top + 0.08), Inches(col_w), Inches(height - 0.08))
             tf = box.text_frame
@@ -1274,7 +1245,7 @@ class SlideBuilder:
         items = bullets[:3]
         if not items:
             return
-        top_line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(top), Inches(12.23), Inches(0.012))
+        top_line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.55), Inches(top), Inches(12.23), Inches(RULE_IN))
         top_line.fill.solid()
         top_line.fill.fore_color.rgb = COLOR_BORDER
         top_line.line.fill.background()
@@ -1309,11 +1280,11 @@ class SlideBuilder:
                     Inches(col_w),
                     Inches(height - 0.14),
                 )
-                card_bg.adjustments[0] = 0.08
+                card_bg.adjustments[0] = _radius_adj(card_bg)
                 card_bg.fill.solid()
                 card_bg.fill.fore_color.rgb = COLOR_SURFACE
                 card_bg.line.color.rgb = COLOR_BORDER
-                card_bg.line.width = Pt(0.75)
+                card_bg.line.width = Pt(LINE_PT)
 
             box = slide.shapes.add_textbox(
                 Inches(cx + (0.10 if is_bridge else 0.0)),
@@ -1372,10 +1343,6 @@ class SlideBuilder:
 
         for idx, (col_title, items, accent_color) in enumerate(columns):
             left = margin_x + idx * (col_w + gap)
-            bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(left), Inches(top), Inches(col_w), Inches(0.05))
-            bar.fill.solid()
-            bar.fill.fore_color.rgb = accent_color
-            bar.line.fill.background()
 
             hdr_tb = slide.shapes.add_textbox(Inches(left), Inches(top + 0.12), Inches(col_w), Inches(0.36))
             htf = hdr_tb.text_frame
@@ -1407,7 +1374,7 @@ class SlideBuilder:
                     MSO_SHAPE.RECTANGLE,
                     Inches(left + col_w + gap / 2.0),
                     Inches(top + 0.10),
-                    Inches(0.012),
+                    Inches(RULE_IN),
                     Inches(height - 0.25),
                 )
                 div.fill.solid()
@@ -1421,7 +1388,7 @@ class SlideBuilder:
             Inches(left),
             Inches(top),
             Inches(width),
-            Inches(0.014),
+            Inches(RULE_IN),
         )
         rule.fill.solid()
         rule.fill.fore_color.rgb = COLOR_BORDER
@@ -1491,8 +1458,8 @@ class SlideBuilder:
         col_w = 5.95
         gap = 0.33
         columns = [
-            ("긍정 소비자 반응", COLOR_GREEN, RGBColor(0xF2, 0xFB, 0xF6), pos_quotes[:4], 0.55),
-            ("부정·개선 요구 반응", COLOR_RED, RGBColor(0xFD, 0xF3, 0xF3), neg_quotes[:4], 0.55 + col_w + gap),
+            ("긍정 소비자 반응", COLOR_GREEN, COLOR_SURFACE, pos_quotes[:4], 0.55),
+            ("부정·개선 요구 반응", COLOR_RED, COLOR_SURFACE, neg_quotes[:4], 0.55 + col_w + gap),
         ]
 
         header_h = 0.38
@@ -1501,7 +1468,7 @@ class SlideBuilder:
             bar.fill.solid()
             bar.fill.fore_color.rgb = tint
             bar.line.color.rgb = accent
-            bar.line.width = Pt(1)
+            bar.line.width = Pt(LINE_PT)
             tf = bar.text_frame
             tf.vertical_anchor = MSO_ANCHOR.MIDDLE
             p = tf.paragraphs[0]
@@ -1519,7 +1486,7 @@ class SlideBuilder:
                     Inches(col_w),
                     Inches(max(0.8, height - header_h - 0.18)),
                 )
-                empty_box.adjustments[0] = 0.04
+                empty_box.adjustments[0] = _radius_adj(empty_box)
                 empty_box.fill.solid()
                 empty_box.fill.fore_color.rgb = COLOR_SURFACE
                 empty_box.line.color.rgb = COLOR_BORDER
@@ -1545,22 +1512,12 @@ class SlideBuilder:
                     Inches(col_w),
                     Inches(card_h),
                 )
-                card.adjustments[0] = 0.04
+                card.adjustments[0] = _radius_adj(card)
                 card.fill.solid()
                 card.fill.fore_color.rgb = COLOR_WHITE
                 card.line.color.rgb = COLOR_BORDER
-                card.line.width = Pt(0.75)
+                card.line.width = Pt(LINE_PT)
 
-                accent_bar = slide.shapes.add_shape(
-                    MSO_SHAPE.RECTANGLE,
-                    Inches(col_left + 0.08),
-                    Inches(cy + 0.10),
-                    Inches(0.05),
-                    Inches(max(0.25, card_h - 0.20)),
-                )
-                accent_bar.fill.solid()
-                accent_bar.fill.fore_color.rgb = accent
-                accent_bar.line.fill.background()
 
                 tb = slide.shapes.add_textbox(
                     Inches(col_left + 0.22),
@@ -1619,7 +1576,7 @@ class SlideBuilder:
         def _line(y: float, color: RGBColor, weight: float) -> None:
             ln = slide.shapes.add_connector(1, Inches(left), Inches(y), Inches(left + width), Inches(y))
             ln.line.color.rgb = color
-            ln.line.width = Pt(weight)
+            ln.line.width = Pt(LINE_PT)
 
         def _cell(x: float, y: float, w: float, h: float, text: str, size: Any, bold: bool, color: RGBColor) -> None:
             box = slide.shapes.add_textbox(Inches(x + pad), Inches(y), Inches(w - pad * 2), Inches(h))
@@ -1643,12 +1600,6 @@ class SlideBuilder:
         row_h = min(1.35, (height - header_h) / len(rows))
         for r_idx, row in enumerate(rows):
             y = top + header_h + r_idx * row_h
-            accent = slide.shapes.add_shape(
-                MSO_SHAPE.RECTANGLE, Inches(left), Inches(y + row_h * 0.3), Inches(0.05), Inches(row_h * 0.4)
-            )
-            accent.fill.solid()
-            accent.fill.fore_color.rgb = COLOR_ORANGE if (not highlight_rows or r_idx in highlight_rows) else COLOR_BORDER
-            accent.line.fill.background()
             cells = (list(row) + [""] * n_cols)[:n_cols]
             for c in range(n_cols):
                 text = display_cell_text(cells[c])
@@ -1711,11 +1662,11 @@ class SlideBuilder:
             cx = 0.55 + (idx % cols) * (card_w + gap)
             cy = top + (idx // cols) * (card_h + gap)
             card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx), Inches(cy), Inches(card_w), Inches(card_h))
-            card.adjustments[0] = 0.05
+            card.adjustments[0] = _radius_adj(card)
             card.fill.solid()
             card.fill.fore_color.rgb = COLOR_SURFACE
             card.line.color.rgb = COLOR_BORDER
-            card.line.width = Pt(0.75)
+            card.line.width = Pt(LINE_PT)
 
             platform = clean_slide_text(str(row[0]))
             key = normalize_channel_key(platform)
@@ -1735,7 +1686,7 @@ class SlideBuilder:
                 pill = slide.shapes.add_shape(
                     MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx + card_w - 1.72), Inches(cy + 0.22), Inches(1.52), Inches(0.36)
                 )
-                pill.adjustments[0] = 0.5
+                pill.adjustments[0] = _radius_adj(pill)
                 pill.fill.solid()
                 pill.fill.fore_color.rgb = COLOR_ORANGE
                 pill.line.fill.background()
@@ -1780,7 +1731,7 @@ class SlideBuilder:
                 _text(cx + 0.20, by - 0.02, label_w, 0.24, [(b_label, TYPO_FOOTNOTE, False, COLOR_TEXT_SUB)])
                 track = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(cx + 0.20 + label_w), Inches(by + 0.03), Inches(track_w), Inches(0.14))
                 track.fill.solid()
-                track.fill.fore_color.rgb = COLOR_MUTED_BG
+                track.fill.fore_color.rgb = COLOR_SURFACE
                 track.line.fill.background()
                 if b_frac > 0:
                     bar = slide.shapes.add_shape(
@@ -1811,11 +1762,11 @@ class SlideBuilder:
             scene, constraint, gain, loss = cells[0], cells[1], cells[2], cells[3]
             cx = 0.55 + idx * (card_w + gap)
             card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(cx), Inches(top), Inches(card_w), Inches(height))
-            card.adjustments[0] = 0.04
+            card.adjustments[0] = _radius_adj(card)
             card.fill.solid()
             card.fill.fore_color.rgb = COLOR_WHITE
             card.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
-            card.line.width = Pt(1.0 if idx == 0 else 0.75)
+            card.line.width = Pt(LINE_PT)
 
             tb = slide.shapes.add_textbox(Inches(cx + 0.16), Inches(top + 0.12), Inches(card_w - 0.32), Inches(height - 0.24))
             tf = tb.text_frame
@@ -1861,18 +1812,8 @@ class SlideBuilder:
         bar.fill.solid()
         bar.fill.fore_color.rgb = COLOR_SURFACE
         bar.line.color.rgb = COLOR_BORDER
-        bar.line.width = Pt(0.5)
+        bar.line.width = Pt(LINE_PT)
 
-        accent = slide.shapes.add_shape(
-            MSO_SHAPE.RECTANGLE,
-            Inches(0.55),
-            Inches(top),
-            Inches(0.06),
-            Inches(0.34),
-        )
-        accent.fill.solid()
-        accent.fill.fore_color.rgb = COLOR_BLACK
-        accent.line.fill.background()
 
         tb = slide.shapes.add_textbox(Inches(0.68), Inches(top + 0.03), Inches(12.0), Inches(0.28))
         tf = tb.text_frame
@@ -1938,9 +1879,9 @@ class SlideBuilder:
         height: float,
     ) -> None:
         columns = [
-            ("① 자사 브랜드 태그", list(hashtag_3way.get("own_tags") or []), COLOR_ORANGE, RGBColor(0xFF, 0xF4, 0xEE)),
+            ("① 자사 브랜드 태그", list(hashtag_3way.get("own_tags") or []), COLOR_ORANGE, COLOR_ACCENT_SOFT),
             ("② 경쟁사 태그", list(hashtag_3way.get("competitor_tags") or []), COLOR_BLACK, COLOR_SURFACE),
-            ("③ 행동·포맷 트렌드 태그", list(hashtag_3way.get("behavior_trend_tags") or []), COLOR_GREEN, RGBColor(0xF2, 0xFB, 0xF6)),
+            ("③ 행동·포맷 트렌드 태그", list(hashtag_3way.get("behavior_trend_tags") or []), COLOR_GREEN, COLOR_SURFACE),
         ]
         gap = 0.22
         col_w = (12.23 - gap * 2) / 3.0
@@ -1956,11 +1897,11 @@ class SlideBuilder:
                 Inches(col_w),
                 Inches(0.38),
             )
-            hdr.adjustments[0] = 0.08
+            hdr.adjustments[0] = _radius_adj(hdr)
             hdr.fill.solid()
             hdr.fill.fore_color.rgb = tint
             hdr.line.color.rgb = accent
-            hdr.line.width = Pt(1.0)
+            hdr.line.width = Pt(LINE_PT)
             htf = hdr.text_frame
             htf.vertical_anchor = MSO_ANCHOR.MIDDLE
             hp = htf.paragraphs[0]
@@ -1977,11 +1918,11 @@ class SlideBuilder:
                 Inches(col_w),
                 Inches(max(0.9, col_h - 0.44)),
             )
-            body.adjustments[0] = 0.04
+            body.adjustments[0] = _radius_adj(body)
             body.fill.solid()
             body.fill.fore_color.rgb = COLOR_WHITE
             body.line.color.rgb = COLOR_BORDER
-            body.line.width = Pt(0.75)
+            body.line.width = Pt(LINE_PT)
 
             tb = slide.shapes.add_textbox(
                 Inches(cx + 0.14),
@@ -2019,7 +1960,7 @@ class SlideBuilder:
             Inches(12.23),
             Inches(banner_h),
         )
-        banner.adjustments[0] = 0.08
+        banner.adjustments[0] = _radius_adj(banner)
         banner.fill.solid()
         banner.fill.fore_color.rgb = COLOR_SURFACE
         banner.line.color.rgb = COLOR_BORDER
@@ -2070,11 +2011,11 @@ class SlideBuilder:
             Inches(left_w),
             Inches(height),
         )
-        frame.adjustments[0] = 0.03
+        frame.adjustments[0] = _radius_adj(frame)
         frame.fill.solid()
         frame.fill.fore_color.rgb = COLOR_WHITE
         frame.line.color.rgb = COLOR_BORDER
-        frame.line.width = Pt(1.0)
+        frame.line.width = Pt(LINE_PT)
 
         chrome = slide.shapes.add_shape(
             MSO_SHAPE.RECTANGLE,
@@ -2086,7 +2027,7 @@ class SlideBuilder:
         chrome.fill.solid()
         chrome.fill.fore_color.rgb = COLOR_SURFACE
         chrome.line.color.rgb = COLOR_BORDER
-        chrome.line.width = Pt(0.5)
+        chrome.line.width = Pt(LINE_PT)
         ctf = chrome.text_frame
         ctf.vertical_anchor = MSO_ANCHOR.MIDDLE
         cp = ctf.paragraphs[0]
@@ -2140,7 +2081,7 @@ class SlideBuilder:
             Inches(left_w - 0.44),
             Inches(zone2_h),
         )
-        metrics_bg.adjustments[0] = 0.12
+        metrics_bg.adjustments[0] = _radius_adj(metrics_bg)
         metrics_bg.fill.solid()
         metrics_bg.fill.fore_color.rgb = COLOR_SURFACE
         metrics_bg.line.color.rgb = COLOR_BORDER
@@ -2155,9 +2096,9 @@ class SlideBuilder:
                     Inches(pill_w),
                     Inches(0.32),
                 )
-                pill.adjustments[0] = 0.2
+                pill.adjustments[0] = _radius_adj(pill)
                 pill.fill.solid()
-                pill.fill.fore_color.rgb = COLOR_WHITE if b_i > 0 else RGBColor(0xFF, 0xF4, 0xEE)
+                pill.fill.fore_color.rgb = COLOR_WHITE if b_i > 0 else COLOR_ACCENT_SOFT
                 pill.line.color.rgb = COLOR_ORANGE if b_i == 0 else COLOR_BORDER
                 ptf = pill.text_frame
                 ptf.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -2179,7 +2120,7 @@ class SlideBuilder:
             Inches(left_w - 0.44),
             Inches(zone3_h),
         )
-        snip_bg.adjustments[0] = 0.06
+        snip_bg.adjustments[0] = _radius_adj(snip_bg)
         snip_bg.fill.solid()
         snip_bg.fill.fore_color.rgb = COLOR_WHITE
         snip_bg.line.color.rgb = COLOR_BORDER
@@ -2210,11 +2151,11 @@ class SlideBuilder:
                 Inches(right_w),
                 Inches(ann_h),
             )
-            card.adjustments[0] = 0.04
+            card.adjustments[0] = _radius_adj(card)
             card.fill.solid()
             card.fill.fore_color.rgb = COLOR_SURFACE if idx == 0 else COLOR_WHITE
             card.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
-            card.line.width = Pt(1.0 if idx == 0 else 0.75)
+            card.line.width = Pt(LINE_PT)
 
             badge = slide.shapes.add_shape(
                 MSO_SHAPE.OVAL,
@@ -2320,23 +2261,19 @@ class SlideBuilder:
             extra = extras[idx]
 
             card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.55), Inches(ry), Inches(12.23), Inches(row_h))
-            card.adjustments[0] = 0.06
+            card.adjustments[0] = _radius_adj(card)
             card.fill.solid()
             card.fill.fore_color.rgb = COLOR_WHITE
             card.line.color.rgb = COLOR_ORANGE if is_primary else COLOR_BORDER
-            card.line.width = Pt(1.25 if is_primary else 0.75)
+            card.line.width = Pt(LINE_PT)
 
-            bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.57), Inches(ry + 0.12), Inches(0.06), Inches(row_h - 0.24))
-            bar.fill.solid()
-            bar.fill.fore_color.rgb = accent
-            bar.line.fill.background()
 
             # 제품 이미지 (있는 행만, 비율 유지)
             if any_image:
                 frame = slide.shapes.add_shape(
                     MSO_SHAPE.ROUNDED_RECTANGLE, Inches(img_x), Inches(ry + 0.12), Inches(img_size), Inches(img_size)
                 )
-                frame.adjustments[0] = 0.06
+                frame.adjustments[0] = _radius_adj(frame)
                 frame.fill.solid()
                 frame.fill.fore_color.rgb = COLOR_SURFACE
                 frame.line.fill.background()
@@ -2372,7 +2309,7 @@ class SlideBuilder:
             spec_box = slide.shapes.add_shape(
                 MSO_SHAPE.ROUNDED_RECTANGLE, Inches(spec_x), Inches(ry + 0.12), Inches(spec_w), Inches(row_h - 0.24)
             )
-            spec_box.adjustments[0] = 0.08
+            spec_box.adjustments[0] = _radius_adj(spec_box)
             spec_box.fill.solid()
             spec_box.fill.fore_color.rgb = COLOR_SURFACE
             spec_box.line.fill.background()
@@ -2433,11 +2370,11 @@ class SlideBuilder:
                 rbox = slide.shapes.add_shape(
                     MSO_SHAPE.ROUNDED_RECTANGLE, Inches(review_x), Inches(ry + 0.12), Inches(review_w), Inches(row_h - 0.24)
                 )
-                rbox.adjustments[0] = 0.08
+                rbox.adjustments[0] = _radius_adj(rbox)
                 rbox.fill.solid()
                 rbox.fill.fore_color.rgb = COLOR_WHITE
                 rbox.line.color.rgb = COLOR_BORDER
-                rbox.line.width = Pt(0.75)
+                rbox.line.width = Pt(LINE_PT)
                 rtf = rbox.text_frame
                 rtf.word_wrap = True
                 rtf.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -2507,11 +2444,11 @@ class SlideBuilder:
                 Inches(f_w),
                 Inches(frame_h),
             )
-            box.adjustments[0] = 0.04
+            box.adjustments[0] = _radius_adj(box)
             box.fill.solid()
-            box.fill.fore_color.rgb = COLOR_SURFACE if idx > 0 else RGBColor(0xFF, 0xF4, 0xEE)
+            box.fill.fore_color.rgb = COLOR_SURFACE if idx > 0 else COLOR_ACCENT_SOFT
             box.line.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BORDER
-            box.line.width = Pt(1.0 if idx == 0 else 0.75)
+            box.line.width = Pt(LINE_PT)
 
             lp = fr.get("local_path")
             drew_img = False
@@ -2592,11 +2529,11 @@ class SlideBuilder:
             Inches(left_w),
             Inches(hero_h),
         )
-        hero_box.adjustments[0] = 0.06
+        hero_box.adjustments[0] = _radius_adj(hero_box)
         hero_box.fill.solid()
-        hero_box.fill.fore_color.rgb = RGBColor(0xFF, 0xF4, 0xEE)
+        hero_box.fill.fore_color.rgb = COLOR_ACCENT_SOFT
         hero_box.line.color.rgb = COLOR_ORANGE
-        hero_box.line.width = Pt(1.0)
+        hero_box.line.width = Pt(LINE_PT)
         htf = hero_box.text_frame
         htf.word_wrap = True
         htf.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -2626,7 +2563,7 @@ class SlideBuilder:
             Inches(left_w),
             Inches(exec_h),
         )
-        exec_box.adjustments[0] = 0.04
+        exec_box.adjustments[0] = _radius_adj(exec_box)
         exec_box.fill.solid()
         exec_box.fill.fore_color.rgb = COLOR_WHITE
         exec_box.line.color.rgb = COLOR_BORDER
@@ -2677,26 +2614,15 @@ class SlideBuilder:
                 Inches(right_w),
                 Inches(bub_h),
             )
-            bcard.adjustments[0] = 0.08
+            bcard.adjustments[0] = _radius_adj(bcard)
             bcard.fill.solid()
             bcard.fill.fore_color.rgb = COLOR_WHITE
             bcard.line.color.rgb = COLOR_BORDER
 
-            bar = slide.shapes.add_shape(
-                MSO_SHAPE.RECTANGLE,
-                Inches(right_x + 0.08),
-                Inches(by + 0.08),
-                Inches(0.05),
-                Inches(max(0.20, bub_h - 0.16)),
-            )
-            bar.fill.solid()
-            bar.fill.fore_color.rgb = accent
-            bar.line.fill.background()
-
             btb = slide.shapes.add_textbox(
-                Inches(right_x + 0.22),
+                Inches(right_x + 0.12),
                 Inches(by + 0.04),
-                Inches(right_w - 0.32),
+                Inches(right_w - 0.22),
                 Inches(bub_h - 0.08),
             )
             btf = btb.text_frame
