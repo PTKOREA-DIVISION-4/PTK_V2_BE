@@ -1,6 +1,22 @@
-# `ptk-v2` MADP 프로덕션 배포 및 운영 가이드
+# `ptk-v2` 프로덕션 배포 및 운영 가이드
 
-`PTKOREA-DIVISION-4/PTK_V2_BE` 백엔드를 MADP 서버(`ptk-api`, Ubuntu 24.04, 사설 IP `10.0.0.91`)에 Docker Compose(`api` + `mysql:8.0`)로 배포하고, `main` 브랜치 push 시 GitHub Actions Self-hosted Runner로 자동 배포하는 운영 문서입니다.
+> **2026-12-06 서버 이전 (#103)**: 운영 서버를 Proxmox LXC 컨테이너(Debian 12, Docker)로 옮겼다. 아래 §0 이 현재 서버이고, §1 이후의 MADP 내용은 이전 서버 기록이다. 명령은 `tsh ssh ubuntu@ptk-api` 대신 새 컨테이너의 콘솔(root)에서 실행한다.
+
+## 0. 현재 서버 (Proxmox LXC)
+
+- **공개 주소**: `https://ptkorea-d1.insert.team` — 컨테이너의 호스트 포트 `8080` 이 이 도메인으로 라우팅된다.
+- **서버 `.env`** (`/opt/ptk-v2/.env`, `deploy` 사용자 소유, `600`): `deploy/.env.server` 내용에 아래 두 줄을 더한다.
+  - `API_HOST_PORT=8080` — compose 공개 포트와 `deploy.sh` 헬스체크 포트
+  - `DOCKER_NETWORK_MTU=1500` — 컨테이너 NIC MTU 와 맞춘다
+- **자동 배포 러너**: `deploy` 사용자의 `~/actions-runner` (이름 `ptk-v2-insert-1005`, 라벨 `insert-ptk-v2`, systemd 서비스). `deploy.yml` 의 `deploy` 잡이 이 라벨로 실행된다.
+- **콘솔 접속**: Proxmox 웹 콘솔 → 컨테이너 → Console. 접속 주소·계정은 레포에 적지 않는다 (`P-11`).
+- **확인**:
+  ```bash
+  curl -A ptk-verify/1.0 https://ptkorea-d1.insert.team/health
+  # 컨테이너 안에서
+  cd /opt/ptk-v2 && API_IMAGE=$(cat current_image) docker compose ps
+  ```
+- 프론트(Vercel) `NEXT_PUBLIC_API_BASE_URL` 은 `https://ptkorea-d1.insert.team` 이다.
 
 ---
 
