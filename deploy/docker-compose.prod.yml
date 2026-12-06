@@ -39,7 +39,8 @@ services:
       DEBUG: "false"
       DB_AUTO_CREATE_TABLES: "true"
     ports:
-      - "8000:8000"
+      # 호스트 공개 포트 (서버마다 다름: 새 서버는 8080)
+      - "${API_HOST_PORT:-8000}:8000"
     volumes:
       - storage_data:/app/storage
     depends_on:

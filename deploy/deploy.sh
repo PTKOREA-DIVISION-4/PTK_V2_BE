@@ -15,9 +15,13 @@ compose() {
 
 PREV_IMAGE="$(cat current_image 2>/dev/null || true)"
 
+# .env 의 API_HOST_PORT (없으면 8000) 로 헬스체크한다
+API_HOST_PORT="$(grep -E '^API_HOST_PORT=' .env | tail -1 | cut -d= -f2 || true)"
+API_HOST_PORT="${API_HOST_PORT:-8000}"
+
 healthy() {
   for _ in $(seq 1 60); do
-    curl -fsS "http://127.0.0.1:8000/health" >/dev/null 2>&1 && return 0
+    curl -fsS "http://127.0.0.1:${API_HOST_PORT}/health" >/dev/null 2>&1 && return 0
     sleep 3
   done
   return 1
@@ -26,7 +30,8 @@ healthy() {
 compose "$NEW_IMAGE" pull api
 
 # 기본 네트워크 MTU 가 설정과 다르면 볼륨은 그대로 두고 네트워크만 다시 만든다 (#91)
-WANT_MTU="${DOCKER_NETWORK_MTU:-1442}"
+WANT_MTU="$(grep -E '^DOCKER_NETWORK_MTU=' .env | tail -1 | cut -d= -f2 || true)"
+WANT_MTU="${WANT_MTU:-1442}"
 HAVE_MTU="$(docker network inspect ptk-v2_default \
   --format '{{index .Options "com.docker.network.driver.mtu"}}' 2>/dev/null || true)"
 if docker network inspect ptk-v2_default >/dev/null 2>&1 && [ "$HAVE_MTU" != "$WANT_MTU" ]; then

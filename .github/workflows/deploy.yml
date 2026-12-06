@@ -46,7 +46,7 @@ jobs:
 
   deploy:
     needs: build
-    runs-on: [self-hosted, madp-ptk-v2]
+    runs-on: [self-hosted, insert-ptk-v2]
     environment: production
     env:
       SVC_DIR: /opt/ptk-v2
