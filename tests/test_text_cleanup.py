@@ -34,3 +34,10 @@ def test_sns_caption_blank_glyph_indent_is_removed() -> None:
     assert clean_sns_text(None) == ""
     # 렌더 단계에서도 지운다 (이미 저장된 캡션)
     assert clean_slide_text("\u2800 [한국타이어 × 리드볼트]") == "[한국타이어 × 리드볼트]"
+
+
+def test_normalize_sns_metric_adds_view_placeholder() -> None:
+    from app.services.text_cleanup import normalize_sns_metric
+
+    assert normalize_sns_metric("좋아요 95 · 댓글 0") == "조회 - · 좋아요 95 · 댓글 0"
+    assert normalize_sns_metric("조회 143만 · 좋아요 4,540 · 댓글 9") == "조회 143만 · 좋아요 4,540 · 댓글 9"

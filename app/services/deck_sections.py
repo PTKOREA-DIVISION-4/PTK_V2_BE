@@ -237,9 +237,8 @@ def drop_mostly_empty_columns(
 
 def format_post_metrics_caption(p: SnsTopPost) -> str:
     """Format compact, non-wrapping Korean engagement metrics for executive slides."""
-    parts: list[str] = []
-    if p.views > 0:
-        parts.append(f"조회 {_fmt_kr_num(p.views)}")
+    # 인스타그램 사진 게시물은 조회수가 공개되지 않는다 → 줄마다 지표 모양이 같도록 "조회 -" 로 둔다
+    parts: list[str] = [f"조회 {_fmt_kr_num(p.views)}" if p.views > 0 else "조회 -"]
     parts.append(f"좋아요 {_fmt_kr_num(p.likes)}")
     parts.append(f"댓글 {_fmt_kr_num(p.comments)}")
     return " · ".join(parts)

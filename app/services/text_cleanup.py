@@ -35,3 +35,14 @@ def clean_evidence_quote(text: str | None) -> str | None:
     cleaned = re.sub(r"(?:\s*\.\s*){2,}$", ".", cleaned)  # 끝의 ". . ." 잔여물
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned or None
+
+
+def normalize_sns_metric(text: str) -> str:
+    """조회수가 없는 게시물(인스타그램 사진)의 지표 줄 앞에 "조회 -" 를 붙여 줄마다 모양을 맞춘다.
+
+    예전에 저장된 장표는 "좋아요 95 · 댓글 0" 처럼 조회 칸이 빠져 있어 렌더 시점에 보정한다.
+    """
+    t = (text or "").strip()
+    if t.startswith("좋아요") and "조회" not in t:
+        return f"조회 - · {t}"
+    return t

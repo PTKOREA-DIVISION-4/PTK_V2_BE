@@ -10,6 +10,7 @@ from pptx.slide import Slide
 from pptx.util import Inches, Pt
 
 from app.services.deck_blueprint import clean_slide_text, smart_truncate
+from app.services.text_cleanup import normalize_sns_metric
 from app.services.ppt_renderer.theme import (
     COLOR_LINE,
     COLOR_EMPHASIS,
@@ -188,6 +189,6 @@ def render_sns_top5_grid(
             runs.append((smart_truncate(ann, cap_chars), Pt(cap_size), False, COLOR_INK_MUTED))
         _box(text_x, ry + pad, text_w, thumb_h, runs)
 
-        metric = clean_slide_text(str(card.get("caption") or "")).strip()
+        metric = normalize_sns_metric(clean_slide_text(str(card.get("caption") or "")))
         _box(metric_x, ry, metric_w, row_h, [(metric or "-", Pt(12), True, COLOR_INK)],
              wrap=False, align=PP_ALIGN.RIGHT)
