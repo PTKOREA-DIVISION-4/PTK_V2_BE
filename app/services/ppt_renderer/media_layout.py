@@ -11,12 +11,12 @@ from pptx.util import Inches, Pt
 
 from app.services.deck_blueprint import clean_slide_text, smart_truncate
 from app.services.ppt_renderer.theme import (
-    COLOR_BORDER,
-    COLOR_ORANGE,
+    COLOR_LINE,
+    COLOR_EMPHASIS,
     COLOR_SURFACE,
-    COLOR_TEXT_MAIN,
-    COLOR_TEXT_MUTED,
-    COLOR_TEXT_SUB,
+    COLOR_INK,
+    COLOR_INK_SUBTLE,
+    COLOR_INK_MUTED,
     FONT_FAMILY,
     TYPO_FOOTNOTE,
     TYPO_LABEL,
@@ -106,7 +106,7 @@ def render_sns_top5_grid(
         rp.font.name = FONT_FAMILY
         rp.font.size = Pt(11)
         rp.font.bold = True
-        rp.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
+        rp.font.color.rgb = COLOR_EMPHASIS if idx == 0 else COLOR_INK
 
         img_top = top + 0.36
         img_h = max(1.65, height * 0.62)
@@ -130,7 +130,7 @@ def render_sns_top5_grid(
                 Inches(img_h),
             )
             placeholder.fill.background()
-            placeholder.line.color.rgb = COLOR_BORDER
+            placeholder.line.color.rgb = COLOR_LINE
             placeholder.line.width = Pt(0.75)
             ptf = placeholder.text_frame
             ptf.word_wrap = True
@@ -138,7 +138,7 @@ def render_sns_top5_grid(
             pp.text = "썸네일 미제공"
             pp.font.name = FONT_FAMILY
             pp.font.size = TYPO_FOOTNOTE
-            pp.font.color.rgb = COLOR_TEXT_MUTED
+            pp.font.color.rgb = COLOR_INK_SUBTLE
 
         cap_top = img_top + img_h + 0.08
         cap_h = max(0.60, (top + height) - cap_top - 0.02)
@@ -158,7 +158,7 @@ def render_sns_top5_grid(
         cp1.font.name = FONT_FAMILY
         cp1.font.size = Pt(10.5)
         cp1.font.bold = True
-        cp1.font.color.rgb = COLOR_TEXT_MAIN
+        cp1.font.color.rgb = COLOR_INK
 
         ann = clean_slide_text(str(card.get("annotation_text") or ""))
         if ann:
@@ -167,4 +167,4 @@ def render_sns_top5_grid(
             cp2.text = smart_truncate(ann, 44)
             cp2.font.name = FONT_FAMILY
             cp2.font.size = Pt(10)
-            cp2.font.color.rgb = COLOR_TEXT_SUB
+            cp2.font.color.rgb = COLOR_INK_MUTED

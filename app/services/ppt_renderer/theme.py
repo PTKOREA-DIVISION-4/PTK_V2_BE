@@ -7,23 +7,31 @@ from pptx.util import Inches, Pt
 SLIDE_WIDTH = Inches(13.333)
 SLIDE_HEIGHT = Inches(7.5)
 
-# Division 4 Design System Palette (matches Frontend Light UI + Black Main + Orange Accent)
-COLOR_BLACK = RGBColor(17, 17, 17)         # #111111 Primary ink, cover, table header
-COLOR_ORANGE = RGBColor(233, 80, 31)       # #E9501F Point accent (restrained)
-COLOR_WHITE = RGBColor(255, 255, 255)      # #FFFFFF Slide surface
-COLOR_SURFACE = RGBColor(250, 250, 250)    # #FAFAFA Subtle card fill
-COLOR_ACCENT_SOFT = RGBColor(255, 243, 238)  # #FFF3EE Orange tint (highlight fill)
-COLOR_MUTED_BG = COLOR_SURFACE  # 호환용 별칭
-COLOR_BORDER = RGBColor(229, 229, 229)     # #E5E5E5 1px divider
-COLOR_BORDER_STRONG = COLOR_BORDER  # 호환용 별칭
-COLOR_TEXT_MAIN = RGBColor(17, 17, 17)     # #111111
-COLOR_TEXT_SUB = RGBColor(74, 74, 74)      # #4A4A4A
-COLOR_TEXT_MUTED = RGBColor(140, 140, 140) # #8C8C8C
+# Division 4 디자인 토큰 — 프런트엔드와 같은 이름·값 (#105)
+# 회색 단계
+COLOR_INK = RGBColor(17, 17, 17)           # #111111 본문·제목 (긍정도 이 색: 따로 긍정 색을 두지 않는다)
+COLOR_INK_MUTED = RGBColor(74, 74, 74)     # #4A4A4A 보조 글자·라벨
+COLOR_INK_SUBTLE = RGBColor(140, 140, 140) # #8C8C8C 출처·각주·빈 값
+COLOR_LINE = RGBColor(229, 229, 229)       # #E5E5E5 1px 구분선
+COLOR_SURFACE = RGBColor(250, 250, 250)    # #FAFAFA 표 머리·막대 트랙
+COLOR_WHITE = RGBColor(255, 255, 255)      # #FFFFFF 장표 바탕
+# 의미 색 — 꼭 필요한 곳에만 쓴다
+COLOR_EMPHASIS = RGBColor(233, 80, 31)     # #E9501F 묶음에서 가장 중요한 하나 (1위·자사·핵심 지표)
+COLOR_NEGATIVE = RGBColor(220, 38, 38)     # #DC2626 감소·부정 반응·잃는 것·위험·오류
 
-# Semantic feedback accents
-COLOR_GREEN = COLOR_BLACK  # 긍정도 검정 (웹과 동일, 색 수 최소화)
-COLOR_AMBER = COLOR_ORANGE  # 경고도 주황 하나로
-COLOR_RED = RGBColor(220, 38, 38)          # #DC2626 Negative / Risk
+# 호환용 별칭 (예전 이름 → 의미 토큰)
+COLOR_BLACK = COLOR_INK
+COLOR_ORANGE = COLOR_EMPHASIS
+COLOR_ACCENT_SOFT = RGBColor(255, 243, 238)  # #FFF3EE (차트 전용 연주황)
+COLOR_MUTED_BG = COLOR_SURFACE
+COLOR_BORDER = COLOR_LINE
+COLOR_BORDER_STRONG = COLOR_LINE
+COLOR_TEXT_MAIN = COLOR_INK
+COLOR_TEXT_SUB = COLOR_INK_MUTED
+COLOR_TEXT_MUTED = COLOR_INK_SUBTLE
+COLOR_GREEN = COLOR_INK  # 긍정은 검정
+COLOR_AMBER = COLOR_EMPHASIS
+COLOR_RED = COLOR_NEGATIVE
 
 # Backward-compatible aliases for existing helpers/tests
 COLOR_NAVY = COLOR_BLACK
