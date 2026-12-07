@@ -484,16 +484,11 @@ def test_key_takeaway_strip_is_larger_than_body_and_table(rendered_sanitized_dec
     strips = 0
     for slide in prs.slides:
         shapes = list(slide.shapes)
-        if not any(getattr(sh, "has_text_frame", False) and sh.text_frame.text.replace("\v", "\n") == "핵심\n발견" for sh in shapes):
+        # 띠 라벨·원 번호는 없앴다 (#105) → 띠 글상자 이름으로 찾는다
+        claim_boxes = [sh for sh in shapes if sh.name == "insight-strip"]
+        if not claim_boxes:
             continue
         strips += 1
-        strip_top = next(sh.top for sh in shapes if getattr(sh, "has_text_frame", False) and sh.text_frame.text.replace("\v", "\n") == "핵심\n발견")
-        claim_boxes = [
-            sh for sh in shapes
-            if getattr(sh, "has_text_frame", False)
-            and sh.top >= strip_top - 10000
-            and sh.text_frame.text[:1] in "①②③"
-        ]
         assert claim_boxes
         for box in claim_boxes:
             runs = box.text_frame.paragraphs[0].runs
@@ -511,12 +506,8 @@ def test_bullet_only_body_has_no_duplicate_takeaway_strip(rendered_sanitized_dec
     """표·시각 자료가 없어 본문이 곧 핵심 발견 목록이면, 같은 문장을 하단 띠에 또 쓰지 않는다."""
     prs = Presentation(str(rendered_sanitized_deck))
     for idx, slide in enumerate(prs.slides, 1):
-        texts = [
-            sh.text_frame.text.replace("\v", "\n")
-            for sh in slide.shapes
-            if getattr(sh, "has_text_frame", False)
-        ]
-        assert not ("핵심 발견" in texts and "핵심\n발견" in texts), f"slide {idx}: 본문과 하단 띠가 중복"
+        names = {sh.name for sh in slide.shapes}
+        assert not ("insight-panel" in names and "insight-strip" in names), f"slide {idx}: 본문과 하단 띠가 중복"
 
 def test_footnote_drops_datalab_basis_when_slide_has_no_search_metric() -> None:
     """실적 지표만 남은 장에 '검색량 상대지수' 산출 기준 각주가 남지 않는다 (검색 지표가 있으면 유지)."""

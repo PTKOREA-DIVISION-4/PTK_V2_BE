@@ -164,11 +164,15 @@ def replace_legacy_auto_footnote(text: str | None) -> str | None:
     return text
 
 
+_CIRCLED_NUM_RE = re.compile(r"[\u2460-\u2473\u24ea-\u24ff\u2776-\u2793]\s*")
+
+
 def clean_slide_text(text: str | None) -> str:
     """Remove markdown emphasis and perplexity citation brackets while keeping URLs and signs intact."""
     if not text:
         return ""
     cleaned = SNS_BLANK_GLYPH_RE.sub("", text)  # 인스타 빈 글자 들여쓰기 (렌더 단계 정리)
+    cleaned = _CIRCLED_NUM_RE.sub("", cleaned)  # ①❶➀ 같은 원 번호 기호는 쓰지 않는다 (#105)
     cleaned = cleaned.replace("\xa0", " ").replace("**", "").replace("__", "").replace("`", "")
     cleaned = re.sub(r"\[(\d{1,2})\](?=\s|$|[.,;:\)])", "", cleaned)
     cleaned = cleaned.replace("###", "").replace("##", "").replace("# ", "")

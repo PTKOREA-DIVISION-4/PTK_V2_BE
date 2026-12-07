@@ -518,7 +518,7 @@ class SlideBuilder:
         )
 
         if is_sns_top5:
-            insight_h = 0.78 if bullets else 0.0
+            insight_h = self._top_band_height(bullets) if bullets else 0.0
             if bullets:
                 self._draw_top_insight_band(slide, bullets, top=body_top, height=insight_h)
             grid_top = body_top + (insight_h + 0.20 if bullets else 0.0)
@@ -744,24 +744,8 @@ class SlideBuilder:
         r1.font.bold = True
         r1.font.color.rgb = COLOR_INK
 
-        r2 = cp.add_run()
-        r2.text = f"   ·   {title_txt}"
-        r2.font.name = FONT_FAMILY
-        r2.font.size = TYPO_BREADCRUMB
-        r2.font.bold = False
-        r2.font.color.rgb = COLOR_INK_SUBTLE
-        if title_style:
-            if "fontSize" in title_style and isinstance(title_style["fontSize"], (int, float)):
-                r2.font.size = Pt(max(9.0, min(28.0, round(float(title_style["fontSize"]) * 0.85, 1))))
-            if isinstance(title_style.get("bold"), bool):
-                r2.font.bold = title_style["bold"]
-            if isinstance(title_style.get("italic"), bool):
-                r2.font.italic = title_style["italic"]
-            if isinstance(title_style.get("underline"), bool):
-                r2.font.underline = title_style["underline"]
-            t_rgb = _parse_hex_rgb(title_style.get("color"))
-            if t_rgb is not None:
-                r2.font.color.rgb = t_rgb
+        # 머리에는 짧은 섹션 이름만 둔다 (세부 제목 breadcrumb 은 빼서 군더더기 제거, #105)
+        del title_txt, title_style
 
         num_box = slide.shapes.add_textbox(Inches(11.75), Inches(0.13), Inches(1.03), Inches(0.26))
         ntf = num_box.text_frame
@@ -1230,29 +1214,19 @@ class SlideBuilder:
         top_rule.fill.fore_color.rgb = COLOR_LINE
         top_rule.line.fill.background()
 
-        hdr_tb = slide.shapes.add_textbox(Inches(left), Inches(top + 0.06), Inches(width), Inches(0.24))
-        htf = hdr_tb.text_frame
-        htf.margin_left = Inches(0.0)
-        htf.margin_top = Inches(0.0)
-        hp = htf.paragraphs[0]
-        hp.text = "핵심 발견"
-        hp.font.name = FONT_FAMILY
-        hp.font.size = TYPO_LABEL
-        hp.font.bold = True
-        hp.font.color.rgb = COLOR_INK
-
         items = bullets[:4]
         if not items:
             return
         is_full_width = width >= 8.0
         claim_sz = Pt(13.5) if is_full_width else TYPO_BODY
         quote_sz = Pt(10.5) if is_full_width else Pt(10)
-        list_top = top + 0.36
-        row_h = max(0.75, (height - 0.38) / len(items))
+        list_top = top + 0.08
+        row_h = max(0.75, (height - 0.10) / len(items))
         for idx, b in enumerate(items):
             ry = list_top + idx * row_h
             claim_txt = smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 120)
             tb = slide.shapes.add_textbox(Inches(left), Inches(ry), Inches(width), Inches(row_h - 0.06))
+            tb.name = "insight-panel"
             tf = tb.text_frame
             tf.word_wrap = True
             tf.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -1261,13 +1235,6 @@ class SlideBuilder:
             tf.margin_top = Inches(0.02)
 
             p = tf.paragraphs[0]
-            r_num = p.add_run()
-            r_num.text = f"{idx + 1:02d}  "
-            r_num.font.name = FONT_FAMILY
-            r_num.font.size = Pt(12) if is_full_width else TYPO_LABEL
-            r_num.font.bold = True
-            r_num.font.color.rgb = COLOR_INK
-
             r_claim = p.add_run()
             r_claim.text = claim_txt
             r_claim.font.name = FONT_FAMILY
@@ -1296,6 +1263,18 @@ class SlideBuilder:
                 sep.fill.fore_color.rgb = COLOR_LINE
                 sep.line.fill.background()
 
+    @staticmethod
+    def _top_band_height(bullets: list[dict[str, Any]]) -> float:
+        """SNS TOP 5 위 발견 띠 높이: 가장 긴 문장의 줄 수만큼 (13pt 기준)."""
+        items = bullets[:3]
+        col_w = (12.23 - 0.34 * max(0, len(items) - 1)) / max(1, len(items))
+        usable = col_w * 72.0 * 0.86
+        lines = max(
+            [math.ceil(text_pt_width(smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 84), 13.0) / usable) for b in items]
+            or [1]
+        )
+        return lines * 13.0 * 1.3 / 72.0 + 0.22
+
     def _draw_top_insight_band(
         self, slide: Slide, bullets: list[dict[str, Any]], *, top: float, height: float
     ) -> None:
@@ -1303,13 +1282,13 @@ class SlideBuilder:
         items = bullets[:3]
         if not items:
             return
-        col_gap = 0.24
+        col_gap = 0.34
         col_w = (12.23 - col_gap * max(0, len(items) - 1)) / len(items)
         texts = [smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 84) for b in items]
-        size = min(fit_font_pt([(f"{i + 1}. {t}", 1.0, 0.0)], col_w, height - 0.16, max_pt=13.0) for i, t in enumerate(texts))
+        size = min(fit_font_pt([(t, 1.0, 0.0)], col_w, height - 0.16, max_pt=13.0) for t in texts)
         for idx, txt in enumerate(texts):
             cx = 0.55 + idx * (col_w + col_gap)
-            _text_block(slide, cx, top + 0.04, col_w, height - 0.12, [(f"{idx + 1}. {txt}", size, True, COLOR_INK)])
+            _text_block(slide, cx, top + 0.04, col_w, height - 0.12, [(txt, size, True, COLOR_INK)])
         _rule_at(slide, 0.55, top + height, 12.23)
 
     @staticmethod
@@ -1318,12 +1297,12 @@ class SlideBuilder:
         items = bullets[:3]
         if not items:
             return 0.0
-        col_gap = 0.24 if len(items) > 1 else 0.0
-        col_w = (11.22 - col_gap * max(0, len(items) - 1)) / len(items)
+        col_gap = 0.34 if len(items) > 1 else 0.0
+        col_w = (12.23 - col_gap * max(0, len(items) - 1)) / len(items)
         size = TYPO_INSIGHT.pt
         usable = col_w * 72.0 * 0.86
         lines = max(
-            math.ceil(text_pt_width("① " + smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 78), size) / usable)
+            math.ceil(text_pt_width(smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 78), size) / usable)
             for b in items
         )
         return max(0.62, min(1.32, lines * size * 1.3 / 72.0 + 0.28))
@@ -1346,23 +1325,11 @@ class SlideBuilder:
         top_line.fill.fore_color.rgb = COLOR_LINE
         top_line.line.fill.background()
 
-        lbl_box = slide.shapes.add_textbox(Inches(0.55), Inches(top + 0.10), Inches(0.95), Inches(height - 0.14))
-        ltf = lbl_box.text_frame
-        ltf.word_wrap = True
-        ltf.margin_left = Inches(0.0)
-        ltf.margin_top = Inches(0.0)
-        lp = ltf.paragraphs[0]
-        lp.text = "핵심\n발견"
-        lp.font.name = FONT_FAMILY
-        lp.font.size = TYPO_LABEL
-        lp.font.bold = True
-        lp.font.color.rgb = COLOR_INK
-
-        col_start = 1.56
-        col_total = 11.22
-        col_gap = 0.24 if len(items) > 1 else 0.0
+        # 띠 라벨('핵심 발견')·원 번호 없이 결론 글자만, 열 간격으로 나눈다 (#105)
+        col_start = 0.55
+        col_total = 12.23
+        col_gap = 0.34 if len(items) > 1 else 0.0
         col_w = (col_total - col_gap * max(0, len(items) - 1)) / len(items)
-        circled = ("①", "②", "③")
 
         for idx, b in enumerate(items):
             cx = col_start + idx * (col_w + col_gap)
@@ -1374,19 +1341,13 @@ class SlideBuilder:
                 Inches(col_w),
                 Inches(height - 0.18),
             )
+            box.name = "insight-strip"  # 라벨 없이도 띠를 찾을 수 있게 (테스트·후처리)
             tf = box.text_frame
             tf.word_wrap = True
             tf.margin_left = Inches(0.0)
             tf.margin_top = Inches(0.0)
             p = tf.paragraphs[0]
             p.line_spacing = 1.1
-            num_run = p.add_run()
-            num_run.text = f"{circled[idx] if idx < 3 else f'{idx+1}.'} "
-            num_run.font.name = FONT_FAMILY
-            num_run.font.size = TYPO_INSIGHT
-            num_run.font.bold = True
-            num_run.font.color.rgb = COLOR_INK
-
             txt_run = p.add_run()
             txt_run.text = f"→ {claim}" if is_bridge else claim
             txt_run.font.name = FONT_FAMILY
@@ -1895,9 +1856,9 @@ class SlideBuilder:
         height: float,
     ) -> None:
         columns = [
-            ("① 자사 브랜드 태그", list(hashtag_3way.get("own_tags") or []), COLOR_EMPHASIS),
-            ("② 경쟁사 태그", list(hashtag_3way.get("competitor_tags") or []), COLOR_INK),
-            ("③ 행동·포맷 트렌드 태그", list(hashtag_3way.get("behavior_trend_tags") or []), COLOR_INK),
+            ("자사 브랜드 태그", list(hashtag_3way.get("own_tags") or []), COLOR_EMPHASIS),
+            ("경쟁사 태그", list(hashtag_3way.get("competitor_tags") or []), COLOR_INK),
+            ("행동·포맷 트렌드 태그", list(hashtag_3way.get("behavior_trend_tags") or []), COLOR_INK),
         ]
         gap = 0.34
         col_w = (12.23 - gap * 2) / 3.0
