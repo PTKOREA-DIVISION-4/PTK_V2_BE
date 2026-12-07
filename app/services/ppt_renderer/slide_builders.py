@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import re
 from typing import Any
@@ -80,6 +81,45 @@ def _hrule(slide: Slide, left: Any, top: Any, width: Any) -> None:
     rule.fill.solid()
     rule.fill.fore_color.rgb = COLOR_BORDER
     rule.line.fill.background()
+
+
+def _rule_at(slide: Slide, left: float, top: float, width: float) -> None:
+    """인치 좌표로 1px 회색 가로선."""
+    _hrule(slide, Inches(left), Inches(top), Inches(width))
+
+
+def _text_block(
+    slide: Slide,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    paras: list[tuple[Any, ...]],
+    *,
+    anchor: Any = MSO_ANCHOR.TOP,
+) -> Any:
+    """여백 0 글상자 — 글자가 구분선 왼쪽 끝에서 시작한다.
+
+    paras: (글자, 크기pt, 굵게, 색[, 앞 여백pt[, 정렬]])
+    """
+    box = slide.shapes.add_textbox(Inches(left), Inches(top), Inches(width), Inches(height))
+    tf = box.text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = anchor
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Inches(0.0)
+    for i, spec in enumerate(paras):
+        text, size, bold, color = spec[:4]
+        para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        para.text = str(text)
+        para.font.name = FONT_FAMILY
+        para.font.size = Pt(size)
+        para.font.bold = bold
+        para.font.color.rgb = color
+        if len(spec) > 4 and spec[4]:
+            para.space_before = Pt(spec[4])
+        if len(spec) > 5 and spec[5] is not None:
+            para.alignment = spec[5]
+    return box
 
 
 def _uncard(slide: Slide, shape: Any, *, rule: bool = True) -> None:
@@ -275,6 +315,35 @@ def text_pt_width(text: str, size_pt: float) -> float:
     for ch in str(text or ""):
         width += size_pt if ("\uac00" <= ch <= "\ud7af" or "\u3130" <= ch <= "\u318f" or "\u4e00" <= ch <= "\u9fff") else size_pt * 0.56
     return width
+
+def fit_font_pt(
+    paras: list[tuple[str, float, float]],
+    width_in: float,
+    height_in: float,
+    *,
+    max_pt: float = 16.0,
+    min_pt: float = 9.5,
+    step: float = 0.5,
+    line_spacing: float = 1.28,
+) -> float:
+    """글상자를 채우는 가장 큰 글자 크기(pt). 넘치지 않는 선에서만 키운다 (#105).
+
+    paras: (글자, 기준 대비 배율, 앞 여백 배율). 줄바꿈 수는 text_pt_width 어림으로 센다.
+    """
+    usable_w = max(0.3, width_in) * 72.0 * 0.86  # 영문 대문자·굵은 글자는 어림보다 넓다
+    usable_h = max(0.1, height_in) * 72.0
+    size = max_pt
+    while size > min_pt:
+        total = 0.0
+        for text, scale, gap in paras:
+            fs = size * scale
+            lines = max(1, math.ceil(text_pt_width(text, fs) / usable_w))
+            total += lines * fs * line_spacing + gap * size
+        if total <= usable_h:
+            return size
+        size -= step
+    return min_pt
+
 
 _EMPTY_CELL_RE = re.compile(r"^(확인 못 함|확인못함|데이터 찾지 못함|데이터 못 찾음|수집 없음|미확인|N/A|없음|—)$", re.IGNORECASE)
 
@@ -1469,78 +1538,43 @@ class SlideBuilder:
         if not pos_quotes and not neg_quotes:
             return
 
-        col_w = 5.95
-        gap = 0.33
+        gap = 0.34
+        col_w = (12.23 - gap) / 2.0
         columns = [
             ("긍정 소비자 반응", COLOR_GREEN, pos_quotes[:4], 0.55),
             ("부정·개선 요구 반응", COLOR_RED, neg_quotes[:4], 0.55 + col_w + gap),
         ]
+        # 두 열이 같은 행 격자를 쓴다: 행 높이 = (본문 높이 - 머리) / 더 많은 쪽 건수 (#105)
+        header_h = 0.52
+        n_rows = max(1, len(columns[0][2]), len(columns[1][2]))
+        row_h = (height - header_h) / n_rows
+        texts = [
+            (smart_truncate(src, 42), f'"{smart_truncate(q, 92)}"')
+            for _, _, items, _ in columns
+            for src, q in items
+        ]
+        body = min(
+            [fit_font_pt([(a, 0.75, 0.0), (b, 1.0, 0.3)], col_w, row_h - 0.20, max_pt=18.0) for a, b in texts]
+            or [16.0]
+        )
+        head_pt = min(18.0, body + 1.5)
 
-        header_h = 0.38
         for label, accent, items, col_left in columns:
-            bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(col_left), Inches(top), Inches(col_w), Inches(header_h))
-            tf = bar.text_frame
-            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-            p = tf.paragraphs[0]
-            p.text = f"{label} ({len(items)}건)"
-            p.font.name = FONT_FAMILY
-            p.font.size = TYPO_PANEL_TITLE
-            p.font.bold = True
-            p.font.color.rgb = accent
-            _uncard(slide, bar)
-
+            _rule_at(slide, col_left, top, col_w)
+            _text_block(slide, col_left, top + 0.12, col_w, header_h - 0.14,
+                        [(f"{label} ({len(items)}건)", head_pt, True, accent)])
             if not items:
-                empty_box = slide.shapes.add_shape(
-                    MSO_SHAPE.ROUNDED_RECTANGLE,
-                    Inches(col_left),
-                    Inches(top + header_h + 0.12),
-                    Inches(col_w),
-                    Inches(max(0.8, height - header_h - 0.18)),
-                )
-                empty_box.fill.background()
-                empty_box.line.fill.background()
-                etf = empty_box.text_frame
-                etf.vertical_anchor = MSO_ANCHOR.MIDDLE
-                ep = etf.paragraphs[0]
-                ep.alignment = PP_ALIGN.CENTER
-                ep.text = "-"
-                ep.font.name = FONT_FAMILY
-                ep.font.size = TYPO_BODY
-                ep.font.color.rgb = COLOR_TEXT_MUTED
+                _rule_at(slide, col_left, top + header_h, col_w)
+                _text_block(slide, col_left, top + header_h + 0.14, col_w, row_h - 0.20,
+                            [("-", body, False, COLOR_TEXT_MUTED)])
                 continue
-
-            card_gap = 0.10
-            avail_h = max(1.0, height - header_h - 0.14)
-            card_h = min(0.95, (avail_h - card_gap * (len(items) - 1)) / len(items))
             for idx, (src, quote_text) in enumerate(items):
-                cy = top + header_h + 0.12 + idx * (card_h + card_gap)
-                if idx > 0:
-                    _hrule(slide, Inches(col_left), Inches(cy - card_gap / 2), Inches(col_w))
-
-                tb = slide.shapes.add_textbox(
-                    Inches(col_left),
-                    Inches(cy + 0.06),
-                    Inches(col_w),
-                    Inches(card_h - 0.12),
-                )
-                ctf = tb.text_frame
-                ctf.word_wrap = True
-                ctf.margin_left = Inches(0.0)
-                ctf.margin_right = Inches(0.02)
-                ctf.margin_top = Inches(0.02)
-                ctf.margin_bottom = Inches(0.02)
-                p1 = ctf.paragraphs[0]
-                p1.text = smart_truncate(src, 42)
-                p1.font.name = FONT_FAMILY
-                p1.font.size = TYPO_LABEL
-                p1.font.bold = True
-                p1.font.color.rgb = accent
-                p2 = ctf.add_paragraph()
-                p2.space_before = Pt(2)
-                p2.text = f'"{smart_truncate(quote_text, 92)}"'
-                p2.font.name = FONT_FAMILY
-                p2.font.size = TYPO_BODY
-                p2.font.color.rgb = COLOR_TEXT_MAIN
+                ry = top + header_h + idx * row_h
+                _rule_at(slide, col_left, ry, col_w)
+                _text_block(slide, col_left, ry + 0.14, col_w, row_h - 0.20, [
+                    (smart_truncate(src, 42), round(body * 0.75 * 2) / 2, True, accent),
+                    (f'"{smart_truncate(quote_text, 92)}"', body, False, COLOR_TEXT_MAIN, body * 0.3),
+                ])
 
     @staticmethod
     def _draw_row_table(
@@ -1637,10 +1671,17 @@ class SlideBuilder:
             return
         cols = min(3, len(rows))
         n_rows = (len(rows) + cols - 1) // cols
-        gap = 0.24
+        gap = 0.34
         card_w = (12.23 - gap * (cols - 1)) / cols
         has_views = any(channel_view_metrics(r)["avg"] for r in rows)
-        card_h = min(3.0 if has_views else 1.9, (height - gap * (n_rows - 1)) / n_rows)
+        # 본문 높이를 행 수로 나눠 다 쓴다 (#105). 기준 높이 대비 배율로 위치·글자를 함께 키운다.
+        card_h = (height - gap * (n_rows - 1)) / n_rows
+        k = max(0.8, min(1.6, card_h / (3.0 if has_views else 1.9)))
+        fk = min(k, 1.35)
+        f_title = Pt(round(TYPO_PANEL_TITLE.pt * fk * 2) / 2)
+        f_label = Pt(round(TYPO_LABEL.pt * fk * 2) / 2)
+        f_value = Pt(round(TYPO_KPI_VALUE.pt * fk * 2) / 2)
+        f_note = Pt(round(max(TYPO_FOOTNOTE.pt * fk, 10.0) * 2) / 2)
         icon_dir = self.work_dir / "icons"
 
         def _text(left: float, tp: float, w: float, h: float, lines: list[tuple[str, Any, bool, Any]]) -> None:
@@ -1665,19 +1706,19 @@ class SlideBuilder:
             key = normalize_channel_key(platform)
             try:
                 icon_path = render_channel_icon(key, icon_dir, size_px=64)
-                slide.shapes.add_picture(str(icon_path), Inches(cx), Inches(cy + 0.20), width=Inches(0.42), height=Inches(0.42))
+                slide.shapes.add_picture(str(icon_path), Inches(cx), Inches(cy + 0.20 * k), width=Inches(0.42 * fk), height=Inches(0.42 * fk))
             except Exception:
                 pass
-            head_lines = [(CHANNEL_SPECS.get(key, {}).get("label") or platform or "-", TYPO_PANEL_TITLE, True, COLOR_TEXT_MAIN)]
+            head_lines = [(CHANNEL_SPECS.get(key, {}).get("label") or platform or "-", f_title, True, COLOR_TEXT_MAIN)]
             if len(row) > 1:
-                head_lines.append((smart_truncate(clean_slide_text(str(row[1])), 28), TYPO_LABEL, False, COLOR_TEXT_SUB))
-            _text(cx + 0.54, cy + 0.16, max(1.0, card_w - 2.2), 0.56, head_lines)
+                head_lines.append((smart_truncate(clean_slide_text(str(row[1])), 28), f_label, False, COLOR_TEXT_SUB))
+            _text(cx + 0.54 * fk, cy + 0.16 * k, max(1.0, card_w - 2.2), 0.56 * fk, head_lines)
 
             m = channel_view_metrics(row)
             followers_txt = display_cell_text(row[2]) if len(row) > 2 else "-"
             if m["ratio"] and m["ratio"] >= 2:
                 pill = slide.shapes.add_textbox(
-                    Inches(cx + card_w - 1.52), Inches(cy + 0.22), Inches(1.52), Inches(0.36)
+                    Inches(cx + card_w - 1.8), Inches(cy + 0.22 * k), Inches(1.8), Inches(0.36 * fk)
                 )
                 ptf = pill.text_frame
                 ptf.margin_left = ptf.margin_right = ptf.margin_top = ptf.margin_bottom = Inches(0.0)
@@ -1685,104 +1726,107 @@ class SlideBuilder:
                 pp.text = f"팔로워의 {m['ratio_text']}"
                 pp.alignment = PP_ALIGN.RIGHT
                 pp.font.name = FONT_FAMILY
-                pp.font.size = TYPO_LABEL
+                pp.font.size = f_label
                 pp.font.bold = True
                 pp.font.color.rgb = COLOR_ORANGE
 
             if not has_views:
-                _text(cx, cy + card_h - 0.92, card_w, 0.80, [
-                    ("팔로워·구독자", TYPO_LABEL, False, COLOR_TEXT_MUTED),
-                    (followers_txt, TYPO_KPI_VALUE, True, COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN),
+                _text(cx, cy + card_h - 0.92 * fk, card_w, 0.80 * fk, [
+                    ("팔로워·구독자", f_label, False, COLOR_TEXT_MUTED),
+                    (followers_txt, f_value, True, COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN),
                 ])
                 continue
 
             half = (card_w) / 2
-            _text(cx, cy + 0.86, half - 0.1, 0.80, [
-                ("팔로워·구독자", TYPO_LABEL, False, COLOR_TEXT_MUTED),
-                (followers_txt, TYPO_KPI_VALUE, True, COLOR_TEXT_MAIN),
+            _text(cx, cy + 0.86 * k, half - 0.1, 0.80 * fk, [
+                ("팔로워·구독자", f_label, False, COLOR_TEXT_MUTED),
+                (followers_txt, f_value, True, COLOR_TEXT_MAIN),
             ])
-            _text(cx + half, cy + 0.86, half, 0.80, [
-                ("인기 게시물 평균 조회", TYPO_LABEL, False, COLOR_TEXT_MUTED),
-                (m["avg_text"] or "-", TYPO_KPI_VALUE, True, COLOR_ORANGE if m["avg"] else COLOR_TEXT_MUTED),
+            _text(cx + half, cy + 0.86 * k, half, 0.80 * fk, [
+                ("인기 게시물 평균 조회", f_label, False, COLOR_TEXT_MUTED),
+                (m["avg_text"] or "-", f_value, True, COLOR_ORANGE if m["avg"] else COLOR_TEXT_MUTED),
             ])
 
             # 팔로워 vs 평균 조회 막대
-            label_w = 0.95
+            label_w = 0.95 * fk
             track_w = card_w - label_w
-            bar_top = cy + 1.86
+            bar_top = cy + 1.86 * k
             # 둘 중 큰 값을 100% 로 둔다 (평균 조회가 팔로워보다 적은 계정도 비율대로).
             r = m["ratio"]
             f_frac = (1.0 / r) if r and r > 1 else 1.0
             v_frac = (min(r, 1.0) if r else 1.0) if m["avg"] else 0.0
             bars = [("팔로워", f_frac, COLOR_TEXT_MUTED), ("평균 조회", v_frac, COLOR_ORANGE)] if m["avg"] else []
             for b_i, (b_label, b_frac, b_color) in enumerate(bars):
-                by = bar_top + b_i * 0.30
-                _text(cx, by - 0.02, label_w, 0.24, [(b_label, TYPO_FOOTNOTE, False, COLOR_TEXT_SUB)])
-                track = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(cx + label_w), Inches(by + 0.03), Inches(track_w), Inches(0.14))
+                by = bar_top + b_i * 0.30 * k
+                bar_h = 0.14 * fk
+                _text(cx, by - 0.02, label_w, 0.24 * fk, [(b_label, f_note, False, COLOR_TEXT_SUB)])
+                track = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(cx + label_w), Inches(by + 0.03), Inches(track_w), Inches(bar_h))
                 track.fill.solid()
                 track.fill.fore_color.rgb = COLOR_SURFACE
                 track.line.fill.background()
                 if b_frac > 0:
                     bar = slide.shapes.add_shape(
                         MSO_SHAPE.RECTANGLE, Inches(cx + label_w), Inches(by + 0.03),
-                        Inches(max(0.04, track_w * b_frac)), Inches(0.14),
+                        Inches(max(0.04, track_w * b_frac)), Inches(bar_h),
                     )
                     bar.fill.solid()
                     bar.fill.fore_color.rgb = b_color
                     bar.line.fill.background()
 
             if m["basis"]:
-                _text(cx, cy + card_h - 0.38, card_w, 0.26, [
-                    (smart_truncate(m["basis"], 40), TYPO_FOOTNOTE, False, COLOR_TEXT_MUTED)
+                _text(cx, cy + card_h - 0.38 * fk, card_w, 0.26 * fk, [
+                    (smart_truncate(m["basis"], 40), f_note, False, COLOR_TEXT_MUTED)
                 ])
 
     @staticmethod
     def _draw_scenario_cards(
         slide: Slide, table_json: dict[str, Any], *, top: float, height: float
     ) -> None:
-        """4-1: one card per usage scenario — constraint on top, gain (green) vs trade-off (red) below."""
+        """4-1: 사용 장면별 열 — 제목 아래 제약·얻는 것·잃는 것 3칸을 같은 높이로 나눠 본문을 채운다 (#105).
+
+        세 열이 같은 격자를 써서 칸 구분선이 한 줄로 맞는다. 빈 칸은 "-".
+        """
         rows = [r for r in (table_json.get("rows") or []) if isinstance(r, list) and r][:3]
         if not rows:
             return
-        gap = 0.24
-        card_w = (12.23 - gap * (len(rows) - 1)) / len(rows)
-        for idx, row in enumerate(rows):
-            cells = [clean_slide_text(str(c)) for c in row] + ["-"] * 4
-            scene, constraint, gain, loss = cells[0], cells[1], cells[2], cells[3]
-            cx = 0.55 + idx * (card_w + gap)
-            _hrule(slide, Inches(cx), Inches(top), Inches(card_w))
+        gap = 0.34
+        col_w = (12.23 - gap * (len(rows) - 1)) / len(rows)
+        title_h = 0.66
+        slot_h = (height - title_h) / 3.0
+        slots = (("제약", COLOR_TEXT_SUB), ("얻는 것", COLOR_GREEN), ("잃는 것", COLOR_RED))
 
-            tb = slide.shapes.add_textbox(Inches(cx), Inches(top + 0.12), Inches(card_w), Inches(height - 0.24))
-            tf = tb.text_frame
-            tf.word_wrap = True
-            tf.margin_left = Inches(0.0)
-            tf.margin_top = Inches(0.0)
-            p0 = tf.paragraphs[0]
-            p0.text = smart_truncate(scene, 30)
-            p0.font.name = FONT_FAMILY
-            p0.font.size = TYPO_PANEL_TITLE
-            p0.font.bold = True
-            p0.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
-            for label, text, color in (
-                ("제약", constraint, COLOR_TEXT_SUB),
-                ("얻는 것", gain, COLOR_GREEN),
-                ("잃는 것", loss, COLOR_RED),
-            ):
-                if not text or text == "-":
-                    continue
-                pl = tf.add_paragraph()
-                pl.space_before = Pt(8)
-                pl.text = label
-                pl.font.name = FONT_FAMILY
-                pl.font.size = TYPO_LABEL
-                pl.font.bold = True
-                pl.font.color.rgb = color
-                pv = tf.add_paragraph()
-                pv.space_before = Pt(2)
-                pv.text = smart_truncate(polish_korean_ppt_style(text), 60)
-                pv.font.name = FONT_FAMILY
-                pv.font.size = TYPO_TABLE_CELL
-                pv.font.color.rgb = COLOR_TEXT_MAIN
+        data: list[tuple[str, list[str]]] = []
+        for row in rows:
+            cells = [clean_slide_text(str(c)) for c in row] + ["-"] * 4
+            vals = [
+                smart_truncate(polish_korean_ppt_style(v), 60) if v and v != "-" else "-"
+                for v in cells[1:4]
+            ]
+            data.append((smart_truncate(cells[0], 30), vals))
+
+        body = min(
+            fit_font_pt([(lbl, 0.72, 0.0), (v, 1.0, 0.3)], col_w, slot_h - 0.20, max_pt=18.0)
+            for _, vals in data
+            for (lbl, _), v in zip(slots, vals)
+        )
+        label_pt = max(11.0, round(body * 0.72 * 2) / 2)
+        title_pt = min(
+            [round(body * 1.2 * 2) / 2]
+            + [fit_font_pt([(t, 1.0, 0.0)], col_w, title_h - 0.16, max_pt=22.0) for t, _ in data]
+        )
+
+        for idx, (scene, vals) in enumerate(data):
+            cx = 0.55 + idx * (col_w + gap)
+            _rule_at(slide, cx, top, col_w)
+            _text_block(slide, cx, top + 0.14, col_w, title_h - 0.16,
+                        [(scene, title_pt, True, COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN)])
+            for k, ((lbl, color), val) in enumerate(zip(slots, vals)):
+                sy = top + title_h + k * slot_h
+                _rule_at(slide, cx, sy, col_w)
+                _text_block(slide, cx, sy + 0.14, col_w, slot_h - 0.20, [
+                    (lbl, label_pt, True, color),
+                    (val, body, False, COLOR_TEXT_MAIN if val != "-" else COLOR_TEXT_MUTED, body * 0.3),
+                ])
 
     @staticmethod
     def _draw_reading_guide_bar(slide: Slide, guide_text: str, *, top: float) -> None:
@@ -1856,84 +1900,77 @@ class SlideBuilder:
             ("② 경쟁사 태그", list(hashtag_3way.get("competitor_tags") or []), COLOR_BLACK),
             ("③ 행동·포맷 트렌드 태그", list(hashtag_3way.get("behavior_trend_tags") or []), COLOR_GREEN),
         ]
-        gap = 0.22
+        gap = 0.34
         col_w = (12.23 - gap * 2) / 3.0
-        banner_h = 0.44
-        col_h = max(1.6, height - banner_h - 0.14)
+        banner_h = 0.60
+        col_h = max(1.6, height - banner_h - 0.12)
+        header_h = 0.54
+
+        def _tag_texts(t_idx: int, item: dict[str, Any]) -> tuple[str, str]:
+            tag_lbl = f"{t_idx + 1}. {smart_truncate(str(item.get('tag') or ''), 20)}"
+            cnt = int(item.get("count") or 0)
+            share = float(item.get("share_pct") or 0.0)
+            return tag_lbl, f"{cnt}건 · {share:.1f}%"
+
+        lists = [tags[:6] for _, tags, _ in columns]
+        n_rows = max(1, max(len(t) for t in lists))
+        row_h = (col_h - header_h) / n_rows
+        # 세 열이 같은 행 격자 — 태그와 건수가 한 줄에 들어가는 가장 큰 크기
+        size = min(18.0, max(10.0, round(row_h * 72 * 0.48 * 2) / 2))
+        all_rows = [_tag_texts(i, it) for t in lists for i, it in enumerate(t)]
+        while size > 10.0 and any(
+            text_pt_width(a, size) + text_pt_width(b, size) + size * 2 > col_w * 72 * 0.94 for a, b in all_rows
+        ):
+            size -= 0.5
+        head_pt = min(18.0, size + 1.0)
 
         for idx, (col_title, tags, accent) in enumerate(columns):
             cx = 0.55 + idx * (col_w + gap)
-            hdr = slide.shapes.add_shape(
-                MSO_SHAPE.ROUNDED_RECTANGLE,
-                Inches(cx),
-                Inches(top),
-                Inches(col_w),
-                Inches(0.38),
-            )
-            htf = hdr.text_frame
-            htf.vertical_anchor = MSO_ANCHOR.MIDDLE
-            hp = htf.paragraphs[0]
-            hp.text = col_title
-            hp.font.name = FONT_FAMILY
-            hp.font.size = TYPO_PANEL_TITLE
-            hp.font.bold = True
-            hp.font.color.rgb = accent
-            _uncard(slide, hdr)
-
-            tb = slide.shapes.add_textbox(
-                Inches(cx),
-                Inches(top + 0.52),
-                Inches(col_w),
-                Inches(max(0.7, col_h - 0.58)),
-            )
-            tf = tb.text_frame
-            tf.word_wrap = True
-            tf.margin_left = Inches(0.0)
-            if not tags:
-                p0 = tf.paragraphs[0]
-                p0.text = "-"
-                p0.font.name = FONT_FAMILY
-                p0.font.size = TYPO_BODY
-                p0.font.color.rgb = COLOR_TEXT_MUTED
-            else:
-                for t_idx, item in enumerate(tags[:6]):
-                    p = tf.paragraphs[0] if t_idx == 0 else tf.add_paragraph()
-                    p.space_before = Pt(0 if t_idx == 0 else 5)
-                    tag_lbl = str(item.get("tag") or "")
-                    cnt = int(item.get("count") or 0)
-                    share = float(item.get("share_pct") or 0.0)
-                    p.text = f"{t_idx + 1}. {smart_truncate(tag_lbl, 20)}   ({cnt}건 · {share:.1f}%)"
-                    p.font.name = FONT_FAMILY
-                    p.font.size = TYPO_BODY
-                    p.font.bold = t_idx == 0
-                    p.font.color.rgb = accent if t_idx == 0 else COLOR_TEXT_MAIN
+            _rule_at(slide, cx, top, col_w)
+            _text_block(slide, cx, top + 0.12, col_w, header_h - 0.14,
+                        [(col_title, head_pt, True, accent)])
+            items = tags[:6]
+            if not items:
+                _rule_at(slide, cx, top + header_h, col_w)
+                _text_block(slide, cx, top + header_h, col_w, row_h,
+                            [("-", size, False, COLOR_TEXT_MUTED)], anchor=MSO_ANCHOR.MIDDLE)
+                continue
+            for t_idx, item in enumerate(items):
+                ry = top + header_h + t_idx * row_h
+                _rule_at(slide, cx, ry, col_w)
+                tag_txt, cnt_txt = _tag_texts(t_idx, item)
+                first = t_idx == 0
+                _text_block(slide, cx, ry, col_w, row_h,
+                            [(tag_txt, size, first, accent if first else COLOR_TEXT_MAIN)], anchor=MSO_ANCHOR.MIDDLE)
+                _text_block(slide, cx, ry, col_w, row_h,
+                            [(cnt_txt, size, first, accent if first else COLOR_TEXT_SUB, 0, PP_ALIGN.RIGHT)],
+                            anchor=MSO_ANCHOR.MIDDLE)
 
         align_pct = float(hashtag_3way.get("owned_format_alignment_pct") or 0.0)
-        diag = str(hashtag_3way.get("format_gap_diagnosis") or "소비자 행동 트렌드와 자사 콘텐츠 포맷 비교")
-        banner = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE,
-            Inches(0.55),
-            Inches(top + col_h + 0.10),
-            Inches(12.23),
-            Inches(banner_h),
-        )
-        btf = banner.text_frame
+        diag = smart_truncate(str(hashtag_3way.get("format_gap_diagnosis") or "소비자 행동 트렌드와 자사 콘텐츠 포맷 비교"), 88)
+        label = f"자사 채널 포맷 일치율 {align_pct:.1f}%  |  "
+        b_top = top + col_h + 0.12
+        b_size = 16.0
+        while b_size > 11.0 and text_pt_width(label + diag, b_size) > 12.23 * 72 * 0.94:
+            b_size -= 0.5
+        _rule_at(slide, 0.55, b_top, 12.23)
+        box = slide.shapes.add_textbox(Inches(0.55), Inches(b_top), Inches(12.23), Inches(banner_h))
+        btf = box.text_frame
         btf.word_wrap = True
         btf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        btf.margin_left = btf.margin_right = btf.margin_top = btf.margin_bottom = Inches(0.0)
         bp = btf.paragraphs[0]
         r_lbl = bp.add_run()
-        r_lbl.text = f"자사 채널 포맷 일치율 {align_pct:.1f}%  |  "
+        r_lbl.text = label
         r_lbl.font.name = FONT_FAMILY
-        r_lbl.font.size = TYPO_PANEL_TITLE
+        r_lbl.font.size = Pt(b_size)
         r_lbl.font.bold = True
         r_lbl.font.color.rgb = COLOR_ORANGE
-
         r_diag = bp.add_run()
-        r_diag.text = smart_truncate(diag, 88)
+        r_diag.text = diag
         r_diag.font.name = FONT_FAMILY
-        r_diag.font.size = TYPO_BODY
+        r_diag.font.size = Pt(b_size)
         r_diag.font.color.rgb = COLOR_TEXT_MAIN
-        _uncard(slide, banner)
 
     @staticmethod
     def _draw_screen_annotated(
@@ -1954,7 +1991,7 @@ class SlideBuilder:
         local_path = asset.get("local_path")
 
         left_x = 0.55
-        left_w = 7.05
+        left_w = 6.93  # 열 간격 0.34 (다른 장표와 같게)
         right_x = 7.82
         right_w = 4.96
 
@@ -1970,7 +2007,7 @@ class SlideBuilder:
         cp = ctf.paragraphs[0]
         cp.text = f"[{ch_type}]  {smart_truncate(domain, 34)}  ·  {pub_at}"
         cp.font.name = FONT_FAMILY
-        cp.font.size = Pt(9.5)
+        cp.font.size = Pt(11)
         cp.font.bold = True
         cp.font.color.rgb = COLOR_TEXT_SUB
         _uncard(slide, chrome)
@@ -2002,10 +2039,11 @@ class SlideBuilder:
         )
         ttf = tb_title.text_frame
         ttf.word_wrap = True
+        ttf.margin_left = ttf.margin_right = ttf.margin_top = Inches(0.0)
         tp = ttf.paragraphs[0]
         tp.text = smart_truncate(screen_title, 70)
         tp.font.name = FONT_FAMILY
-        tp.font.size = Pt(12.5)
+        tp.font.size = Pt(fit_font_pt([(tp.text, 1.0, 0.0)], txt_w, zone1_h - 0.10, max_pt=20.0, min_pt=12.0))
         tp.font.bold = True
         tp.font.color.rgb = COLOR_BLACK
 
@@ -2030,7 +2068,7 @@ class SlideBuilder:
                 pp.alignment = PP_ALIGN.LEFT
                 pp.text = smart_truncate(b_txt, 22)
                 pp.font.name = FONT_FAMILY
-                pp.font.size = Pt(9.5)
+                pp.font.size = Pt(12)
                 pp.font.bold = True
                 pp.font.color.rgb = COLOR_ORANGE if b_i == 0 else COLOR_TEXT_MAIN
 
@@ -2047,58 +2085,66 @@ class SlideBuilder:
         stf = tb_snip.text_frame
         stf.word_wrap = True
         stf.margin_left = Inches(0.0)
+        stf.margin_right = stf.margin_top = Inches(0.0)
         sp = stf.paragraphs[0]
         sp.text = smart_truncate(snippet, 135)
         sp.font.name = FONT_FAMILY
-        sp.font.size = Pt(10.5)
+        sp.font.size = Pt(fit_font_pt([(sp.text, 1.0, 0.0)], left_w, zone3_h - 0.20, max_pt=17.0))
         sp.font.color.rgb = COLOR_TEXT_SUB
 
-        # Right 40%: 3 vertically balanced explanation cards
+        # 오른쪽 설명: 본문 높이를 건수로 똑같이 나눈다 (#105)
         n_ann = max(1, len(annotations))
-        ann_gap = 0.12
-        ann_h = max(0.75, (height - ann_gap * (n_ann - 1)) / n_ann)
+        ann_h = height / n_ann
+        ann_texts = [
+            (smart_truncate(str(a.get("label") or f"포인트 {i + 1}"), 26), smart_truncate(str(a.get("detail") or ""), 78))
+            for i, a in enumerate(annotations)
+        ]
+        ann_pt = min(
+            [fit_font_pt([(l, 1.0, 0.0), (d, 0.85, 0.3)], right_w - 0.44, ann_h - 0.22, max_pt=18.0) for l, d in ann_texts]
+            or [12.0]
+        )
         for idx, ann in enumerate(annotations):
-            ay = top + idx * (ann_h + ann_gap)
+            ay = top + idx * ann_h
             _hrule(slide, Inches(right_x), Inches(ay), Inches(right_w))
 
             badge = slide.shapes.add_textbox(
                 Inches(right_x),
-                Inches(ay + max(0.12, (ann_h - 0.30) / 2.0)),
-                Inches(0.30),
-                Inches(0.30),
+                Inches(ay + 0.14),
+                Inches(0.40),
+                Inches(0.40),
             )
             btf = badge.text_frame
-            btf.vertical_anchor = MSO_ANCHOR.MIDDLE
-            btf.margin_left = Inches(0.0)
-            btf.margin_right = Inches(0.0)
+            btf.vertical_anchor = MSO_ANCHOR.TOP
+            btf.margin_left = btf.margin_right = btf.margin_top = Inches(0.0)
             bp = btf.paragraphs[0]
-            bp.alignment = PP_ALIGN.CENTER
+            bp.alignment = PP_ALIGN.LEFT
             bp.text = str(ann.get("num") or idx + 1)
             bp.font.name = FONT_FAMILY
-            bp.font.size = Pt(12)
+            bp.font.size = Pt(ann_pt)
             bp.font.bold = True
             bp.font.color.rgb = COLOR_ORANGE
 
             atb = slide.shapes.add_textbox(
-                Inches(right_x + 0.40),
-                Inches(ay + 0.08),
-                Inches(right_w - 0.40),
-                Inches(ann_h - 0.16),
+                Inches(right_x + 0.44),
+                Inches(ay + 0.14),
+                Inches(right_w - 0.44),
+                Inches(ann_h - 0.22),
             )
             atf = atb.text_frame
             atf.word_wrap = True
-            atf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            atf.vertical_anchor = MSO_ANCHOR.TOP
+            atf.margin_left = atf.margin_right = atf.margin_top = Inches(0.0)
             p1 = atf.paragraphs[0]
-            p1.text = smart_truncate(str(ann.get("label") or f"포인트 {idx + 1}"), 26)
+            p1.text = ann_texts[idx][0]
             p1.font.name = FONT_FAMILY
-            p1.font.size = Pt(12)
+            p1.font.size = Pt(ann_pt)
             p1.font.bold = True
             p1.font.color.rgb = COLOR_BLACK
             p2 = atf.add_paragraph()
-            p2.space_before = Pt(3)
-            p2.text = smart_truncate(str(ann.get("detail") or ""), 78)
+            p2.space_before = Pt(ann_pt * 0.3)
+            p2.text = ann_texts[idx][1]
             p2.font.name = FONT_FAMILY
-            p2.font.size = Pt(10.5)
+            p2.font.size = Pt(round(ann_pt * 0.85 * 2) / 2)
             p2.font.color.rgb = COLOR_TEXT_SUB
 
         SlideBuilder._draw_baseline_rule(slide, left=left_x, top=top + height, width=left_w)
@@ -2139,17 +2185,18 @@ class SlideBuilder:
         any_image = any(e.get("local_path") and Path(str(e["local_path"])).exists() for e in extras)
         any_review = any(e.get("reviews") for e in extras)
 
-        gap = 0.16
-        row_cap = 2.1 if (any_image or any_review) else 1.75
-        row_h = min(row_cap, (height - gap * (len(rows) - 1)) / len(rows))
-        img_size = min(row_h - 0.24, 1.6) if any_image else 0.0
-        img_x = 0.78
-        name_x = img_x + img_size + 0.16 if any_image else 0.78
-        name_w = 2.0 if any_image else 2.85
+        gap = 0.0  # 행 사이는 구분선 하나로 나눈다
+        # 본문 높이를 제품 수로 똑같이 나눈다 (#105). 글자는 행 높이에 맞춰 키운다.
+        row_h = (height - gap * (len(rows) - 1)) / len(rows)
+        k = max(0.85, min(1.45, row_h / (2.1 if (any_image or any_review) else 1.75)))
+        img_size = min(row_h - 0.28, 1.7) if any_image else 0.0  # 스펙 칸 폭을 지킨다
+        img_x = 0.55
+        name_x = img_x + img_size + 0.24 if any_image else 0.55
+        name_w = 2.0 if any_image else 3.0
         side_w = 2.2 if any_review else 3.05
         review_w = 2.7 if any_review else 0.0
         spec_x = name_x + name_w + 0.12
-        right_edge = 12.78 - 0.14
+        right_edge = 12.78
         review_x = right_edge - review_w
         side_x = (review_x - 0.14 - side_w) if any_review else (right_edge - side_w)
         spec_w = side_x - 0.16 - spec_x
@@ -2167,8 +2214,8 @@ class SlideBuilder:
                 path = extra.get("local_path")
                 if path:
                     add_contained_image(
-                        slide, image_path=str(path), box_left=img_x + 0.06, box_top=ry + 0.18,
-                        box_width=img_size - 0.12, box_height=img_size - 0.12,
+                        slide, image_path=str(path), box_left=img_x, box_top=ry + 0.14,
+                        box_width=img_size, box_height=img_size,
                     )
 
             # 제품명
@@ -2180,14 +2227,14 @@ class SlideBuilder:
             p0 = ntf.paragraphs[0]
             p0.text = f"{idx + 1:02d}" + ("  주력 라인업" if is_primary else "")
             p0.font.name = FONT_FAMILY
-            p0.font.size = Pt(10)
+            p0.font.size = Pt(round(10 * k * 2) / 2)
             p0.font.bold = True
             p0.font.color.rgb = COLOR_ORANGE if is_primary else COLOR_TEXT_MUTED
             p1 = ntf.add_paragraph()
             p1.space_before = Pt(3)
             p1.text = smart_truncate(_cell(row, 0) or "-", 34)
             p1.font.name = FONT_FAMILY
-            p1.font.size = Pt(14)
+            p1.font.size = Pt(round(14 * k * 2) / 2)
             p1.font.bold = True
             p1.font.color.rgb = COLOR_BLACK
 
@@ -2206,21 +2253,28 @@ class SlideBuilder:
             sp0 = stf.paragraphs[0]
             sp0.text = "핵심 스펙 · 차별점"
             sp0.font.name = FONT_FAMILY
-            sp0.font.size = Pt(9.5)
+            sp0.font.size = Pt(round(9.5 * k * 2) / 2)
             sp0.font.bold = True
             sp0.font.color.rgb = accent
             spec_lines = [smart_truncate(polish_korean_ppt_style(x, convert_endings=False), 40) for x in (specs or ["-"])]
             if row_h < 1.25:
                 # 제품이 많아 행이 낮으면 스펙을 한 줄로 이어 쓴다 (넘침 방지)
                 spec_lines = [" · ".join(spec_lines)]
+            spec_shown = spec_lines if row_h < 1.25 else [f"• {x}" for x in spec_lines]
+            spec_pt = fit_font_pt(
+                [("핵심 스펙 · 차별점", 0.8, 0.0)] + [(x, 1.0, 0.25) for x in spec_shown],
+                spec_w - 0.12, row_h - 0.30, max_pt=round(15 * min(k, 1.2) * 2) / 2,
+            )
             for line in spec_lines:
                 sp = stf.add_paragraph()
-                sp.space_before = Pt(3)
+                sp.space_before = Pt(spec_pt * 0.25)
                 sp.text = line if row_h < 1.25 else f"• {line}"
                 sp.font.name = FONT_FAMILY
-                sp.font.size = Pt(11.5 if row_h >= 1.25 else 10.5)
+                sp.font.size = Pt(spec_pt)
                 sp.font.bold = True
                 sp.font.color.rgb = COLOR_TEXT_MAIN
+            for _para in stf.paragraphs:  # 도형 기본 가운데 정렬 해제
+                _para.alignment = PP_ALIGN.LEFT
 
             # 타깃·출시
             side_items = [(lbl, _cell(row, i)) for lbl, i in (("주요 고객·위치", 2), ("출시 시기·가격대", 3))]
@@ -2239,14 +2293,14 @@ class SlideBuilder:
                     first = False
                     lp.text = lbl
                     lp.font.name = FONT_FAMILY
-                    lp.font.size = Pt(9.5)
+                    lp.font.size = Pt(round(9.5 * k * 2) / 2)
                     lp.font.bold = True
                     lp.font.color.rgb = COLOR_TEXT_MUTED
                     vp = ttf.add_paragraph()
                     vp.space_before = Pt(1)
                     vp.text = smart_truncate(polish_korean_ppt_style(val, convert_endings=False), 40)
                     vp.font.name = FONT_FAMILY
-                    vp.font.size = Pt(10.5)
+                    vp.font.size = Pt(round(10.5 * k * 2) / 2)
                     vp.font.color.rgb = COLOR_TEXT_MAIN
 
             # 소비자 후기 (원문 인용 또는 출처가 있는 후기 요약)
@@ -2263,10 +2317,15 @@ class SlideBuilder:
                 rtf.margin_left = Inches(0.0)
                 rtf.margin_right = Inches(0.0)
                 is_summary = all(r.get("kind") == "SUMMARY" for r in reviews)
+                rv_pt = fit_font_pt(
+                    [("소비자 후기", 0.9, 0.0)]
+                    + [("＋ " + smart_truncate(clean_slide_text(str(r["text"])), 52 if len(reviews) > 1 else 80) + "  " + str(r.get("source_name") or "")[:18], 1.0, 0.4) for r in reviews],
+                    review_w, row_h - 0.30, max_pt=round(13 * min(k, 1.2) * 2) / 2,
+                )
                 rp0 = rtf.paragraphs[0]
                 rp0.text = "소비자 후기 요약" if is_summary else "소비자 후기"
                 rp0.font.name = FONT_FAMILY
-                rp0.font.size = Pt(9.5)
+                rp0.font.size = Pt(round(9.5 * k * 2) / 2)
                 rp0.font.bold = True
                 rp0.font.color.rgb = COLOR_TEXT_MUTED
                 for rv in reviews:
@@ -2276,13 +2335,13 @@ class SlideBuilder:
                     mark = rp.add_run()
                     mark.text = "＋ " if tone == "POSITIVE" else "－ " if tone == "NEGATIVE" else "· "
                     mark.font.name = FONT_FAMILY
-                    mark.font.size = Pt(10)
+                    mark.font.size = Pt(rv_pt)
                     mark.font.bold = True
                     mark.font.color.rgb = COLOR_GREEN if tone == "POSITIVE" else COLOR_RED if tone == "NEGATIVE" else COLOR_TEXT_MUTED
                     body = rp.add_run()
                     body.text = smart_truncate(clean_slide_text(str(rv["text"])), 52 if len(reviews) > 1 else 80)
                     body.font.name = FONT_FAMILY
-                    body.font.size = Pt(10)
+                    body.font.size = Pt(rv_pt)
                     body.font.color.rgb = COLOR_TEXT_MAIN
                     src = str(rv.get("source_name") or "").strip()
                     if src:
@@ -2291,6 +2350,8 @@ class SlideBuilder:
                         srun.font.name = FONT_FAMILY
                         srun.font.size = Pt(9)
                         srun.font.color.rgb = COLOR_TEXT_MUTED
+                for _para in rtf.paragraphs:
+                    _para.alignment = PP_ALIGN.LEFT
 
     def _draw_case_study_board(
         self,
@@ -2310,12 +2371,12 @@ class SlideBuilder:
         has_right = bool(voc_bubbles)
 
         # 비어 있는 영역은 그리지 않는다 (가짜 컷·고정 지표 금지, #39)
-        frame_h = height * 0.38 if frames else 0.0
+        frame_h = height * 0.30 if frames else 0.0
         bot_top = top + (frame_h + 0.14 if frames else 0.0)
         bot_h = max(1.2, height - (frame_h + 0.14 if frames else 0.0))
 
         # Top 38%: 3 visual campaign/benchmark cuts
-        f_gap = 0.22
+        f_gap = 0.34
         f_w = (12.23 - f_gap * 2) / 3.0
         for idx, fr in enumerate(frames):
             fx = 0.55 + idx * (f_w + f_gap)
@@ -2335,9 +2396,9 @@ class SlideBuilder:
                     slide.shapes.add_picture(
                         str(lp),
                         Inches(fx),
-                        Inches(top + 0.10),
+                        Inches(top + 0.14),
                         width=Inches(1.15),
-                        height=Inches(max(0.55, frame_h - 0.20)),
+                        height=Inches(max(0.55, frame_h - 0.24)),
                     )
                     drew_img = True
                 except Exception:
@@ -2346,53 +2407,65 @@ class SlideBuilder:
             tx_x = fx + (1.27 if drew_img else 0.0)
             tx_w = f_w - (1.27 if drew_img else 0.0)
             ftb = slide.shapes.add_textbox(
-                Inches(tx_x), Inches(top + 0.08), Inches(tx_w), Inches(frame_h - 0.16)
+                Inches(tx_x), Inches(top + 0.14), Inches(tx_w), Inches(frame_h - 0.20)
             )
             ftf = ftb.text_frame
             ftf.word_wrap = True
             ftf.margin_left = Inches(0.0)
+            ftf.margin_top = Inches(0.0)
+            cap_txt = smart_truncate(str(fr.get("caption") or "").strip(), 34)
+            f_body = fit_font_pt(
+                [(str(fr.get("tag") or ""), 0.8, 0.0), (str(fr.get("title") or "-")[:42], 1.0, 0.25)]
+                + ([(cap_txt, 0.85, 0.2)] if cap_txt else []),
+                tx_w, frame_h - 0.20, max_pt=15.0,
+            )
             p_tag = ftf.paragraphs[0]
             p_tag.text = smart_truncate(str(fr.get("tag") or f"CUT 0{idx + 1}"), 24)
             p_tag.font.name = FONT_FAMILY
-            p_tag.font.size = Pt(9.5)
+            p_tag.font.size = Pt(max(10.0, round(f_body * 0.8 * 2) / 2))
             p_tag.font.bold = True
             p_tag.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_BLACK
 
             p_ttl = ftf.add_paragraph()
-            p_ttl.space_before = Pt(3)
+            p_ttl.space_before = Pt(f_body * 0.25)
             p_ttl.text = smart_truncate(str(fr.get("title") or "-"), 42)
             p_ttl.font.name = FONT_FAMILY
-            p_ttl.font.size = Pt(10.5)
+            p_ttl.font.size = Pt(f_body)
             p_ttl.font.bold = True
             p_ttl.font.color.rgb = COLOR_TEXT_MAIN
 
             cap = str(fr.get("caption") or "").strip()
             if cap:
                 p_cap = ftf.add_paragraph()
-                p_cap.space_before = Pt(2)
+                p_cap.space_before = Pt(f_body * 0.2)
                 p_cap.text = smart_truncate(cap, 34)
                 p_cap.font.name = FONT_FAMILY
-                p_cap.font.size = Pt(9.5)
+                p_cap.font.size = Pt(max(10.0, round(f_body * 0.85 * 2) / 2))
                 p_cap.font.color.rgb = COLOR_TEXT_SUB
 
-        # Bottom Left 48%: Hero Big Number + Execution Points
+        # 아래 띠: 왼쪽(대표 지표 + 진행 방식)과 오른쪽(소비자 반응)이 같은 위·아래 선에 맞는다 (#105)
+        col_gap = 0.34
+        half_w = (12.23 - col_gap) / 2.0
         left_x = 0.55
-        left_w = 5.85 if has_right else 12.23
-        hero_h = min(0.88, bot_h * 0.42) if hero_val else 0.0
+        left_w = half_w if has_right else 12.23
+        if hero_val and exec_pts:
+            hero_h = max(0.95, bot_h * 0.34)
+        else:
+            hero_h = bot_h if hero_val else 0.0
         if has_left and hero_val:
             self._draw_case_hero_box(slide, hero_val, hero_lbl, left=left_x, top=bot_top, width=left_w, height=hero_h)
-        exec_y = bot_top + (hero_h + 0.10 if hero_val else 0.0)
-        exec_h = max(0.6, bot_h - (hero_h + 0.10 if hero_val else 0.0))
         if exec_pts:
-            self._draw_case_exec_box(slide, exec_pts, left=left_x, top=exec_y, width=left_w, height=exec_h)
+            self._draw_case_exec_box(
+                slide, exec_pts, left=left_x, top=bot_top + hero_h, width=left_w, height=bot_h - hero_h
+            )
 
         if has_right:
             self._draw_case_voc_bubbles(
                 slide,
                 voc_bubbles,
-                left=6.62 if has_left else 0.55,
+                left=(left_x + half_w + col_gap) if has_left else 0.55,
                 top=bot_top,
-                width=6.16 if has_left else 12.23,
+                width=half_w if has_left else 12.23,
                 height=bot_h,
             )
 
@@ -2400,106 +2473,38 @@ class SlideBuilder:
     def _draw_case_hero_box(
         slide: Slide, hero_val: str, hero_lbl: str, *, left: float, top: float, width: float, height: float
     ) -> None:
-        left_x, bot_top, left_w, hero_h = left, top, width, height
-        hero_box = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE,
-            Inches(left_x),
-            Inches(bot_top),
-            Inches(left_w),
-            Inches(hero_h),
-        )
-        htf = hero_box.text_frame
-        htf.word_wrap = True
-        htf.vertical_anchor = MSO_ANCHOR.MIDDLE
-        hp1 = htf.paragraphs[0]
-        hp1.text = f"  {smart_truncate(hero_val, 26)}"
-        hp1.font.name = FONT_FAMILY
-        hp1.font.size = Pt(20)
-        hp1.font.bold = True
-        hp1.font.color.rgb = COLOR_ORANGE
-        if hero_lbl:
-            hp2 = htf.add_paragraph()
-            hp2.text = f"  {smart_truncate(hero_lbl, 38)}"
-            hp2.font.name = FONT_FAMILY
-            hp2.font.size = Pt(10)
-            hp2.font.bold = True
-            hp2.font.color.rgb = COLOR_TEXT_SUB
-        _uncard(slide, hero_box)
+        val = smart_truncate(hero_val, 26)
+        lbl = smart_truncate(hero_lbl, 38) if hero_lbl else ""
+        inner_h = height - 0.22
+        v_pt = fit_font_pt([(val, 1.0, 0.0)], width, inner_h * 0.62, max_pt=36.0, min_pt=16.0)
+        l_pt = min(15.0, max(11.0, round(v_pt * 0.42 * 2) / 2))
+        _rule_at(slide, left, top, width)
+        paras: list[tuple[Any, ...]] = [(val, v_pt, True, COLOR_ORANGE)]
+        if lbl:
+            paras.append((lbl, l_pt, True, COLOR_TEXT_SUB, 4))
+        _text_block(slide, left, top + 0.14, width, inner_h, paras)
 
     @staticmethod
     def _draw_case_exec_box(
         slide: Slide, exec_pts: list[str], *, left: float, top: float, width: float, height: float
     ) -> None:
-        left_x, exec_y, left_w, exec_h = left, top, width, height
-        exec_box = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE,
-            Inches(left_x),
-            Inches(exec_y),
-            Inches(left_w),
-            Inches(exec_h),
-        )
-        _uncard(slide, exec_box)
-        etb = slide.shapes.add_textbox(
-            Inches(left_x), Inches(exec_y + 0.06), Inches(left_w), Inches(exec_h - 0.12)
-        )
-        etf = etb.text_frame
-        etf.word_wrap = True
-        etf.margin_left = Inches(0.0)
-        ep0 = etf.paragraphs[0]
-        ep0.text = "진행 방식"
-        ep0.font.name = FONT_FAMILY
-        ep0.font.size = Pt(10.5)
-        ep0.font.bold = True
-        ep0.font.color.rgb = COLOR_BLACK
-        for p_idx, pt_txt in enumerate(exec_pts):
-            ep = etf.add_paragraph()
-            ep.space_before = Pt(3)
-            ep.text = f"{p_idx + 1}. {smart_truncate(pt_txt, 66)}"
-            ep.font.name = FONT_FAMILY
-            ep.font.size = Pt(10)
-            ep.font.color.rgb = COLOR_TEXT_MAIN
+        pts = [f"{i + 1}. {smart_truncate(t, 66)}" for i, t in enumerate(exec_pts)]
+        inner_h = height - 0.22
+        body = fit_font_pt([("진행 방식", 13.0 / 17.0, 0.0)] + [(t, 1.0, 0.6) for t in pts], width, inner_h, max_pt=17.0)
+        _rule_at(slide, left, top, width)
+        _text_block(slide, left, top + 0.14, width, inner_h,
+                    [("진행 방식", 13.0, True, COLOR_BLACK)]
+                    + [(t, body, False, COLOR_TEXT_MAIN, body * 0.6) for t in pts])
 
     @staticmethod
     def _draw_case_voc_bubbles(
         slide: Slide, voc_bubbles: list[dict[str, Any]], *, left: float, top: float, width: float, height: float
     ) -> None:
-        right_x, bot_top, right_w, bot_h = left, top, width, height
-        hdr_tb = slide.shapes.add_textbox(Inches(right_x), Inches(bot_top), Inches(right_w), Inches(0.28))
-        hdr_tb.text_frame.margin_left = Inches(0.0)
-        hp = hdr_tb.text_frame.paragraphs[0]
-        hp.text = "소비자 반응"
-        hp.font.name = FONT_FAMILY
-        hp.font.size = Pt(10.5)
-        hp.font.bold = True
-        hp.font.color.rgb = COLOR_GREEN
-
-        bub_top = bot_top + 0.30
-        n_bub = max(1, len(voc_bubbles))
-        bub_gap = 0.09
-        bub_h = max(0.42, (bot_h - 0.30 - bub_gap * (n_bub - 1)) / n_bub)
-        for b_i, bub in enumerate(voc_bubbles):
-            by = bub_top + b_i * (bub_h + bub_gap)
+        header_h = 0.42
+        items: list[tuple[str, str, Any]] = []
+        for bub in voc_bubbles:
             tone = str(bub.get("tone") or "neutral")
             accent = COLOR_GREEN if tone == "positive" else COLOR_RED if tone == "negative" else COLOR_ORANGE
-            bcard = slide.shapes.add_shape(
-                MSO_SHAPE.ROUNDED_RECTANGLE,
-                Inches(right_x),
-                Inches(by),
-                Inches(right_w),
-                Inches(bub_h),
-            )
-            _uncard(slide, bcard)
-
-            btb = slide.shapes.add_textbox(
-                Inches(right_x),
-                Inches(by + 0.04),
-                Inches(right_w),
-                Inches(bub_h - 0.08),
-            )
-            btf = btb.text_frame
-            btf.word_wrap = True
-            btf.margin_left = Inches(0.0)
-            bp1 = btf.paragraphs[0]
             # 채널 키('news_press' 등)가 그대로 보이지 않게 사람이 읽는 채널 이름으로
             raw_src = str(bub.get("source") or "").strip()
             src_label = (
@@ -2507,16 +2512,22 @@ class SlideBuilder:
                 or localize_system_tokens(raw_src)
                 or "소비자"
             )
-            bp1.text = smart_truncate(src_label, 24)
-            bp1.font.name = FONT_FAMILY
-            bp1.font.size = Pt(9.5)
-            bp1.font.bold = True
-            bp1.font.color.rgb = accent
-            bp2 = btf.add_paragraph()
-            bp2.text = f'"{smart_truncate(str(bub.get("quote") or ""), 66)}"'
-            bp2.font.name = FONT_FAMILY
-            bp2.font.size = Pt(10)
-            bp2.font.color.rgb = COLOR_TEXT_MAIN
+            items.append((smart_truncate(src_label, 24), f'"{smart_truncate(str(bub.get("quote") or ""), 66)}"', accent))
+        row_h = (height - header_h) / max(1, len(items))
+        body = min(
+            [fit_font_pt([(a, 0.78, 0.0), (b, 1.0, 0.3)], width, row_h - 0.20, max_pt=17.0) for a, b, _ in items]
+            or [14.0]
+        )
+        _rule_at(slide, left, top, width)
+        _text_block(slide, left, top + 0.14, width, header_h - 0.16,
+                    [("소비자 반응", 13.0, True, COLOR_GREEN)])
+        for b_i, (src, quote, accent) in enumerate(items):
+            by = top + header_h + b_i * row_h
+            _rule_at(slide, left, by, width)
+            _text_block(slide, left, by + 0.14, width, row_h - 0.20, [
+                (src, max(11.0, round(body * 0.78 * 2) / 2), True, accent),
+                (quote, body, False, COLOR_TEXT_MAIN, body * 0.3),
+            ])
 
     @staticmethod
     def _draw_footnote(
