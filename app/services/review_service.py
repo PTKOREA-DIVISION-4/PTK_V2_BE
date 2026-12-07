@@ -91,6 +91,10 @@ class ReviewService:
                 sentiment=r.sentiment,
                 review_status=ReviewStatus(r.review_status),
                 has_media=bool(r.media_assets),
+                thumbnail_path=next(
+                    (m.local_path for m in (r.media_assets or []) if m.is_valid and m.local_path),
+                    None,
+                ),
             )
             for r in rows
         ]
@@ -123,6 +127,10 @@ class ReviewService:
             sentiment=item.sentiment,
             review_status=ReviewStatus(item.review_status),
             has_media=bool(item.media_assets),
+            thumbnail_path=next(
+                (m.local_path for m in (item.media_assets or []) if m.is_valid and m.local_path),
+                None,
+            ),
             metadata_json=dict(item.metadata_json or {}),
             media_assets=[
                 MediaAssetResponse(

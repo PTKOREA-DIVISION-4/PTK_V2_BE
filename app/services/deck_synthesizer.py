@@ -15,8 +15,18 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import Project
 from app.schemas.common import SectionCode, SummarySplitMode
+from app.services.brand_name_guard import (
+    apply_brand_name_guard,
+    build_brand_whitelist_prompt_block,
+    canonical_brand_list,
+    extract_rendered_sns_brands,
+)
 from app.services.datalab_metrics_service import DataLabMetricsService
-from app.services.deck_sections import drop_mostly_empty_columns
+from app.services.deck_sections import (
+    MARKETING_6_AXES,
+    drop_mostly_empty_columns,
+    score_to_marketing_grade,
+)
 from app.services.localization import channel_label
 from app.services.press_metrics_service import PressMetricsService
 from app.services.press_relevance_service import is_rule_off_topic, press_item_date
@@ -63,9 +73,10 @@ SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
     ("batch_market", "시장 규모·수요·유통·플레이어 장표 AI 합성"),
     ("batch_comp_core", "경쟁 매트릭스·1:1 심층 비교 장표 AI 합성"),
     ("batch_comp_mkt", "경쟁 SNS·언론·6분류 히트맵 장표 AI 합성"),
-    ("batch_consumer_voc", "소비자 타깃·VOC·브랜드 인식 장표 AI 합성"),
-    ("batch_consumer_bench", "소셜 트렌드·크로스 벤치마크 장표 AI 합성"),
-    ("batch_summary_qc", "Executive Summary·3C 요약·AS-IS→TO-BE 합성"),
+    ("batch_comp_mkt_brands", "브랜드별 마케팅 6분류 세부 근거 장표 AI 합성"),
+    ("batch_consumer_voc", "소비자 타깃·자사 반응 원인·브랜드 인식 장표 AI 합성"),
+    ("batch_consumer_bench", "트렌드 동향·유사 카테고리 성공 사례 장표 AI 합성"),
+    ("batch_summary_qc", "Executive Summary·종합 요약·AS-IS→TO-BE 합성"),
 ]
 
 
@@ -487,6 +498,28 @@ class DeckSynthesizer:
             sns_posts=sns_posts,
         )
 
+        rendered_comp_sns_slides: list[dict[str, Any]] = []
+        known_brands = canonical_brand_list(project)
+        for s in deck:
+            if s.slide_type != "COMPETITOR_SNS_TOP5":
+                continue
+            r_brands = extract_rendered_sns_brands(s, known_brands)
+            cards = [
+                {
+                    "brand": str((a.get("metadata") or {}).get("brand_label") or ""),
+                    "platform": str((a.get("metadata") or {}).get("platform") or ""),
+                    "title": a.get("title"),
+                    "caption": a.get("annotation_text"),
+                    "metrics": a.get("caption"),
+                }
+                for a in (s.visual_assets_json or [])
+                if isinstance(a, dict) and a.get("asset_type") == "SNS_TOP5_CARD"
+            ]
+            rendered_comp_sns_slides.append(
+                {"slide_id": s.id, "brands": r_brands, "cards": cards}
+            )
+        ctx["rendered_comp_sns_slides"] = rendered_comp_sns_slides
+
         merge_lock = asyncio.Lock()
         stage1_runners = [
             ("batch_overview_own", "자사 프로필·신제품·가격", self._run_batch_overview_own_core(project, ctx)),
@@ -494,8 +527,9 @@ class DeckSynthesizer:
             ("batch_market", "시장 규모·수요·유통·플레이어", self._run_batch_market(project, ctx)),
             ("batch_comp_core", "경쟁 매트릭스·1:1 심층", self._run_batch_comp_matrix_detail(project, ctx)),
             ("batch_comp_mkt", "경쟁 SNS·언론·마케팅 6분류", self._run_batch_comp_sns_press_mkt(project, ctx)),
-            ("batch_consumer_voc", "소비자 타깃·VOC·브랜드 인식", self._run_batch_consumer_voc(project, ctx)),
-            ("batch_consumer_bench", "소셜 트렌드·벤치마크", self._run_batch_consumer_trends_bench(project, ctx)),
+            ("batch_comp_mkt_brands", "브랜드별 마케팅 6분류 세부 근거", self._run_batch_comp_mkt_brand_details(project, ctx)),
+            ("batch_consumer_voc", "소비자 타깃·자사 반응 원인·브랜드 인식", self._run_batch_consumer_voc(project, ctx)),
+            ("batch_consumer_bench", "트렌드 동향·유사 카테고리 성공 사례", self._run_batch_consumer_trends_bench(project, ctx)),
         ]
 
         async def _execute_batch(key: str, label: str, coro: Awaitable[dict[str, Any]]) -> None:
@@ -512,6 +546,7 @@ class DeckSynthesizer:
             async with merge_lock:
                 if isinstance(res, dict) and res:
                     self._apply_synthesis(deck, res, split_mode, project)
+                    apply_brand_name_guard(deck, project)
                     recompute_index_slide(deck)
                     attach_verified_source_urls(deck, sources, sns_posts)
                 snapshot = [sanitize_slide_draft(clone_slide_draft(s)) for s in deck]
@@ -519,8 +554,11 @@ class DeckSynthesizer:
             if on_batch_complete is not None:
                 await on_batch_complete(key, label, snapshot, err)
 
-        # Stage 1: Synthesize Part 1~4 evidence & slides concurrently
+        # Stage 1: Synthesize Part 1~5 evidence & slides concurrently
         await asyncio.gather(*(_execute_batch(k, lbl, coro) for k, lbl, coro in stage1_runners))
+
+        # 히트맵 점수와 브랜드별 6분류 세부 근거 장표의 점수가 어긋나지 않도록 동기화
+        self._sync_heatmap_and_brand_details(deck)
 
         # Stage 1.5: 합성으로 정해진 신제품 행마다 제품 이미지·후기를 붙인다 (실패해도 덱은 그대로)
         try:
@@ -528,7 +566,7 @@ class DeckSynthesizer:
         except Exception as exc:
             logger.warning("product showcase enrichment skipped: %s", exc)
 
-        # Stage 2: Build compact cross-slide context digest so Executive Summary & TO-BE link Part 1~4 causes
+        # Stage 2: Build compact cross-slide context digest so Executive Summary & TO-BE link Part 1~5 causes
         stage1_digest = [
             {
                 "section": s.section_code,
@@ -542,15 +580,75 @@ class DeckSynthesizer:
                 SectionCode.MARKET.value,
                 SectionCode.COMPETITOR.value,
                 SectionCode.CONSUMER.value,
+                SectionCode.TREND_BENCHMARK.value,
             }
             and s.slide_type != "SECTION_DIVIDER"
         ]
         await _execute_batch(
             "batch_summary_qc",
-            "Executive Summary·3C 요약·AS-IS→TO-BE",
+            "Executive Summary·종합 요약·AS-IS→TO-BE",
             self._run_batch_summary_conclusion(project, ctx, split_mode, stage1_digest=stage1_digest),
         )
+        apply_brand_name_guard(deck, project)
         return [sanitize_slide_draft(s) for s in deck]
+
+    @staticmethod
+    def _sync_heatmap_and_brand_details(deck: list[SlideDraft]) -> None:
+        """Align 6-axis scores between the COMPETITOR_MARKETING_6 heatmap and brand detail slides."""
+        hm_slide = next((s for s in deck if s.slide_type == "COMPETITOR_MARKETING_6"), None)
+        if hm_slide is None:
+            return
+        hm_asset = next(
+            (a for a in (hm_slide.visual_assets_json or []) if isinstance(a, dict) and a.get("asset_type") == "MARKETING_HEATMAP"),
+            None,
+        )
+        if not hm_asset:
+            return
+        hm_rows = (hm_asset.get("metadata") or {}).get("rows") or []
+        score_map: dict[tuple[str, str], int] = {}
+        for row in hm_rows:
+            if not isinstance(row, dict):
+                continue
+            axis = str(row.get("axis") or "")
+            for sc in row.get("scores") or []:
+                if isinstance(sc, dict) and sc.get("brand"):
+                    try:
+                        score_map[(str(sc["brand"]), axis)] = max(1, min(5, int(sc.get("score", 1))))
+                    except (TypeError, ValueError):
+                        pass
+        if not score_map:
+            return
+
+        for slide in deck:
+            if slide.slide_type != "COMPETITOR_MARKETING_BRAND_DETAIL":
+                continue
+            ev_asset = next(
+                (a for a in (slide.visual_assets_json or []) if isinstance(a, dict) and a.get("asset_type") == "MARKETING_BRAND_EVIDENCE"),
+                None,
+            )
+            brand = str(((ev_asset or {}).get("metadata") or {}).get("brand") or "")
+            if not brand or not isinstance(slide.table_json, dict):
+                continue
+            rows = list(slide.table_json.get("rows") or [])
+            updated_rows: list[list[str]] = []
+            for r in rows:
+                if not isinstance(r, list) or len(r) < 3:
+                    updated_rows.append(r)
+                    continue
+                ax_name = str(r[0])
+                sc_val = score_map.get((brand, ax_name))
+                if sc_val is not None:
+                    updated_rows.append([ax_name, f"{sc_val}점 · {score_to_marketing_grade(sc_val)}", r[2]])
+                else:
+                    updated_rows.append(r)
+            slide.table_json = {**slide.table_json, "rows": updated_rows}
+            if ev_asset and isinstance(ev_asset.get("metadata"), dict):
+                for ax in ev_asset["metadata"].get("axes") or []:
+                    if isinstance(ax, dict):
+                        sc_val = score_map.get((brand, str(ax.get("axis") or "")))
+                        if sc_val is not None:
+                            ax["score"] = sc_val
+                            ax["grade"] = score_to_marketing_grade(sc_val)
 
     async def _attach_product_showcase(
         self, deck: list[SlideDraft], project: Project, sources: list[RawSourceItem]
@@ -859,17 +957,22 @@ class DeckSynthesizer:
         self, project: Project, ctx: dict[str, Any]
     ) -> dict[str, Any]:
         comp_reports = [r for r in ctx["perplexity_reports"] if r["section"] in {"3_COMPETITOR", "1_OWN"}]
-        brands = [project.brand_name, *[c.brand_name for c in project.competitors[:3]]]
+        brands = [project.brand_name, *[c.brand_name for c in project.competitors[:4]]]
+        rendered_sns = ctx.get("rendered_comp_sns_slides") or []
+        whitelist_block = build_brand_whitelist_prompt_block(project)
         prompt = (
             f"분석 대상: {ctx['target']} | 브랜드 비교축: {', '.join(brands)}\n\n"
-            f"[경쟁 리서치]\n{json.dumps(comp_reports, ensure_ascii=False)}\n\n"
-            f"[SNS 게시물]\n{json.dumps(ctx['sns_posts'], ensure_ascii=False)}\n\n"
+            f"{whitelist_block}\n\n"
+            f"[경쟁·자사 리서치]\n{json.dumps(comp_reports, ensure_ascii=False)}\n\n"
+            f"[실제 렌더링되는 경쟁사 SNS 슬라이드 목록 — 각 슬라이드 headcopy는 반드시 해당 슬라이드의 brands와 cards만 언급]\n"
+            f"{json.dumps(rendered_sns, ensure_ascii=False)}\n\n"
             f"[언론 보도]\n{json.dumps(ctx['news_items'], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
-            "아래 4개 경쟁사 SNS·언론보도·마케팅 6분류 블록 JSON을 작성해줘. 각 블록 bullets 3개(55자 이내 완결 1문장) 필수.\n"
-            "competitor_sns_top5는 headcopy에 경쟁사 콘텐츠 성공 요인 1줄, bullets 3개에 [바이럴 원인 / 고반응 포맷 패턴 / 자사 차별화 과제]를 작성.\n"
+            "아래 경쟁사 SNS·언론보도·마케팅 6분류 블록 JSON을 작성해줘. 각 블록 bullets 3개(55자 이내 완결 1문장) 필수.\n"
+            "competitor_sns_slides는 위 [실제 렌더링되는 경쟁사 SNS 슬라이드 목록]과 동일한 길이·순서의 배열로 작성하며, "
+            "각 슬라이드의 headcopy·bullets에는 반드시 그 슬라이드의 cards에 포함된 브랜드만 명시(다른 경쟁사 이름 절대 혼입 금지).\n"
             "반환 JSON 키:\n"
-            "- competitor_sns_top5: {headcopy, bullets(3개 — 경쟁사 콘텐츠 바이럴 원인·패턴·자사 차별화), footnote}\n"
+            "- competitor_sns_slides: [{brand, headcopy, bullets(3개 — 해당 브랜드 SNS 바이럴 원인·포맷 패턴·자사 차별화), footnote}]\n"
             "- competitor_press: {headcopy, bullets(3개 — 자사 vs 경쟁사 언론 보도량 및 PR 메시지 차이), footnote}\n"
             "- competitor_marketing_6: {headcopy, "
             f"heatmap_scores:[{{axis, scores:[{{brand, score(1~5 정수), note(점수 근거가 된 실제 활동 <=34자, 근거 없으면 '')}}]}}] "
@@ -879,33 +982,71 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a marketing strategist at PTKOREA auditing competitor SNS, PR coverage, and 6-axis marketing intensity. "
-                "Write concise Korean PPT noun endings (~함, ~음). Score heatmap cells 1-5 strictly based on collected evidence. Return valid JSON only."
+                "Write concise Korean PPT noun endings (~함, ~음). Never misspell brand names or reference brands absent from the rendered SNS cards. "
+                "Score heatmap cells 1-5 strictly based on collected evidence. Return valid JSON only."
             ),
             user_prompt=prompt,
-            max_tokens=5600,
+            max_tokens=6000,
+        )
+
+    async def _run_batch_comp_mkt_brand_details(
+        self, project: Project, ctx: dict[str, Any]
+    ) -> dict[str, Any]:
+        comp_reports = [r for r in ctx["perplexity_reports"] if r["section"] in {"3_COMPETITOR", "1_OWN"}]
+        brands = [project.brand_name, *[c.brand_name for c in project.competitors[:4]]]
+        whitelist_block = build_brand_whitelist_prompt_block(project)
+        axis_names = [a[0] for a in MARKETING_6_AXES]
+        prompt = (
+            f"분석 대상: {ctx['target']} | 세부 근거 작성 대상 브랜드({len(brands)}개, 순서 고정): {', '.join(brands)}\n\n"
+            f"{whitelist_block}\n\n"
+            f"[자사·경쟁사 마케팅 6분류 리서치]\n{json.dumps(comp_reports, ensure_ascii=False)}\n\n"
+            f"[SNS 게시물 요약]\n{json.dumps(ctx['sns_posts'], ensure_ascii=False)}\n\n"
+            f"[언론 보도 요약]\n{json.dumps(ctx['news_items'][:12], ensure_ascii=False)}\n\n"
+            f"{PPT_STYLE_PROMPT_RULES}\n\n"
+            f"각 브랜드({brands})마다 마케팅 6분류({axis_names}) 평가가 '왜 최상/우수/보통/약함/미미인지' "
+            "실제 캠페인·이벤트·SNS·인플루언서·입소문·언론 홍보 사례와 근거 데이터를 정리하는 세부 장표 JSON을 작성해줘.\n"
+            "확인된 사례·데이터가 있는 항목은 구체적 사례명과 실행 내용을 55자 이내로 압축해 적고, 근거가 없는 항목은 score=1, evidence_detail='-' 로 표기(창작 금지).\n"
+            "반환 JSON 키:\n"
+            f"- brand_marketing_details: 길이 {len(brands)} 배열(브랜드 순서 {brands} 일치). 각 원소={{"
+            "brand, headcopy(해당 브랜드의 6분류 핵심 강점·공백 1줄 <=44자), "
+            f"axes: 길이 6 배열({axis_names} 순서 일치, 각 원소={{axis, score(1~5 정수), evidence_detail(구체적 캠페인·사례·근거 <=58자 또는 '-')}}), "
+            "bullets(3개 — 해당 브랜드 마케팅 전략의 핵심 강점·빈틈·자사 시사점), footnote}"
+        )
+        return await self.claude.complete_json(
+            system_prompt=(
+                "You are a senior digital marketing auditor at PTKOREA writing brand-by-brand qualitative evidence slides behind the 6-axis marketing heatmap. "
+                "Explain concretely why each brand scored high or low using real cases from the provided evidence only. Never invent campaigns or misspell brand names. Return valid RFC8259 JSON only."
+            ),
+            user_prompt=prompt,
+            max_tokens=6400,
         )
 
     async def _run_batch_consumer_voc(
         self, project: Project, ctx: dict[str, Any]
     ) -> dict[str, Any]:
         cons_reports = [r for r in ctx["perplexity_reports"] if r["section"] in {"4_CONSUMER", "1_OWN"}]
+        whitelist_block = build_brand_whitelist_prompt_block(project)
         prompt = (
             f"분석 대상: {ctx['target']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
+            f"{whitelist_block}\n\n"
             f"[Perplexity 소비자 리서치]\n{json.dumps(cons_reports, ensure_ascii=False)}\n\n"
             f"[실소비자 커뮤니티/블로그 VOC]\n{json.dumps(ctx['consumer_voc'], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
-            "아래 4개 소비자 분석 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
+            "아래 5개 소비자 분석 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
             "consumer_target은 단순 인구통계가 아니라 구체적 '사용 장면(Usage Scenario)'별 물리·규정 제약 조건과 기능 선택의 득·실(Trade-off)을 반드시 도출할 것.\n"
+            f"own_sentiment_deep_dive는 자사 '{project.brand_name}' 단독으로 소비자가 긍정적으로 느끼는 이유(긍정 3행)와 부정·이탈을 느끼는 이유(부정 3행)를 "
+            "단순 키워드가 아니라 '왜 그렇게 느끼는지(Why)' 구체적 원인과 근거 중심으로 정리할 것.\n"
             "반환 JSON 키:\n"
             "- consumer_target: {headcopy, table:{headers:['사용 장면(Usage Scenario)','물리·환경 제약','기능 득(Gain)','기능 실(Trade-off)'], rows(VOC·리서치로 확인된 장면만 2~3행, 각 셀 <=40자)}, bullets(3개), footnote}\n"
             "- consumer_voc: {headcopy, bullets(3개 — 감성 분포 및 채널별 발화 특성), footnote}\n"
             "- consumer_voc_voices: {headcopy, table:{headers:['믿고 사는 이유 (긍정 KBF 발화)','이탈·고민 요인 (우려/허들 발화)'], rows(3~4행)}, bullets(3개), footnote}\n"
-            "- consumer_brand_compare: {headcopy, table:{headers:['브랜드','핵심 호감·연상 키워드','우려·이탈 키워드','자사 시사점'], rows(3~4행)}, bullets(3개), footnote}"
+            "- own_sentiment_deep_dive: {headcopy, table:{headers:['구분','핵심 요인','왜 그렇게 느끼는가 (구체적 이유)','근거·시사점'], rows(긍정 3행 + 부정 3행, 1열은 '긍정' 또는 '부정')}, bullets(3개 — 자사 긍정 강점 유지·부정 원인 해소 방향), footnote}\n"
+            "- consumer_brand_compare: {headcopy, table:{headers:['브랜드','핵심 호감·연상 키워드','우려·이탈 키워드','자사 시사점'], rows(3~5행)}, bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior consumer insights director at PTKOREA. "
-                "Extract real KBF triggers, friction points, and brand perception differences with Korean PPT noun endings (~함, ~음). "
+                "Extract real KBF triggers, friction points, deep-dive own-brand positive/negative reasons (Why), and brand perception differences with Korean PPT noun endings (~함, ~음). "
                 "Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
@@ -915,25 +1056,34 @@ class DeckSynthesizer:
     async def _run_batch_consumer_trends_bench(
         self, project: Project, ctx: dict[str, Any]
     ) -> dict[str, Any]:
-        cons_reports = [r for r in ctx["perplexity_reports"] if r["section"] in {"4_CONSUMER", "2_MARKET"}]
+        trend_reports = [
+            r for r in ctx["perplexity_reports"]
+            if r["section"] in {"5_TREND_BENCHMARK", "4_CONSUMER", "2_MARKET"}
+        ]
+        target_aud = (getattr(project, "target_audience", None) or "").strip() or f"{project.product_name} 핵심 타겟"
+        bench_list = ", ".join(getattr(project, "benchmark_brands", None) or []) or "유사 카테고리 선도 브랜드"
+        whitelist_block = build_brand_whitelist_prompt_block(project)
         prompt = (
-            f"분석 대상: {ctx['target']} | 기간: {ctx['period']}\n\n"
-            f"[소비자·소셜 트렌드 및 타 업종 벤치마크 리서치]\n{json.dumps(cons_reports, ensure_ascii=False)}\n\n"
+            f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 핵심 타겟: {target_aud} | 참고 브랜드 힌트: {bench_list}\n\n"
+            f"{whitelist_block}\n\n"
+            f"[트렌드·유사 카테고리 타 브랜드 성공 사례 리서치]\n{json.dumps(trend_reports, ensure_ascii=False)}\n\n"
             f"[해시태그 3갈래 비교 & 포맷 갭 분석]\n{json.dumps(ctx.get('hashtag_3way', {}), ensure_ascii=False)}\n\n"
             f"[SNS 고반응 포맷 참고]\n{json.dumps(ctx['sns_posts'][:8], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
-            "아래 2개 트렌드·벤치마크 블록 JSON을 작성해줘. 구체적 사례 브랜드와 메커니즘을 명시하고 미확인 수치는 '-' 처리.\n"
-            "consumer_trends_social은 자사 vs 경쟁사 vs 행동·장면 태그 3갈래와 자사 Owned 채널의 포맷 일치율 갭을 반드시 진단할 것.\n"
+            "아래 3개 트렌드 동향 분석(PART 5) 블록 JSON을 작성해줘. 실제 브랜드명과 검증된 실행 방식·성과만 명시하고 미확인 수치는 '-' 처리.\n"
+            "consumer_benchmarks는 유사 카테고리·타겟 연령대 타 브랜드의 성공 사례를 4개 영역(디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업)별로 정리.\n"
+            "trend_benchmark_cases는 타겟 연령대를 겨냥해 특히 성과가 좋았던 타 브랜드의 인플루언서 협업·캠페인 실행 구조를 심층 정리.\n"
             "반환 JSON 키:\n"
             "- consumer_trends_social: {headcopy, bullets(3개 — 태그 갈래별 신호와 자사 포맷 갭), footnote}\n"
-            "- consumer_benchmarks: {headcopy, table:{headers:['선도 브랜드·사례','성공 메커니즘','자사 적용 방향'], rows(출처로 확인된 사례만 3~4행)}, bullets(3개), footnote}"
+            "- consumer_benchmarks: {headcopy, table:{headers:['마케팅 영역','참고 브랜드','핵심 성공 사례 및 실행 방식','자사 적용 포인트'], rows(디지털 캠페인·온라인 이벤트·소셜 콘텐츠·인플루언서 협업 4행)}, bullets(3개), footnote}\n"
+            "- trend_benchmark_cases: {headcopy, table:{headers:['브랜드 · 영역','타겟 공략 전략 및 인플루언서 실행','확인된 성과 · 반응','자사 적용 방향'], rows(출처로 확인된 실제 사례 3~4행)}, bullets(3개 — 타겟 연령대 인플루언서·캠페인 적용 방향), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a creative & trend strategist at PTKOREA translating social trends and cross-industry benchmarks into actionable plans with crisp Korean PPT noun endings. Return valid JSON only."
+                "You are a creative & trend strategist at PTKOREA translating target-age social trends and similar-category brand success cases (digital campaigns, online events, social content, influencer programs) into actionable plans with crisp Korean PPT noun endings. Return valid JSON only."
             ),
             user_prompt=prompt,
-            max_tokens=4800,
+            max_tokens=5800,
         )
 
     async def _run_batch_summary_conclusion(
@@ -956,7 +1106,7 @@ class DeckSynthesizer:
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 4개 섹션 JSON을 작성해줘. 특히 as_is_to_be와 overview는 1~4장 팩트를 독립 나열하지 말고 "
             "'A 현상(예: 상시 고할인/SNS 성과 편차) → B 결과(소비자 신뢰 의심/전환 저조) → C 전략 필요'처럼 장표 간 인과관계를 직접 연결해 작성.\n"
-            "- overview: Executive Summary 장표용. {headcopy(전체 핵심 결론 1줄 <=44자), table:{headers:['핵심 영역','주요 현황 및 인사이트'], rows(정확히 4행: '1. 자사', '2. 시장', '3. 경쟁', '4. 소비자' — 각 행 인사이트 <=52자)}, bullets:[{claim, evidence_quote, source_name}](서로 다른 파트를 엮는 인과적 시사점 2~3개 <=45자)}\n"
+            "- overview: Executive Summary 장표용. {headcopy(전체 핵심 결론 1줄 <=44자), table:{headers:['핵심 영역','주요 현황 및 인사이트'], rows(정확히 5행: '1. 자사', '2. 시장', '3. 경쟁', '4. 소비자', '5. 트렌드 동향' — 각 행 인사이트 <=52자)}, bullets:[{claim, evidence_quote, source_name}](서로 다른 파트를 엮는 인과적 시사점 2~3개 <=45자)}\n"
             f"- summary_parts: 길이 {summary_count} 배열. 각 원소={{headcopy, table:{{headers:['영역','확인된 핵심 사실','전략적 의미'], rows}}, bullets:[{{claim, evidence_quote, source_name}}] (So What 핵심 시사점 2개)}}\n"
             "- as_is_to_be: {headcopy, as_is_points(1·3장 근거 기반 현재 진단 3개), key_issues(4장 VOC·시장 결과와 연결된 핵심 원인 3개), to_be_directions(인과를 해결할 실행 전략 3개)}\n"
             "- data_gaps: {headcopy, table:{headers:['미확인(공백) 항목','미수집 사유','보완 과제'], rows(4~5행)}, bullets:[{{claim, evidence_quote, source_name}}] (2개)}\n"
@@ -1001,14 +1151,24 @@ class DeckSynthesizer:
             "CONSUMER_TARGET": "consumer_target",
             "CONSUMER_VOC": "consumer_voc",
             "CONSUMER_VOC_VOICES": "consumer_voc_voices",
+            "OWN_SENTIMENT_DEEP_DIVE": "own_sentiment_deep_dive",
             "CONSUMER_BRAND_COMPARE": "consumer_brand_compare",
             "CONSUMER_TRENDS_SOCIAL": "consumer_trends_social",
             "CONSUMER_BENCHMARKS": "consumer_benchmarks",
+            "TREND_BENCHMARK_CASES": "trend_benchmark_cases",
             "DATA_GAP": "data_gaps",
         }
-        brands = [project.brand_name, *[c.brand_name for c in project.competitors[:3]]]
+        brands = [project.brand_name, *[c.brand_name for c in project.competitors[:4]]]
         comp_details = res.get("competitor_details") if isinstance(res.get("competitor_details"), list) else []
         comp_detail_idx = 0
+        comp_sns_slides_res = (
+            res.get("competitor_sns_slides") if isinstance(res.get("competitor_sns_slides"), list) else []
+        )
+        comp_sns_idx = 0
+        brand_mkt_details_res = (
+            res.get("brand_marketing_details") if isinstance(res.get("brand_marketing_details"), list) else []
+        )
+        brand_mkt_idx = 0
         summary_parts = res.get("summary_parts") if isinstance(res.get("summary_parts"), list) else []
         summary_idx = 0
 
@@ -1016,6 +1176,76 @@ class DeckSynthesizer:
         press_slides = {"OWN_PRESS_ANALYSIS", "COMPETITOR_PRESS"}
 
         for slide in deck:
+            if slide.slide_type == "COMPETITOR_SNS_TOP5":
+                block = (
+                    comp_sns_slides_res[comp_sns_idx]
+                    if comp_sns_idx < len(comp_sns_slides_res) and isinstance(comp_sns_slides_res[comp_sns_idx], dict)
+                    else (res.get("competitor_sns_top5") if isinstance(res.get("competitor_sns_top5"), dict) else None)
+                )
+                comp_sns_idx += 1
+                if isinstance(block, dict):
+                    hc = polish_korean_ppt_style(block.get("headcopy"))
+                    if hc:
+                        slide.headcopy = hc[:180]
+                    if "bullets" in block:
+                        slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
+                    fn = clean_slide_text(block.get("footnote"))
+                    if fn and not slide.footnote:
+                        slide.footnote = fn[:480]
+                continue
+
+            if slide.slide_type == "COMPETITOR_MARKETING_BRAND_DETAIL":
+                block = (
+                    brand_mkt_details_res[brand_mkt_idx]
+                    if brand_mkt_idx < len(brand_mkt_details_res) and isinstance(brand_mkt_details_res[brand_mkt_idx], dict)
+                    else None
+                )
+                brand_mkt_idx += 1
+                if isinstance(block, dict):
+                    hc = polish_korean_ppt_style(block.get("headcopy"))
+                    if hc:
+                        slide.headcopy = hc[:180]
+                    raw_axes = block.get("axes")
+                    if isinstance(raw_axes, list) and raw_axes:
+                        new_rows: list[list[str]] = []
+                        meta_axes: list[dict[str, Any]] = []
+                        for ax_idx, (default_ax, _) in enumerate(MARKETING_6_AXES):
+                            ax_obj = raw_axes[ax_idx] if ax_idx < len(raw_axes) and isinstance(raw_axes[ax_idx], dict) else {}
+                            ax_name = clean_slide_text(ax_obj.get("axis"))[:22] or default_ax
+                            try:
+                                sc_val = max(1, min(5, int(round(float(ax_obj.get("score", 1))))))
+                            except (TypeError, ValueError):
+                                sc_val = 1
+                            grade = score_to_marketing_grade(sc_val)
+                            detail = smart_truncate(
+                                polish_korean_ppt_style(ax_obj.get("evidence_detail"), convert_endings=False),
+                                78,
+                            ) or "-"
+                            new_rows.append([ax_name, f"{sc_val}점 · {grade}", detail])
+                            meta_axes.append({"axis": ax_name, "score": sc_val, "grade": grade, "summary": detail})
+                        slide.table_json = {
+                            "headers": ["마케팅 영역", "등급", "대표 캠페인·실행 사례 및 근거"],
+                            "rows": new_rows,
+                        }
+                        # Keep visual_assets metadata synced
+                        updated_assets = []
+                        for a in slide.visual_assets_json or []:
+                            if isinstance(a, dict) and a.get("asset_type") == "MARKETING_BRAND_EVIDENCE":
+                                meta = dict(a.get("metadata") or {})
+                                prev_axes = {str(x.get("axis")): x for x in (meta.get("axes") or []) if isinstance(x, dict)}
+                                merged_axes = []
+                                for ma in meta_axes:
+                                    prev = prev_axes.get(ma["axis"]) or {}
+                                    merged_axes.append({**prev, **ma})
+                                meta["axes"] = merged_axes
+                                updated_assets.append({**a, "metadata": meta})
+                            else:
+                                updated_assets.append(a)
+                        slide.visual_assets_json = updated_assets
+                    if "bullets" in block:
+                        slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
+                continue
+
             if slide.slide_type in key_map:
                 block = res.get(key_map[slide.slide_type])
                 if not isinstance(block, dict):

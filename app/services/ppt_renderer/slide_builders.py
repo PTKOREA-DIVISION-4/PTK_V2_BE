@@ -464,7 +464,13 @@ class SlideBuilder:
         visual_assets = [
             ast for ast in raw_assets
             if isinstance(ast, dict)
-            and ast.get("asset_type") not in {"READING_GUIDE", "SLIDE_STYLE", "EVIDENCE_INDEX"}
+            and ast.get("asset_type") not in {
+                "READING_GUIDE",
+                "SLIDE_STYLE",
+                "EVIDENCE_INDEX",
+                "MARKETING_BRAND_EVIDENCE",
+                "TREND_REFERENCE_GALLERY",
+            }
         ]
 
         sns_types = {"OWN_SNS_TOP5", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "COMPETITOR_SNS_TOP5"}

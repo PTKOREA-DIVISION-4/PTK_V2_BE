@@ -114,6 +114,9 @@ class ProjectService:
             current_stage=ProjectStage.PLAN.value,
             summary_split_mode=SummarySplitMode.SPLIT_2.value,
             naver_shopping_category_id=shopping_cat,
+            target_audience=(payload.target_audience or "").strip() or None,
+            benchmark_brands=[b.strip() for b in (payload.benchmark_brands or []) if b.strip()][:6],
+            brief_note=(payload.brief_note or "").strip() or None,
         )
 
         comp_id_by_brand: dict[str, str] = {}
@@ -207,6 +210,12 @@ class ProjectService:
             project.period_end = payload.period_end
         if payload.naver_shopping_category_id is not None:
             project.naver_shopping_category_id = payload.naver_shopping_category_id
+        if payload.target_audience is not None:
+            project.target_audience = payload.target_audience.strip() or None
+        if payload.benchmark_brands is not None:
+            project.benchmark_brands = [b.strip() for b in payload.benchmark_brands if b.strip()][:6]
+        if payload.brief_note is not None:
+            project.brief_note = payload.brief_note.strip() or None
 
         competitors_models = None
         if payload.competitors is not None:
@@ -279,13 +288,13 @@ class ProjectService:
         can_export = bool(slides) and len(missing) == 0 and not has_empty
 
         if not (plan and plan.is_confirmed):
-            hint = "0~5장 조사 항목과 수집 대상 커뮤니티를 확정한 뒤 자료 수집을 시작해 주세요."
+            hint = "0~6장 조사 항목과 수집 대상 커뮤니티를 확정한 뒤 자료 수집을 시작해 주세요."
         elif total_sources == 0:
             hint = "확정된 조사 계획을 바탕으로 다중 소스 자료 수집을 실행해 주세요."
         elif total_sources > 0 and approved_sources == 0 and len(slides) == 0:
             hint = "수집된 원문과 근거 문장을 검토하고 일괄 채택/제외를 완료해 주세요."
         elif len(slides) == 0:
-            hint = "채택된 자료를 기반으로 0~5장 팩트북 장표 초안을 생성해 주세요."
+            hint = "채택된 자료를 기반으로 0~6장 팩트북 장표 초안을 생성해 주세요."
         elif missing or has_empty:
             hint = f"누락 섹션({len(missing)}개)을 보완해야 PPTX 출력이 가능합니다."
         elif unreviewed_slides > 0:
@@ -392,6 +401,9 @@ class ProjectService:
                 "current_stage": project.current_stage,
                 "summary_split_mode": project.summary_split_mode,
                 "naver_shopping_category_id": project.naver_shopping_category_id,
+                "target_audience": project.target_audience,
+                "benchmark_brands": list(project.benchmark_brands or []),
+                "brief_note": project.brief_note,
                 "competitors": [
                     {
                         "id": c.id,

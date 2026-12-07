@@ -12,6 +12,7 @@ from app.services.deck_sections import (
     build_market_section_slides,
     build_own_section_slides,
     build_section5_slides,
+    build_trend_benchmark_section_slides,
     clean_slide_text,
     facts_to_bullets,
     format_post_metrics_caption,
@@ -61,7 +62,7 @@ def build_deterministic_deck(
     ]
     comp_sns = [
         p for p in sns_posts if p.owner_type == "COMPETITOR" and p.brand_label != collab_label
-    ][:5]
+    ]
     collab_sns = [
         p for p in sns_posts if p.is_creator_collab or p.brand_label == collab_label
     ][:6]
@@ -191,7 +192,8 @@ def build_deterministic_deck(
                     ["1. 자사", _sec_one_liner(SectionCode.OWN.value, f"{project.brand_name} {project.product_name} 검색·SNS 반응 현황")],
                     ["2. 시장", _sec_one_liner(SectionCode.MARKET.value, f"{project.industry_category} 수요 흐름 및 유통 환경 변화")],
                     ["3. 경쟁", _sec_one_liner(SectionCode.COMPETITOR.value, f"주요 경쟁사({comp_names[:24]}) 대비 차별점 비교")],
-                    ["4. 소비자", _sec_one_liner(SectionCode.CONSUMER.value, "실사용자 핵심 구매 기준(KBF) 및 이탈 요인 파악")],
+                    ["4. 소비자", _sec_one_liner(SectionCode.CONSUMER.value, "실사용자 핵심 구매 기준(KBF) 및 자사 반응 원인 파악")],
+                    ["5. 트렌드 동향", _sec_one_liner(SectionCode.TREND_BENCHMARK.value, "유사 타겟·카테고리 타 브랜드 성공 사례 및 적용 방향")],
                 ],
             },
             bullets_json=[
@@ -262,7 +264,17 @@ def build_deterministic_deck(
     )
     slides.extend(cons_slides)
 
-    # ── 5. SUMMARY, AS-IS->TO-BE, DATA GAP, APPENDIX ─────────────────────────
+    trend_slides, order = build_trend_benchmark_section_slides(
+        project=project,
+        sources=sources,
+        facts_by_sec=facts_by_sec,
+        start_order=order,
+        own_sns=own_sns,
+        comp_sns=comp_sns,
+    )
+    slides.extend(trend_slides)
+
+    # ── 6. SUMMARY, AS-IS->TO-BE, DATA GAP, APPENDIX ─────────────────────────
     sec5 = build_section5_slides(
         project=project,
         sources=sources,

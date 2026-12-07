@@ -22,6 +22,7 @@ from app.integrations.media_downloader import MediaDownloader
 from app.integrations.naver_datalab_client import NaverDataLabClient
 from app.integrations.perplexity_client import PerplexityClient
 from app.integrations.scrapecreators_client import ScrapeCreatorsClient
+from app.integrations.web_image_extractor import WebDocumentImageExtractor
 from app.models.base import utcnow_naive
 from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsTopPost
 from app.models.project import Project
@@ -116,6 +117,77 @@ def extract_best_evidence_quote(content: str, keywords: list[str] | None = None)
 MAX_COMPETITORS = 4  # 경쟁사 수집 대상 (이전 3)
 NEWS_MIN_PER_BRAND = 3  # 이보다 적으면 언론사 제한을 풀고 보강 검색
 VOC_MIN_PER_BRAND = 3  # 이보다 적으면 검색어를 바꿔 보강 검색
+DOC_IMAGE_ARCHIVE_LIMIT = 24  # 근거 문서 대표 이미지 아카이빙 최대 건수
+
+_IG_PROFILE_RE = re.compile(
+    r"https?://(?:www\.)?instagram\.com/([A-Za-z0-9._]{2,40})(?:/|\b)", re.IGNORECASE
+)
+_YT_PROFILE_RE = re.compile(
+    r"https?://(?:www\.)?youtube\.com/(@[A-Za-z0-9._-]{2,50})(?:/|\b)", re.IGNORECASE
+)
+_IG_RESERVED_PATHS = {
+    "p", "reel", "reels", "tv", "stories", "explore", "accounts", "about", "developer", "legal",
+}
+
+
+def discover_competitor_sns_targets(
+    project: Project,
+    raw_sources: list[RawSourceItem],
+    existing_brands: set[str],
+) -> list[dict[str, str]]:
+    """Discover official Instagram/YouTube handles for competitors missing from project.sns_accounts."""
+    discovered: list[dict[str, str]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for comp in project.competitors[:MAX_COMPETITORS]:
+        b_name = comp.brand_name.strip()
+        if not b_name or b_name in existing_brands:
+            continue
+        b_lower = b_name.lower()
+        found_ig: str | None = None
+        found_yt: str | None = None
+        for src in raw_sources:
+            haystack = f"{src.title or ''} {src.content or ''}".lower()
+            if b_lower not in haystack:
+                continue
+            urls_to_scan = [src.source_url or "", src.content or ""]
+            cits = (src.metadata_json or {}).get("citations") or []
+            urls_to_scan.extend(str(c) for c in cits if c)
+            joined = " ".join(urls_to_scan)
+            if not found_ig:
+                for m in _IG_PROFILE_RE.finditer(joined):
+                    handle = m.group(1).strip(".")
+                    if handle.lower() not in _IG_RESERVED_PATHS:
+                        found_ig = handle
+                        break
+            if not found_yt:
+                for m in _YT_PROFILE_RE.finditer(joined):
+                    found_yt = m.group(1).lstrip("@")
+                    break
+            if found_ig and found_yt:
+                break
+        if found_ig and (b_name, "INSTAGRAM") not in seen_pairs:
+            seen_pairs.add((b_name, "INSTAGRAM"))
+            discovered.append(
+                {
+                    "owner_type": "COMPETITOR",
+                    "brand_label": b_name,
+                    "platform": "INSTAGRAM",
+                    "account_url": f"https://www.instagram.com/{found_ig}/",
+                    "handle": found_ig,
+                }
+            )
+        if found_yt and (b_name, "YOUTUBE") not in seen_pairs:
+            seen_pairs.add((b_name, "YOUTUBE"))
+            discovered.append(
+                {
+                    "owner_type": "COMPETITOR",
+                    "brand_label": b_name,
+                    "platform": "YOUTUBE",
+                    "account_url": f"https://www.youtube.com/@{found_yt}",
+                    "handle": found_yt,
+                }
+            )
+    return discovered
 
 
 def thin_brands(rows: list[dict[str, Any]], brands: list[str], *, minimum: int) -> list[str]:
@@ -280,6 +352,9 @@ class CollectionOrchestrator:
 
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+        if "sns_official_top5" in key_set:
+            await self._supplement_missing_competitor_sns(ctx, project, force_refresh)
 
         if "media_archiving" in key_set:
             await self._run_media_archiving(ctx, project_id)
@@ -835,6 +910,158 @@ class CollectionOrchestrator:
                 log_message=f"실패: {exc}",
             )
 
+    async def _supplement_missing_competitor_sns(
+        self, ctx: JobContext, project: Project, force_refresh: bool
+    ) -> None:
+        """Auto-discover and fetch official SNS for competitors that were not manually registered."""
+        key = "sns_official_top5"
+        registered_comp_brands = {
+            a.brand_label.strip()
+            for a in project.sns_accounts
+            if a.owner_type == "COMPETITOR" and (a.brand_label or "").strip()
+        }
+        missing_comps = [
+            c for c in project.competitors[:MAX_COMPETITORS]
+            if c.brand_name.strip() not in registered_comp_brands
+        ]
+        if not missing_comps:
+            return
+
+        try:
+            async with self.session_factory() as session:
+                all_raw = list(
+                    (
+                        await session.execute(
+                            select(RawSourceItem).where(RawSourceItem.project_id == project.id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            discovered = discover_competitor_sns_targets(project, all_raw, registered_comp_brands)
+            if not discovered:
+                return
+
+            client = ScrapeCreatorsClient()
+            extra_posts: list[SnsTopPost] = []
+            extra_raw: list[RawSourceItem] = []
+            for acc in discovered:
+                try:
+                    res = await client.fetch_profile_and_posts(
+                        platform=acc["platform"],
+                        handle=acc["handle"],
+                        account_url=acc["account_url"],
+                        force_refresh=force_refresh,
+                    )
+                except Exception as exc:
+                    logger.debug("Auto-discovered competitor SNS fetch failed (%s): %s", acc["handle"], exc)
+                    continue
+                all_posts = res.get("posts") or []
+                top5 = SnsRankingService.rank_top_posts(
+                    posts=all_posts,
+                    period_start=project.period_start,
+                    period_end=project.period_end,
+                    limit=5,
+                    brand_keywords=[acc["brand_label"], project.product_name],
+                )
+                if not top5:
+                    continue
+                collab_cnt = sum(1 for p in top5 if p.get("is_creator_collab"))
+                summary_text = (
+                    f"[{acc['brand_label']} 공식 {acc['platform']}] 계정 @{acc['handle']} | "
+                    f"팔로워/구독자 {int(res.get('followers', 0)):,}명 | "
+                    f"수집 게시물 {len(all_posts)}건 중 기간 내 TOP {len(top5)}건(크리에이터 협업 {collab_cnt}건)"
+                )
+                extra_raw.append(
+                    RawSourceItem(
+                        project_id=project.id,
+                        section_code=SectionCode.COMPETITOR.value,
+                        provider="SCRAPECREATORS",
+                        channel=f"{acc['platform'].lower()}_profile",
+                        title=f"[{acc['brand_label']}] 공식 {acc['platform']} 계정 규모 ({int(res.get('followers', 0)):,}명)",
+                        content=summary_text,
+                        source_url=acc["account_url"],
+                        author=acc["handle"],
+                        published_at=utcnow_naive(),
+                        evidence_quote=summary_text,
+                        highlight_spans=[{"start": 0, "end": len(summary_text), "quote": summary_text}],
+                        sentiment="NEUTRAL",
+                        review_status="APPROVED",
+                        metadata_json={
+                            "followers": int(res.get("followers", 0)),
+                            "total_fetched_posts": len(all_posts),
+                            "top_period_posts": len(top5),
+                            "collab_count": collab_cnt,
+                            "platform": acc["platform"],
+                            "owner_type": "COMPETITOR",
+                            "brand_label": acc["brand_label"],
+                            "is_account_profile": True,
+                            "auto_discovered": True,
+                        },
+                    )
+                )
+                for post in top5:
+                    caption = clean_sns_text(post.get("caption"))
+                    pub_at = post.get("published_at") or utcnow_naive()
+                    quote = extract_best_evidence_quote(caption) or caption[:180]
+                    spans, _ = compute_highlight_spans(caption, quote)
+                    extra_raw.append(
+                        RawSourceItem(
+                            project_id=project.id,
+                            section_code=SectionCode.COMPETITOR.value,
+                            provider="SCRAPECREATORS",
+                            channel=acc["platform"].lower(),
+                            title=f"[{acc['brand_label']} TOP {post['rank_order']}] {caption[:60]}",
+                            content=caption or "(본문 없음)",
+                            source_url=post.get("post_url"),
+                            author=acc["handle"],
+                            published_at=pub_at,
+                            evidence_quote=quote,
+                            highlight_spans=spans,
+                            sentiment="POSITIVE",
+                            review_status="PENDING",
+                            metadata_json={
+                                "views": post["views"],
+                                "likes": post["likes"],
+                                "comments": post["comments"],
+                                "thumbnail_url": post.get("thumbnail_url"),
+                                "followers": res.get("followers", 0),
+                                "is_creator_collab": post["is_creator_collab"],
+                                "auto_discovered": True,
+                            },
+                        )
+                    )
+                    extra_posts.append(
+                        SnsTopPost(
+                            project_id=project.id,
+                            owner_type="COMPETITOR",
+                            brand_label=acc["brand_label"],
+                            platform=acc["platform"],
+                            post_url=post.get("post_url") or acc["account_url"],
+                            caption=caption,
+                            published_at=pub_at,
+                            views=post["views"],
+                            likes=post["likes"],
+                            comments=post["comments"],
+                            engagement_score=post["engagement_score"],
+                            rank_order=post["rank_order"],
+                            is_creator_collab=post["is_creator_collab"],
+                            key_takeaway=f"조회 {post['views']:,} / 좋아요 {post['likes']:,} / 댓글 {post['comments']:,}",
+                        )
+                    )
+            if extra_posts:
+                async with self._db_write_lock:
+                    async with self.session_factory() as session:
+                        session.add_all(extra_raw)
+                        session.add_all(extra_posts)
+                        await session.commit()
+                await ctx.update_subtask(
+                    key,
+                    log_message=f"미등록 경쟁사 SNS 자동 탐색으로 {len(extra_posts)}건 추가 수집",
+                )
+        except Exception as exc:
+            logger.debug("Competitor SNS auto-discovery skipped for %s: %s", project.id, exc)
+
     async def _run_creator_collab(
         self, ctx: JobContext, project: Project, force_refresh: bool
     ) -> None:
@@ -1031,9 +1258,11 @@ class CollectionOrchestrator:
 
     async def _run_media_archiving(self, ctx: JobContext, project_id: str) -> None:
         key = "media_archiving"
-        await ctx.update_subtask(key, status="RUNNING", progress_pct=20, log_message="참조 이미지 로컬 아카이빙 중")
+        await ctx.update_subtask(key, status="RUNNING", progress_pct=15, log_message="참조·근거 문서 이미지 로컬 아카이빙 중")
         downloader = MediaDownloader()
+        doc_extractor = WebDocumentImageExtractor(downloader=downloader)
         archived_count = 0
+        doc_archived_count = 0
         try:
             async with self.session_factory() as session:
                 posts = list(
@@ -1045,22 +1274,25 @@ class CollectionOrchestrator:
                     .scalars()
                     .all()
                 )
-                raw_items = list(
+                all_raw_items = list(
                     (
                         await session.execute(
-                            select(RawSourceItem).where(
-                                RawSourceItem.project_id == project_id,
-                                RawSourceItem.provider == "SCRAPECREATORS",
-                            )
+                            select(RawSourceItem).where(RawSourceItem.project_id == project_id)
                         )
                     )
                     .scalars()
                     .all()
                 )
+                sns_raw_items = [r for r in all_raw_items if r.provider == "SCRAPECREATORS"]
                 url_by_post_url = {
                     r.source_url: (r.metadata_json or {}).get("thumbnail_url")
-                    for r in raw_items
+                    for r in sns_raw_items
                     if r.source_url
+                }
+                raw_id_by_post_url = {
+                    r.source_url: r.id
+                    for r in sns_raw_items
+                    if r.source_url and not (r.metadata_json or {}).get("is_account_profile")
                 }
 
                 for post in posts:
@@ -1095,6 +1327,7 @@ class CollectionOrchestrator:
                         )
                     asset = MediaAsset(
                         project_id=project_id,
+                        source_item_id=raw_id_by_post_url.get(post.post_url),
                         asset_type="SNS_THUMBNAIL",
                         original_url=downloaded.get("original_url"),
                         local_path=downloaded["local_path"],
@@ -1111,17 +1344,91 @@ class CollectionOrchestrator:
                     if archived_count % 5 == 0 or archived_count == len(posts):
                         await ctx.update_subtask(
                             key,
-                            progress_pct=20 + int(archived_count / max(1, len(posts)) * 75),
-                            log_message=f"썸네일 {archived_count}/{len(posts)}건 저장",
+                            progress_pct=15 + int(archived_count / max(1, len(posts)) * 35),
+                            log_message=f"SNS 썸네일 {archived_count}/{len(posts)}건 저장",
                         )
+
+                # 근거 문서(뉴스·블로그·카페·커뮤니티·리서치 출처 URL) 대표 이미지 크롤링
+                await session.execute(
+                    delete(MediaAsset).where(
+                        MediaAsset.project_id == project_id,
+                        MediaAsset.asset_type == "DOCUMENT_IMAGE",
+                    )
+                )
+                doc_candidates: list[tuple[RawSourceItem, list[str]]] = []
+                for item in all_raw_items:
+                    if item.provider == "SCRAPECREATORS" or item.provider == "KOSIS":
+                        continue
+                    urls: list[str] = []
+                    if item.source_url and item.source_url.startswith(("http://", "https://")):
+                        urls.append(item.source_url)
+                    for cit in ((item.metadata_json or {}).get("citations") or [])[:3]:
+                        c_url = str(cit or "").strip()
+                        if c_url.startswith(("http://", "https://")) and c_url not in urls:
+                            urls.append(c_url)
+                    if urls:
+                        doc_candidates.append((item, urls))
+                doc_candidates = doc_candidates[:DOC_IMAGE_ARCHIVE_LIMIT]
+
+                if doc_candidates:
+                    await ctx.update_subtask(
+                        key,
+                        progress_pct=55,
+                        log_message=f"근거 문서 {len(doc_candidates)}건 대표 이미지 크롤링 중",
+                    )
+                    sem = asyncio.Semaphore(6)
+
+                    async def _fetch_doc_images(
+                        src_item: RawSourceItem, candidate_pages: list[str]
+                    ) -> tuple[RawSourceItem, list[dict[str, Any]]]:
+                        async with sem:
+                            found: list[dict[str, Any]] = []
+                            max_imgs = 2 if src_item.provider == "PERPLEXITY" else 1
+                            for page_url in candidate_pages:
+                                imgs = await doc_extractor.extract_and_download(
+                                    project_id=project_id,
+                                    page_url=page_url,
+                                    max_images=max_imgs - len(found),
+                                )
+                                found.extend(imgs)
+                                if len(found) >= max_imgs:
+                                    break
+                            return src_item, found
+
+                    doc_results = await asyncio.gather(
+                        *(_fetch_doc_images(it, urls) for it, urls in doc_candidates),
+                        return_exceptions=True,
+                    )
+                    for res_entry in doc_results:
+                        if isinstance(res_entry, Exception):
+                            continue
+                        src_item, imgs = res_entry
+                        for dl in imgs:
+                            session.add(
+                                MediaAsset(
+                                    project_id=project_id,
+                                    source_item_id=src_item.id,
+                                    asset_type="DOCUMENT_IMAGE",
+                                    original_url=dl.get("original_url"),
+                                    local_path=dl["local_path"],
+                                    caption=(src_item.title or "근거 문서 이미지")[:480],
+                                    annotation_text=src_item.evidence_quote[:480] if src_item.evidence_quote else None,
+                                    width=dl["width"],
+                                    height=dl["height"],
+                                    is_valid=dl["is_valid"],
+                                )
+                            )
+                            doc_archived_count += 1
+
                 await session.commit()
 
+            total_archived = archived_count + doc_archived_count
             await ctx.update_subtask(
                 key,
                 status="COMPLETED",
                 progress_pct=100,
-                collected_count=archived_count,
-                log_message=f"참조 이미지 {archived_count}건 아카이빙 완료",
+                collected_count=total_archived,
+                log_message=f"SNS 썸네일 {archived_count}건 · 근거 문서 이미지 {doc_archived_count}건 아카이빙 완료",
             )
         except Exception as exc:
             await ctx.update_subtask(
