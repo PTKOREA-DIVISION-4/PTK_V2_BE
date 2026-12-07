@@ -39,5 +39,5 @@ def test_sns_caption_blank_glyph_indent_is_removed() -> None:
 def test_normalize_sns_metric_adds_view_placeholder() -> None:
     from app.services.text_cleanup import normalize_sns_metric
 
-    assert normalize_sns_metric("좋아요 95 · 댓글 0") == "조회 - · 좋아요 95 · 댓글 0"
-    assert normalize_sns_metric("조회 143만 · 좋아요 4,540 · 댓글 9") == "조회 143만 · 좋아요 4,540 · 댓글 9"
+    assert normalize_sns_metric("좋아요 95 · 댓글 0") == "조회 -\u2003좋아요 95\u2003댓글 0"
+    assert normalize_sns_metric("조회 143만 · 좋아요 4,540 · 댓글 9") == "조회 143만\u2003좋아요 4,540\u2003댓글 9"

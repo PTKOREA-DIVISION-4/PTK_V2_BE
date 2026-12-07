@@ -241,7 +241,7 @@ def format_post_metrics_caption(p: SnsTopPost) -> str:
     parts: list[str] = [f"조회 {_fmt_kr_num(p.views)}" if p.views > 0 else "조회 -"]
     parts.append(f"좋아요 {_fmt_kr_num(p.likes)}")
     parts.append(f"댓글 {_fmt_kr_num(p.comments)}")
-    return " · ".join(parts)
+    return "\u2003".join(parts)
 
 
 def facts_to_bullets(

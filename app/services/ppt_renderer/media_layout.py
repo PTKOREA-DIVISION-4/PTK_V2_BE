@@ -164,7 +164,7 @@ def render_sns_top5_grid(
         title = clean_slide_text(str(card.get("title") or "")).strip()
         brand = clean_slide_text(str(meta.get("brand_label") or "")).strip() or (title.split("|", 1)[-1].strip() if "|" in title else title)
         if meta.get("is_collab") and "협업" not in brand:
-            brand = f"{brand} · 협업"
+            brand = f"{brand}\u2003협업"
 
         _box(rank_x, ry, rank_w, row_h, [(str(idx + 1), Pt(18), True, COLOR_EMPHASIS if idx == 0 else COLOR_INK)])
 

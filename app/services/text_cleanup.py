@@ -38,11 +38,12 @@ def clean_evidence_quote(text: str | None) -> str | None:
 
 
 def normalize_sns_metric(text: str) -> str:
-    """조회수가 없는 게시물(인스타그램 사진)의 지표 줄 앞에 "조회 -" 를 붙여 줄마다 모양을 맞춘다.
+    """SNS 지표 줄을 "조회 X  좋아요 Y  댓글 Z" 모양으로 맞춘다.
 
-    예전에 저장된 장표는 "좋아요 95 · 댓글 0" 처럼 조회 칸이 빠져 있어 렌더 시점에 보정한다.
+    - 조회수가 없는 게시물(인스타그램 사진)은 "조회 -" 를 앞에 붙인다 (예전에 저장된 장표 보정 포함)
+    - 지표 사이 가운뎃점(·)·슬래시 대신 넓은 공백(em space)으로 띄운다
     """
-    t = (text or "").strip()
-    if t.startswith("좋아요") and "조회" not in t:
-        return f"조회 - · {t}"
-    return t
+    parts = [p.strip() for p in re.split(r"\s*[·/]\s*", text or "") if p.strip()]
+    if parts and parts[0].startswith("좋아요"):
+        parts.insert(0, "조회 -")
+    return "\u2003".join(parts)

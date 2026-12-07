@@ -18,6 +18,7 @@ from app.models.factbook import SlideDraft
 from app.models.project import Project
 from app.services.deck_blueprint import clean_slide_text, polish_korean_ppt_style, smart_truncate
 from app.services.localization import localize_system_tokens
+from app.services.text_cleanup import normalize_sns_metric
 from app.services.ppt_renderer.chart_builder import (
     build_consumer_sentiment_chart,
     build_datalab_trend_chart,
@@ -2373,7 +2374,10 @@ class SlideBuilder:
             ftf.word_wrap = True
             ftf.margin_left = Inches(0.0)
             ftf.margin_top = Inches(0.0)
-            cap_txt = smart_truncate(clean_slide_text(str(fr.get("caption") or "")), 34)
+            cap_raw = clean_slide_text(str(fr.get("caption") or ""))
+            if re.search(r"좋아요|조회", cap_raw):
+                cap_raw = normalize_sns_metric(cap_raw)
+            cap_txt = smart_truncate(cap_raw, 34)
             f_body = fit_font_pt(
                 [(str(fr.get("tag") or ""), 0.8, 0.0), (str(fr.get("title") or "-")[:42], 1.0, 0.25)]
                 + ([(cap_txt, 0.85, 0.2)] if cap_txt else []),
@@ -2394,11 +2398,10 @@ class SlideBuilder:
             p_ttl.font.bold = True
             p_ttl.font.color.rgb = COLOR_INK
 
-            cap = clean_slide_text(str(fr.get("caption") or ""))
-            if cap:
+            if cap_txt:
                 p_cap = ftf.add_paragraph()
                 p_cap.space_before = Pt(f_body * 0.2)
-                p_cap.text = smart_truncate(cap, 34)
+                p_cap.text = cap_txt
                 p_cap.font.name = FONT_FAMILY
                 p_cap.font.size = Pt(max(10.0, round(f_body * 0.85 * 2) / 2))
                 p_cap.font.color.rgb = COLOR_INK_MUTED
