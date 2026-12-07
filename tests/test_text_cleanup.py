@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from app.services.collection_orchestrator import extract_best_evidence_quote
-from app.services.text_cleanup import clean_evidence_quote
+from app.services.deck_blueprint import clean_slide_text
+from app.services.text_cleanup import clean_evidence_quote, clean_sns_text
 
 
 def test_search_snippet_date_and_dash_are_removed_from_quote() -> None:
@@ -23,3 +24,13 @@ def test_clean_evidence_quote_keeps_meaningful_leading_characters() -> None:
     assert clean_evidence_quote("2024년 신제품이 더 가벼워요") == "2024년 신제품이 더 가벼워요"
     assert clean_evidence_quote(None) is None
     assert clean_evidence_quote("") == ""
+
+
+def test_sns_caption_blank_glyph_indent_is_removed() -> None:
+    # 인스타 캡션 앞의 점자 빈칸(U+2800)+줄바꿈 들여쓰기 (#105)
+    raw = "\u2800\n[한국타이어 × 리드볼트] 한국타이어와 리드볼트"
+    assert clean_sns_text(raw) == "[한국타이어 × 리드볼트] 한국타이어와 리드볼트"
+    assert clean_sns_text("\u3164 \u115f\u1160\u200b\ufeff  캡션  ") == "캡션"
+    assert clean_sns_text(None) == ""
+    # 렌더 단계에서도 지운다 (이미 저장된 캡션)
+    assert clean_slide_text("\u2800 [한국타이어 × 리드볼트]") == "[한국타이어 × 리드볼트]"

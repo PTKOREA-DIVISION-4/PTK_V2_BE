@@ -10,6 +10,20 @@ _QUOTE_LEAD_RE = re.compile(
     r"(?:\s|[—–―·•|>…]|-(?=\s)|:(?=\s)|\.{2,})*"
 )
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+# 인스타 캡션의 '빈 글자' 들여쓰기: 점자 빈칸(U+2800)·한글 채움(ㅤ U+3164, U+115F, U+1160)·폭 없는 공백
+SNS_BLANK_GLYPH_RE = re.compile(r"[\u2800\u3164\u115f\u1160\u200b\ufeff]")
+
+
+def clean_sns_text(text: str | None) -> str:
+    """SNS 캡션·제목·설명에서 빈 글자 들여쓰기를 지우고 앞뒤를 다듬는다 (#105).
+
+    예: "⠀\n[한국타이어 × 리드볼트] …" → "[한국타이어 × 리드볼트] …"
+    """
+    if not text:
+        return ""
+    cleaned = SNS_BLANK_GLYPH_RE.sub("", str(text))
+    lines = [ln.strip() for ln in cleaned.splitlines()]
+    return "\n".join(ln for ln in lines if ln).strip()
 
 
 def clean_evidence_quote(text: str | None) -> str | None:

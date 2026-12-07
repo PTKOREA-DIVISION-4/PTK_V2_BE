@@ -515,10 +515,10 @@ class SlideBuilder:
         )
 
         if is_sns_top5:
-            insight_h = 1.32 if bullets else 0.0
+            insight_h = 0.78 if bullets else 0.0
             if bullets:
                 self._draw_top_insight_band(slide, bullets, top=body_top, height=insight_h)
-            grid_top = body_top + (insight_h + 0.16 if bullets else 0.0)
+            grid_top = body_top + (insight_h + 0.20 if bullets else 0.0)
             render_sns_top5_grid(
                 slide,
                 visual_assets=visual_assets,
@@ -1296,35 +1296,18 @@ class SlideBuilder:
     def _draw_top_insight_band(
         self, slide: Slide, bullets: list[dict[str, Any]], *, top: float, height: float
     ) -> None:
-        """Render Viral/Pattern Insights at the top hero position for SNS TOP 5 slides."""
+        """SNS TOP 5 위쪽 발견 띠 (#105): 번호 붙은 글자 3개, 띠 전체 아래에 회색 선 하나."""
         items = bullets[:3]
         if not items:
             return
         col_gap = 0.24
         col_w = (12.23 - col_gap * max(0, len(items) - 1)) / len(items)
-        for idx, b in enumerate(items):
+        texts = [smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 84) for b in items]
+        size = min(fit_font_pt([(f"{i + 1}. {t}", 1.0, 0.0)], col_w, height - 0.16, max_pt=13.0) for i, t in enumerate(texts))
+        for idx, txt in enumerate(texts):
             cx = 0.55 + idx * (col_w + col_gap)
-
-            box = slide.shapes.add_textbox(Inches(cx), Inches(top + 0.08), Inches(col_w), Inches(height - 0.08))
-            tf = box.text_frame
-            tf.word_wrap = True
-            tf.margin_left = Inches(0.0)
-            tf.margin_right = Inches(0.04)
-            tf.margin_top = Inches(0.0)
-            p = tf.paragraphs[0]
-            r_num = p.add_run()
-            r_num.text = f"{idx + 1:02d}  "
-            r_num.font.name = FONT_FAMILY
-            r_num.font.size = Pt(11)
-            r_num.font.bold = True
-            r_num.font.color.rgb = COLOR_INK
-
-            r_txt = p.add_run()
-            r_txt.text = smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 84)
-            r_txt.font.name = FONT_FAMILY
-            r_txt.font.size = Pt(11.5)
-            r_txt.font.bold = True
-            r_txt.font.color.rgb = COLOR_INK
+            _text_block(slide, cx, top + 0.04, col_w, height - 0.12, [(f"{idx + 1}. {txt}", size, True, COLOR_INK)])
+        _rule_at(slide, 0.55, top + height, 12.23)
 
     def _draw_bottom_insight_strip(
         self,
@@ -1551,10 +1534,10 @@ class SlideBuilder:
             for src, q in items
         ]
         body = min(
-            [fit_font_pt([(a, 0.75, 0.0), (b, 1.0, 0.3)], col_w, row_h - 0.20, max_pt=18.0) for a, b in texts]
+            [fit_font_pt([(a, 0.75, 0.0), (b, 1.0, 0.3)], col_w, row_h - 0.20, max_pt=14.0) for a, b in texts]
             or [16.0]
         )
-        head_pt = min(18.0, body + 1.5)
+        head_pt = min(15.0, body + 1.0)
 
         for label, accent, items, col_left in columns:
             _rule_at(slide, col_left, top, col_w)
@@ -1674,7 +1657,7 @@ class SlideBuilder:
         # 본문 높이를 행 수로 나눠 다 쓴다 (#105). 기준 높이 대비 배율로 위치·글자를 함께 키운다.
         card_h = (height - gap * (n_rows - 1)) / n_rows
         k = max(0.8, min(1.6, card_h / (3.0 if has_views else 1.9)))
-        fk = min(k, 1.35)
+        fk = min(k, 1.15)
         f_title = Pt(round(TYPO_PANEL_TITLE.pt * fk * 2) / 2)
         f_label = Pt(round(TYPO_LABEL.pt * fk * 2) / 2)
         f_value = Pt(round(TYPO_KPI_VALUE.pt * fk * 2) / 2)
@@ -1802,14 +1785,14 @@ class SlideBuilder:
             data.append((smart_truncate(cells[0], 30), vals))
 
         body = min(
-            fit_font_pt([(lbl, 0.72, 0.0), (v, 1.0, 0.3)], col_w, slot_h - 0.20, max_pt=18.0)
+            fit_font_pt([(lbl, 0.72, 0.0), (v, 1.0, 0.3)], col_w, slot_h - 0.20, max_pt=14.0)
             for _, vals in data
             for (lbl, _), v in zip(slots, vals)
         )
-        label_pt = max(11.0, round(body * 0.72 * 2) / 2)
+        label_pt = max(10.5, round(body * 0.75 * 2) / 2)
         title_pt = min(
             [round(body * 1.2 * 2) / 2]
-            + [fit_font_pt([(t, 1.0, 0.0)], col_w, title_h - 0.16, max_pt=22.0) for t, _ in data]
+            + [fit_font_pt([(t, 1.0, 0.0)], col_w, title_h - 0.16, max_pt=17.0) for t, _ in data]
         )
 
         for idx, (scene, vals) in enumerate(data):
@@ -1913,13 +1896,13 @@ class SlideBuilder:
         n_rows = max(1, max(len(t) for t in lists))
         row_h = (col_h - header_h) / n_rows
         # 세 열이 같은 행 격자 — 태그와 건수가 한 줄에 들어가는 가장 큰 크기
-        size = min(18.0, max(10.0, round(row_h * 72 * 0.48 * 2) / 2))
+        size = min(14.0, max(10.0, round(row_h * 72 * 0.48 * 2) / 2))
         all_rows = [_tag_texts(i, it) for t in lists for i, it in enumerate(t)]
         while size > 10.0 and any(
             text_pt_width(a, size) + text_pt_width(b, size) + size * 2 > col_w * 72 * 0.94 for a, b in all_rows
         ):
             size -= 0.5
-        head_pt = min(18.0, size + 1.0)
+        head_pt = min(15.0, size + 1.0)
 
         for idx, (col_title, tags, accent) in enumerate(columns):
             cx = 0.55 + idx * (col_w + gap)
@@ -2040,7 +2023,7 @@ class SlideBuilder:
         tp = ttf.paragraphs[0]
         tp.text = smart_truncate(screen_title, 70)
         tp.font.name = FONT_FAMILY
-        tp.font.size = Pt(fit_font_pt([(tp.text, 1.0, 0.0)], txt_w, zone1_h - 0.10, max_pt=20.0, min_pt=12.0))
+        tp.font.size = Pt(fit_font_pt([(tp.text, 1.0, 0.0)], txt_w, zone1_h - 0.10, max_pt=16.0, min_pt=12.0))
         tp.font.bold = True
         tp.font.color.rgb = COLOR_INK
 
@@ -2086,7 +2069,7 @@ class SlideBuilder:
         sp = stf.paragraphs[0]
         sp.text = smart_truncate(snippet, 135)
         sp.font.name = FONT_FAMILY
-        sp.font.size = Pt(fit_font_pt([(sp.text, 1.0, 0.0)], left_w, zone3_h - 0.20, max_pt=17.0))
+        sp.font.size = Pt(fit_font_pt([(sp.text, 1.0, 0.0)], left_w, zone3_h - 0.20, max_pt=14.0))
         sp.font.color.rgb = COLOR_INK_MUTED
 
         # 오른쪽 설명: 본문 높이를 건수로 똑같이 나눈다 (#105)
@@ -2097,7 +2080,7 @@ class SlideBuilder:
             for i, a in enumerate(annotations)
         ]
         ann_pt = min(
-            [fit_font_pt([(l, 1.0, 0.0), (d, 0.85, 0.3)], right_w - 0.44, ann_h - 0.22, max_pt=18.0) for l, d in ann_texts]
+            [fit_font_pt([(l, 1.0, 0.0), (d, 0.85, 0.3)], right_w - 0.44, ann_h - 0.22, max_pt=14.0) for l, d in ann_texts]
             or [12.0]
         )
         for idx, ann in enumerate(annotations):
@@ -2224,14 +2207,14 @@ class SlideBuilder:
             p0 = ntf.paragraphs[0]
             p0.text = f"{idx + 1:02d}" + ("  주력 라인업" if is_primary else "")
             p0.font.name = FONT_FAMILY
-            p0.font.size = Pt(round(10 * k * 2) / 2)
+            p0.font.size = Pt(round(10 * min(k, 1.1) * 2) / 2)
             p0.font.bold = True
             p0.font.color.rgb = COLOR_EMPHASIS if is_primary else COLOR_INK_SUBTLE
             p1 = ntf.add_paragraph()
             p1.space_before = Pt(3)
             p1.text = smart_truncate(_cell(row, 0) or "-", 34)
             p1.font.name = FONT_FAMILY
-            p1.font.size = Pt(round(14 * k * 2) / 2)
+            p1.font.size = Pt(round(14 * min(k, 1.1) * 2) / 2)
             p1.font.bold = True
             p1.font.color.rgb = COLOR_INK
 
@@ -2250,7 +2233,7 @@ class SlideBuilder:
             sp0 = stf.paragraphs[0]
             sp0.text = "핵심 스펙 · 차별점"
             sp0.font.name = FONT_FAMILY
-            sp0.font.size = Pt(round(9.5 * k * 2) / 2)
+            sp0.font.size = Pt(round(9.5 * min(k, 1.1) * 2) / 2)
             sp0.font.bold = True
             sp0.font.color.rgb = accent
             spec_lines = [smart_truncate(polish_korean_ppt_style(x, convert_endings=False), 40) for x in (specs or ["-"])]
@@ -2260,7 +2243,7 @@ class SlideBuilder:
             spec_shown = spec_lines if row_h < 1.25 else [f"• {x}" for x in spec_lines]
             spec_pt = fit_font_pt(
                 [("핵심 스펙 · 차별점", 0.8, 0.0)] + [(x, 1.0, 0.25) for x in spec_shown],
-                spec_w - 0.12, row_h - 0.30, max_pt=round(15 * min(k, 1.2) * 2) / 2,
+                spec_w - 0.12, row_h - 0.30, max_pt=round(13 * min(k, 1.1) * 2) / 2,
             )
             for line in spec_lines:
                 sp = stf.add_paragraph()
@@ -2290,14 +2273,14 @@ class SlideBuilder:
                     first = False
                     lp.text = lbl
                     lp.font.name = FONT_FAMILY
-                    lp.font.size = Pt(round(9.5 * k * 2) / 2)
+                    lp.font.size = Pt(round(9.5 * min(k, 1.1) * 2) / 2)
                     lp.font.bold = True
                     lp.font.color.rgb = COLOR_INK_SUBTLE
                     vp = ttf.add_paragraph()
                     vp.space_before = Pt(1)
                     vp.text = smart_truncate(polish_korean_ppt_style(val, convert_endings=False), 40)
                     vp.font.name = FONT_FAMILY
-                    vp.font.size = Pt(round(10.5 * k * 2) / 2)
+                    vp.font.size = Pt(round(10.5 * min(k, 1.1) * 2) / 2)
                     vp.font.color.rgb = COLOR_INK
 
             # 소비자 후기 (원문 인용 또는 출처가 있는 후기 요약)
@@ -2317,12 +2300,12 @@ class SlideBuilder:
                 rv_pt = fit_font_pt(
                     [("소비자 후기", 0.9, 0.0)]
                     + [("＋ " + smart_truncate(clean_slide_text(str(r["text"])), 52 if len(reviews) > 1 else 80) + "  " + str(r.get("source_name") or "")[:18], 1.0, 0.4) for r in reviews],
-                    review_w, row_h - 0.30, max_pt=round(13 * min(k, 1.2) * 2) / 2,
+                    review_w, row_h - 0.30, max_pt=round(12 * min(k, 1.1) * 2) / 2,
                 )
                 rp0 = rtf.paragraphs[0]
                 rp0.text = "소비자 후기 요약" if is_summary else "소비자 후기"
                 rp0.font.name = FONT_FAMILY
-                rp0.font.size = Pt(round(9.5 * k * 2) / 2)
+                rp0.font.size = Pt(round(9.5 * min(k, 1.1) * 2) / 2)
                 rp0.font.bold = True
                 rp0.font.color.rgb = COLOR_INK_SUBTLE
                 for rv in reviews:
@@ -2410,14 +2393,14 @@ class SlideBuilder:
             ftf.word_wrap = True
             ftf.margin_left = Inches(0.0)
             ftf.margin_top = Inches(0.0)
-            cap_txt = smart_truncate(str(fr.get("caption") or "").strip(), 34)
+            cap_txt = smart_truncate(clean_slide_text(str(fr.get("caption") or "")), 34)
             f_body = fit_font_pt(
                 [(str(fr.get("tag") or ""), 0.8, 0.0), (str(fr.get("title") or "-")[:42], 1.0, 0.25)]
                 + ([(cap_txt, 0.85, 0.2)] if cap_txt else []),
-                tx_w, frame_h - 0.20, max_pt=15.0,
+                tx_w, frame_h - 0.20, max_pt=13.0,
             )
             p_tag = ftf.paragraphs[0]
-            p_tag.text = smart_truncate(str(fr.get("tag") or f"CUT 0{idx + 1}"), 24)
+            p_tag.text = smart_truncate(clean_slide_text(str(fr.get("tag") or "")) or f"CUT 0{idx + 1}", 24)
             p_tag.font.name = FONT_FAMILY
             p_tag.font.size = Pt(max(10.0, round(f_body * 0.8 * 2) / 2))
             p_tag.font.bold = True
@@ -2425,13 +2408,13 @@ class SlideBuilder:
 
             p_ttl = ftf.add_paragraph()
             p_ttl.space_before = Pt(f_body * 0.25)
-            p_ttl.text = smart_truncate(str(fr.get("title") or "-"), 42)
+            p_ttl.text = smart_truncate(clean_slide_text(str(fr.get("title") or "")) or "-", 42)
             p_ttl.font.name = FONT_FAMILY
             p_ttl.font.size = Pt(f_body)
             p_ttl.font.bold = True
             p_ttl.font.color.rgb = COLOR_INK
 
-            cap = str(fr.get("caption") or "").strip()
+            cap = clean_slide_text(str(fr.get("caption") or ""))
             if cap:
                 p_cap = ftf.add_paragraph()
                 p_cap.space_before = Pt(f_body * 0.2)
@@ -2473,7 +2456,7 @@ class SlideBuilder:
         val = smart_truncate(hero_val, 26)
         lbl = smart_truncate(hero_lbl, 38) if hero_lbl else ""
         inner_h = height - 0.22
-        v_pt = fit_font_pt([(val, 1.0, 0.0)], width, inner_h * 0.62, max_pt=36.0, min_pt=16.0)
+        v_pt = fit_font_pt([(val, 1.0, 0.0)], width, inner_h * 0.62, max_pt=30.0, min_pt=16.0)
         l_pt = min(15.0, max(11.0, round(v_pt * 0.42 * 2) / 2))
         _rule_at(slide, left, top, width)
         paras: list[tuple[Any, ...]] = [(val, v_pt, True, COLOR_EMPHASIS)]
@@ -2487,10 +2470,10 @@ class SlideBuilder:
     ) -> None:
         pts = [f"{i + 1}. {smart_truncate(t, 66)}" for i, t in enumerate(exec_pts)]
         inner_h = height - 0.22
-        body = fit_font_pt([("진행 방식", 13.0 / 17.0, 0.0)] + [(t, 1.0, 0.6) for t in pts], width, inner_h, max_pt=17.0)
+        body = fit_font_pt([("진행 방식", 12.0 / 14.0, 0.0)] + [(t, 1.0, 0.6) for t in pts], width, inner_h, max_pt=14.0)
         _rule_at(slide, left, top, width)
         _text_block(slide, left, top + 0.14, width, inner_h,
-                    [("진행 방식", 13.0, True, COLOR_INK)]
+                    [("진행 방식", 12.0, True, COLOR_INK)]
                     + [(t, body, False, COLOR_INK, body * 0.6) for t in pts])
 
     @staticmethod
@@ -2512,17 +2495,17 @@ class SlideBuilder:
             items.append((smart_truncate(src_label, 24), f'"{smart_truncate(str(bub.get("quote") or ""), 66)}"', accent))
         row_h = (height - header_h) / max(1, len(items))
         body = min(
-            [fit_font_pt([(a, 0.78, 0.0), (b, 1.0, 0.3)], width, row_h - 0.20, max_pt=17.0) for a, b, _ in items]
+            [fit_font_pt([(a, 0.78, 0.0), (b, 1.0, 0.3)], width, row_h - 0.20, max_pt=14.0) for a, b, _ in items]
             or [14.0]
         )
         _rule_at(slide, left, top, width)
         _text_block(slide, left, top + 0.14, width, header_h - 0.16,
-                    [("소비자 반응", 13.0, True, COLOR_INK)])
+                    [("소비자 반응", 12.0, True, COLOR_INK)])
         for b_i, (src, quote, accent) in enumerate(items):
             by = top + header_h + b_i * row_h
             _rule_at(slide, left, by, width)
             _text_block(slide, left, by + 0.14, width, row_h - 0.20, [
-                (src, max(11.0, round(body * 0.78 * 2) / 2), True, accent),
+                (src, max(10.5, round(body * 0.78 * 2) / 2), True, accent),
                 (quote, body, False, COLOR_INK, body * 0.3),
             ])
 
