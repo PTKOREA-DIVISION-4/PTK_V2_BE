@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,14 @@ from app.services.ppt_renderer.theme import (
     FONT_FAMILY,
     TYPO_FOOTNOTE,
 )
+
+
+def text_pt_width(text: str, size_pt: float) -> float:
+    """글자 폭 어림값(pt): 한글·한자는 글자 크기만큼, 그 밖은 0.56배 (slide_builders 와 같은 식)."""
+    width = 0.0
+    for ch in str(text or ""):
+        width += size_pt if ("\uac00" <= ch <= "\ud7af" or "\u3130" <= ch <= "\u318f" or "\u4e00" <= ch <= "\u9fff") else size_pt * 0.56
+    return width
 
 
 def add_contained_image(
@@ -118,13 +127,19 @@ def render_sns_top5_grid(
     total_w = 13.333 - (margin_x * 2)
     card_w = (total_w - gap * (len(cards) - 1)) / len(cards)
 
+    # 설명 줄 높이는 가장 긴 설명이 차지하는 줄 수만큼, 이미지는 남는 높이를 다 쓴다 (빈 띠 없음)
     head_h = 0.34
-    metric_h = 0.46
+    metric_h = 0.28
+    usable_w = card_w * 72.0 * 0.86
+    note_lines = max(
+        [math.ceil(text_pt_width(smart_truncate(clean_slide_text(str(c.get("annotation_text") or "")), 44), 10) / usable_w)
+         for c in cards if str(c.get("annotation_text") or "").strip()] or [0]
+    )
+    note_h = note_lines * 10 * 1.3 / 72.0 + (0.04 if note_lines else 0.0)
     img_top = top + head_h
-    img_h = max(1.65, (height - head_h - metric_h - 0.10) * 0.68)
+    img_h = max(1.65, height - head_h - 0.10 - metric_h - note_h)
     metric_top = img_top + img_h + 0.10
     note_top = metric_top + metric_h
-    note_h = max(0.40, (top + height) - note_top)
 
     def _box(left: float, tp: float, h: float, text: str, size: Any, bold: bool, color: Any, wrap: bool = True) -> None:
         tb = slide.shapes.add_textbox(Inches(left), Inches(tp), Inches(card_w), Inches(h))
@@ -173,7 +188,7 @@ def render_sns_top5_grid(
 
         # 지표 줄·설명 줄은 열마다 같은 y (고정 행)
         metric = clean_slide_text(str(card.get("caption") or "")).strip()
-        _box(left, metric_top, metric_h, smart_truncate(metric, 38), Pt(10.5), True, COLOR_INK)
+        _box(left, metric_top, metric_h, smart_truncate(metric, 38), Pt(10.5), True, COLOR_INK, wrap=False)
         ann = clean_slide_text(str(card.get("annotation_text") or "")).strip()
         if ann:
             _box(left, note_top, note_h, smart_truncate(ann, 44), Pt(10), False, COLOR_INK_MUTED)

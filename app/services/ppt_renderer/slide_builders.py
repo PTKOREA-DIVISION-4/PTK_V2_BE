@@ -495,7 +495,10 @@ class SlideBuilder:
             and not is_data_gap
             and not body_is_bullets
         )
-        body_bottom = 5.42 if show_insight_strip else 6.84
+        # 핵심 발견 띠는 각주 바로 위에 붙이고, 높이는 글자 양만큼만 쓴다 → 본문이 남는 공간을 가져간다 (#105)
+        strip_h = self._bottom_strip_height(bullets) if show_insight_strip else 0.0
+        strip_top = 6.84 - strip_h
+        body_bottom = (strip_top - 0.10) if show_insight_strip else 6.84
         body_height = max(2.0, body_bottom - body_top)
 
         hashtag_asset = next(
@@ -575,7 +578,7 @@ class SlideBuilder:
             )
 
         if show_insight_strip:
-            self._draw_bottom_insight_strip(slide, bullets, top=5.52, height=1.32, style_map=style_map)
+            self._draw_bottom_insight_strip(slide, bullets, top=strip_top, height=strip_h, style_map=style_map)
 
         self._draw_footnote(slide, draft.footnote or "", style=style_map.get("footnote"))
 
@@ -1308,6 +1311,22 @@ class SlideBuilder:
             cx = 0.55 + idx * (col_w + col_gap)
             _text_block(slide, cx, top + 0.04, col_w, height - 0.12, [(f"{idx + 1}. {txt}", size, True, COLOR_INK)])
         _rule_at(slide, 0.55, top + height, 12.23)
+
+    @staticmethod
+    def _bottom_strip_height(bullets: list[dict[str, Any]]) -> float:
+        """하단 핵심 발견 띠 높이: 가장 긴 결론이 차지하는 줄 수만큼 (0.62~1.32in)."""
+        items = bullets[:3]
+        if not items:
+            return 0.0
+        col_gap = 0.24 if len(items) > 1 else 0.0
+        col_w = (11.22 - col_gap * max(0, len(items) - 1)) / len(items)
+        size = TYPO_INSIGHT.pt
+        usable = col_w * 72.0 * 0.86
+        lines = max(
+            math.ceil(text_pt_width("① " + smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 78), size) / usable)
+            for b in items
+        )
+        return max(0.62, min(1.32, lines * size * 1.3 / 72.0 + 0.28))
 
     def _draw_bottom_insight_strip(
         self,
@@ -2423,65 +2442,24 @@ class SlideBuilder:
                 p_cap.font.size = Pt(max(10.0, round(f_body * 0.85 * 2) / 2))
                 p_cap.font.color.rgb = COLOR_INK_MUTED
 
-        # 아래 띠: 왼쪽(대표 지표 + 진행 방식)과 오른쪽(소비자 반응)이 같은 위·아래 선에 맞는다 (#105)
+        # 아래 띠 (#105): 왼쪽(대표 지표 → 진행 방식)과 오른쪽(소비자 반응)이 한 행 격자를 쓴다.
+        # 머리 띠 높이가 같고, 행 수 = max(진행 방식, 소비자 반응), 행마다 위 구분선이 양쪽에서 같은 y.
         col_gap = 0.34
         half_w = (12.23 - col_gap) / 2.0
         left_x = 0.55
+        right_x = left_x + half_w + col_gap
         left_w = half_w if has_right else 12.23
-        if hero_val and exec_pts:
-            hero_h = max(0.95, bot_h * 0.34)
-        else:
-            hero_h = bot_h if hero_val else 0.0
-        if has_left and hero_val:
-            self._draw_case_hero_box(slide, hero_val, hero_lbl, left=left_x, top=bot_top, width=left_w, height=hero_h)
-        if exec_pts:
-            self._draw_case_exec_box(
-                slide, exec_pts, left=left_x, top=bot_top + hero_h, width=left_w, height=bot_h - hero_h
-            )
+        right_w = half_w if has_left else 12.23
+        if not has_left:
+            right_x = 0.55
 
-        if has_right:
-            self._draw_case_voc_bubbles(
-                slide,
-                voc_bubbles,
-                left=(left_x + half_w + col_gap) if has_left else 0.55,
-                top=bot_top,
-                width=half_w if has_left else 12.23,
-                height=bot_h,
-            )
-
-    @staticmethod
-    def _draw_case_hero_box(
-        slide: Slide, hero_val: str, hero_lbl: str, *, left: float, top: float, width: float, height: float
-    ) -> None:
-        val = smart_truncate(hero_val, 26)
-        lbl = smart_truncate(hero_lbl, 38) if hero_lbl else ""
-        inner_h = height - 0.22
-        v_pt = fit_font_pt([(val, 1.0, 0.0)], width, inner_h * 0.62, max_pt=30.0, min_pt=16.0)
-        l_pt = min(15.0, max(11.0, round(v_pt * 0.42 * 2) / 2))
-        _rule_at(slide, left, top, width)
-        paras: list[tuple[Any, ...]] = [(val, v_pt, True, COLOR_EMPHASIS)]
-        if lbl:
-            paras.append((lbl, l_pt, True, COLOR_INK_MUTED, 4))
-        _text_block(slide, left, top + 0.14, width, inner_h, paras)
-
-    @staticmethod
-    def _draw_case_exec_box(
-        slide: Slide, exec_pts: list[str], *, left: float, top: float, width: float, height: float
-    ) -> None:
-        pts = [f"{i + 1}. {smart_truncate(t, 66)}" for i, t in enumerate(exec_pts)]
-        inner_h = height - 0.22
-        body = fit_font_pt([("진행 방식", 12.0 / 14.0, 0.0)] + [(t, 1.0, 0.6) for t in pts], width, inner_h, max_pt=14.0)
-        _rule_at(slide, left, top, width)
-        _text_block(slide, left, top + 0.14, width, inner_h,
-                    [("진행 방식", 12.0, True, COLOR_INK)]
-                    + [(t, body, False, COLOR_INK, body * 0.6) for t in pts])
-
-    @staticmethod
-    def _draw_case_voc_bubbles(
-        slide: Slide, voc_bubbles: list[dict[str, Any]], *, left: float, top: float, width: float, height: float
-    ) -> None:
-        header_h = 0.42
-        items: list[tuple[str, str, Any]] = []
+        hero_txt = smart_truncate(hero_val, 26) if hero_val else ""
+        hero_lbl_txt = smart_truncate(hero_lbl, 38) if hero_lbl else ""
+        hero_h = 0.80 if hero_txt else 0.0
+        label_h = 0.36
+        band_h = hero_h + label_h
+        exec_rows = [f"{i + 1}. {smart_truncate(t, 66)}" for i, t in enumerate(exec_pts)]
+        voc_rows: list[tuple[str, str, Any]] = []
         for bub in voc_bubbles:
             tone = str(bub.get("tone") or "neutral")
             accent = COLOR_INK if tone == "positive" else COLOR_NEGATIVE if tone == "negative" else COLOR_INK_MUTED
@@ -2492,22 +2470,52 @@ class SlideBuilder:
                 or localize_system_tokens(raw_src)
                 or "소비자"
             )
-            items.append((smart_truncate(src_label, 24), f'"{smart_truncate(str(bub.get("quote") or ""), 66)}"', accent))
-        row_h = (height - header_h) / max(1, len(items))
-        body = min(
-            [fit_font_pt([(a, 0.78, 0.0), (b, 1.0, 0.3)], width, row_h - 0.20, max_pt=14.0) for a, b, _ in items]
-            or [14.0]
-        )
-        _rule_at(slide, left, top, width)
-        _text_block(slide, left, top + 0.14, width, header_h - 0.16,
-                    [("소비자 반응", 12.0, True, COLOR_INK)])
-        for b_i, (src, quote, accent) in enumerate(items):
-            by = top + header_h + b_i * row_h
-            _rule_at(slide, left, by, width)
-            _text_block(slide, left, by + 0.14, width, row_h - 0.20, [
-                (src, max(10.5, round(body * 0.78 * 2) / 2), True, accent),
-                (quote, body, False, COLOR_INK, body * 0.3),
-            ])
+            voc_rows.append((smart_truncate(src_label, 24), f'"{smart_truncate(clean_slide_text(str(bub.get("quote") or "")), 66)}"', accent))
+        n_rows = max(1, len(exec_rows) if has_left else 0, len(voc_rows))
+        row_h = (bot_h - band_h) / n_rows
+        rows_top = bot_top + band_h
+
+        # 양쪽 같은 글자 크기 (14pt 상한, 넘칠 때만 줄임)
+        fits = [fit_font_pt([(t, 1.0, 0.0)], left_w, row_h - 0.20, max_pt=14.0) for t in exec_rows]
+        fits += [fit_font_pt([(f"{a2}  {b2}", 1.0, 0.0)], right_w, row_h - 0.20, max_pt=14.0) for a2, b2, _ in voc_rows]
+        body = min(fits or [14.0])
+        if has_left:
+            _rule_at(slide, left_x, bot_top, left_w)
+            if hero_txt:
+                v_pt = fit_font_pt([(hero_txt, 1.0, 0.0)], left_w, hero_h * 0.55, max_pt=30.0, min_pt=16.0)
+                paras: list[tuple[Any, ...]] = [(hero_txt, v_pt, True, COLOR_EMPHASIS)]
+                if hero_lbl_txt:
+                    paras.append((hero_lbl_txt, 11.0, True, COLOR_INK_MUTED, 2))
+                _text_block(slide, left_x, bot_top + 0.10, left_w, hero_h - 0.10, paras)
+            if exec_rows:
+                _text_block(slide, left_x, bot_top + hero_h + 0.08, left_w, label_h - 0.10,
+                            [("진행 방식", 12.0, True, COLOR_INK)])
+            for r_i, txt in enumerate(exec_rows):
+                ry = rows_top + r_i * row_h
+                _rule_at(slide, left_x, ry, left_w)
+                _text_block(slide, left_x, ry + 0.12, left_w, row_h - 0.18, [(txt, body, False, COLOR_INK)])
+
+        if has_right:
+            _rule_at(slide, right_x, bot_top, right_w)
+            # 머리 글자는 왼쪽 '진행 방식' 과 같은 줄(머리 띠 아래쪽)에 둔다
+            _text_block(slide, right_x, bot_top + hero_h + 0.08, right_w, label_h - 0.10,
+                        [("소비자 반응", 12.0, True, COLOR_INK)])
+            for r_i, (src, quote, accent) in enumerate(voc_rows):
+                ry = rows_top + r_i * row_h
+                _rule_at(slide, right_x, ry, right_w)
+                # 출처와 인용을 한 문단에 (출처 굵게) — 줄 수를 아껴 왼쪽과 같은 크기를 유지
+                box = slide.shapes.add_textbox(Inches(right_x), Inches(ry + 0.12), Inches(right_w), Inches(row_h - 0.18))
+                tf = box.text_frame
+                tf.word_wrap = True
+                tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Inches(0.0)
+                para = tf.paragraphs[0]
+                for txt, bold, color in ((f"{src}  ", True, accent), (quote, False, COLOR_INK)):
+                    run = para.add_run()
+                    run.text = txt
+                    run.font.name = FONT_FAMILY
+                    run.font.size = Pt(body)
+                    run.font.bold = bold
+                    run.font.color.rgb = color
 
     @staticmethod
     def _draw_footnote(
