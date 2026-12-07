@@ -129,8 +129,7 @@ def render_sns_top5_grid(
                 Inches(card_w),
                 Inches(img_h),
             )
-            placeholder.fill.solid()
-            placeholder.fill.fore_color.rgb = COLOR_SURFACE
+            placeholder.fill.background()
             placeholder.line.color.rgb = COLOR_BORDER
             placeholder.line.width = Pt(0.75)
             ptf = placeholder.text_frame
