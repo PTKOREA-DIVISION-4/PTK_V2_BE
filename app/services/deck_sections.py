@@ -23,6 +23,7 @@ from app.services.localization import (
 from app.services.plain_language import apply_plain_language
 from app.services.press_metrics_service import PressMetricsService
 from app.services.sns_ranking_service import SnsRankingService
+from app.services.text_cleanup import SNS_BLANK_GLYPH_RE, clean_sns_text
 
 PART_LABELS: dict[str, tuple[str, str]] = {
     SectionCode.OVERVIEW.value: ("PART 0", "핵심 요약"),
@@ -163,11 +164,16 @@ def replace_legacy_auto_footnote(text: str | None) -> str | None:
     return text
 
 
+_CIRCLED_NUM_RE = re.compile(r"[\u2460-\u2473\u24ea-\u24ff\u2776-\u2793]\s*")
+
+
 def clean_slide_text(text: str | None) -> str:
     """Remove markdown emphasis and perplexity citation brackets while keeping URLs and signs intact."""
     if not text:
         return ""
-    cleaned = text.replace("\xa0", " ").replace("**", "").replace("__", "").replace("`", "")
+    cleaned = SNS_BLANK_GLYPH_RE.sub("", text)  # 인스타 빈 글자 들여쓰기 (렌더 단계 정리)
+    cleaned = _CIRCLED_NUM_RE.sub("", cleaned)  # ①❶➀ 같은 원 번호 기호는 쓰지 않는다 (#105)
+    cleaned = cleaned.replace("\xa0", " ").replace("**", "").replace("__", "").replace("`", "")
     cleaned = re.sub(r"\[(\d{1,2})\](?=\s|$|[.,;:\)])", "", cleaned)
     cleaned = cleaned.replace("###", "").replace("##", "").replace("# ", "")
     cleaned = re.sub(r"\.{2,}", "…", cleaned)
@@ -231,12 +237,11 @@ def drop_mostly_empty_columns(
 
 def format_post_metrics_caption(p: SnsTopPost) -> str:
     """Format compact, non-wrapping Korean engagement metrics for executive slides."""
-    parts: list[str] = []
-    if p.views > 0:
-        parts.append(f"조회 {_fmt_kr_num(p.views)}")
+    # 인스타그램 사진 게시물은 조회수가 공개되지 않는다 → 줄마다 지표 모양이 같도록 "조회 -" 로 둔다
+    parts: list[str] = [f"조회 {_fmt_kr_num(p.views)}" if p.views > 0 else "조회 -"]
     parts.append(f"좋아요 {_fmt_kr_num(p.likes)}")
     parts.append(f"댓글 {_fmt_kr_num(p.comments)}")
-    return " · ".join(parts)
+    return "\u2003".join(parts)
 
 
 def facts_to_bullets(
@@ -647,7 +652,7 @@ def _sns_cards_for_posts(
                 else None
             ),
             "caption": format_post_metrics_caption(p),
-            "annotation_text": smart_truncate(p.caption, 48),
+            "annotation_text": smart_truncate(clean_sns_text(p.caption), 48),
             "metadata": {
                 "is_collab": p.is_creator_collab,
                 "post_url": p.post_url,
@@ -677,7 +682,7 @@ def _sns_bullets_for_posts(
         ]
     return [
         {
-            "claim": f"TOP {p.rank_order} ({format_post_metrics_caption(p)}): {smart_truncate(p.caption, 56)}",
+            "claim": f"TOP {p.rank_order} ({format_post_metrics_caption(p)}): {smart_truncate(clean_sns_text(p.caption), 56)}",
             "evidence_quote": None,
             "source_name": f"{p.brand_label} {p.platform}",
             "source_url": p.post_url,
@@ -1592,7 +1597,7 @@ def build_competitor_section_slides(
         comp_frames.append(
             {
                 "tag": f"{cp.brand_label} · {cp.platform}",
-                "title": smart_truncate(cp.caption, 42) or f"{cp.brand_label} 대표 콘텐츠",
+                "title": smart_truncate(clean_sns_text(cp.caption), 42) or f"{cp.brand_label} 대표 콘텐츠",
                 "caption": format_post_metrics_caption(cp),
                 "local_path": c_lp,
                 "is_fallback": False,

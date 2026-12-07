@@ -5,21 +5,18 @@ from typing import Any
 
 from PIL import Image
 from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.text import MSO_ANCHOR
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.slide import Slide
 from pptx.util import Inches, Pt
 
 from app.services.deck_blueprint import clean_slide_text, smart_truncate
+from app.services.text_cleanup import normalize_sns_metric
 from app.services.ppt_renderer.theme import (
-    COLOR_BORDER,
-    COLOR_ORANGE,
-    COLOR_SURFACE,
-    COLOR_TEXT_MAIN,
-    COLOR_TEXT_MUTED,
-    COLOR_TEXT_SUB,
+    COLOR_LINE,
+    COLOR_EMPHASIS,
+    COLOR_INK,
+    COLOR_INK_MUTED,
     FONT_FAMILY,
-    TYPO_FOOTNOTE,
-    TYPO_LABEL,
 )
 
 
@@ -65,6 +62,40 @@ def add_contained_image(
     return True
 
 
+def add_cover_image(
+    slide: Slide,
+    *,
+    image_path: str | Path,
+    box_left: float,
+    box_top: float,
+    box_width: float,
+    box_height: float,
+) -> bool:
+    """이미지를 상자에 꽉 채운다 (비율은 지키고 넘치는 쪽을 잘라냄) — 열마다 같은 크기로 맞출 때 쓴다."""
+    path = Path(image_path)
+    if not path.exists():
+        return False
+    try:
+        with Image.open(path) as im:
+            iw, ih = im.size
+    except Exception:
+        return False
+    if iw <= 0 or ih <= 0:
+        return False
+    pic = slide.shapes.add_picture(
+        str(path), Inches(box_left), Inches(box_top), width=Inches(box_width), height=Inches(box_height)
+    )
+    box_ratio = box_width / box_height
+    img_ratio = iw / ih
+    if img_ratio > box_ratio:  # 가로로 넓다 → 좌우를 자른다
+        cut = (1.0 - box_ratio / img_ratio) / 2.0
+        pic.crop_left = pic.crop_right = cut
+    elif img_ratio < box_ratio:  # 세로로 길다 → 위아래를 자른다
+        cut = (1.0 - img_ratio / box_ratio) / 2.0
+        pic.crop_top = pic.crop_bottom = cut
+    return True
+
+
 def render_sns_top5_grid(
     slide: Slide,
     *,
@@ -73,99 +104,91 @@ def render_sns_top5_grid(
     height: float = 3.96,
     icon_dir: Path | None = None,
 ) -> None:
-    """Renders up to 5 clean editorial SNS proof columns without web card borders, icons, or inline links."""
+    """SNS TOP 5 가로 순위 목록 (#105).
+
+    행 = [순위] [썸네일(행 높이, 고정 폭·가로형으로 채워 자름)] [제목·설명(최대 2줄)] [지표(오른쪽 정렬, 한 줄)].
+    모든 열의 x 가 행마다 같고, 행 사이는 1px 회색 선. 1위는 순위 숫자 색(강조)으로만 구분한다.
+    """
     del icon_dir  # Intentionally unused: content slides omit web channel icons per executive design
     cards = visual_assets[:5]
     if not cards:
         return
-    margin_x = 0.55
-    gap = 0.20
-    total_w = 13.333 - (margin_x * 2)
-    card_w = (total_w - gap * (len(cards) - 1)) / len(cards)
+    body_left = 0.55
+    body_w = 13.333 - body_left * 2
+    n = len(cards)
+    row_h = height / n
+    pad = 0.08
+
+    rank_w = 0.45
+    thumb_w = body_w / 7.0          # 웹과 같은 비율: 본문 폭의 약 1/7
+    metric_w = body_w / 5.0         # 지표 열: 본문 폭의 약 1/5, 줄바꿈 없음
+    col_gap = 0.24
+    rank_x = body_left
+    thumb_x = rank_x + rank_w
+    text_x = thumb_x + thumb_w + col_gap
+    metric_x = body_left + body_w - metric_w
+    text_w = metric_x - col_gap - text_x
+    thumb_h = row_h - pad * 2
+
+    def _box(left: float, tp: float, w: float, h: float, runs: list[tuple[str, Any, bool, Any]],
+             *, wrap: bool = True, align: Any = None, anchor: Any = MSO_ANCHOR.MIDDLE) -> None:
+        tb = slide.shapes.add_textbox(Inches(left), Inches(tp), Inches(w), Inches(h))
+        tf = tb.text_frame
+        tf.word_wrap = wrap
+        tf.vertical_anchor = anchor
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Inches(0.0)
+        for i, (text, size, bold, color) in enumerate(runs):
+            para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            para.text = text
+            para.font.name = FONT_FAMILY
+            para.font.size = size
+            para.font.bold = bold
+            para.font.color.rgb = color
+            if i > 0:
+                para.space_before = Pt(3)
+            if align is not None:
+                para.alignment = align
+
+    cap_size = 11.0
+    cap_chars = max(20, int(2 * text_w * 72.0 * 0.86 / cap_size))  # 설명은 최대 2줄
 
     for idx, card in enumerate(cards):
-        left = margin_x + idx * (card_w + gap)
+        ry = top + idx * row_h
+        if idx > 0:
+            rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(body_left), Inches(ry), Inches(body_w), Inches(0.0104))
+            rule.fill.solid()
+            rule.fill.fore_color.rgb = COLOR_LINE
+            rule.line.fill.background()
 
         meta = card.get("metadata") or {}
-        rank_title = clean_slide_text(str(card.get("title") or f"TOP {idx + 1}"))
-        if meta.get("is_collab"):
-            rank_title = f"{rank_title} · 협업"
+        title = clean_slide_text(str(card.get("title") or "")).strip()
+        brand = clean_slide_text(str(meta.get("brand_label") or "")).strip() or (title.split("|", 1)[-1].strip() if "|" in title else title)
+        if meta.get("is_collab") and "협업" not in brand:
+            brand = f"{brand}\u2003협업"
 
-        rank_tb = slide.shapes.add_textbox(
-            Inches(left),
-            Inches(top + 0.06),
-            Inches(card_w),
-            Inches(0.28),
-        )
-        rtf = rank_tb.text_frame
-        rtf.word_wrap = False
-        rtf.margin_left = Inches(0.0)
-        rtf.margin_top = Inches(0.0)
-        rp = rtf.paragraphs[0]
-        rp.text = smart_truncate(rank_title, 22)
-        rp.font.name = FONT_FAMILY
-        rp.font.size = Pt(11)
-        rp.font.bold = True
-        rp.font.color.rgb = COLOR_ORANGE if idx == 0 else COLOR_TEXT_MAIN
+        _box(rank_x, ry, rank_w, row_h, [(str(idx + 1), Pt(18), True, COLOR_EMPHASIS if idx == 0 else COLOR_INK)])
 
-        img_top = top + 0.36
-        img_h = max(1.65, height * 0.62)
         placed = False
         lp = card.get("local_path")
         if lp:
-            placed = add_contained_image(
-                slide,
-                image_path=lp,
-                box_left=left,
-                box_top=img_top,
-                box_width=card_w,
-                box_height=img_h,
+            placed = add_cover_image(
+                slide, image_path=lp, box_left=thumb_x, box_top=ry + pad, box_width=thumb_w, box_height=thumb_h,
             )
         if not placed:
             placeholder = slide.shapes.add_shape(
-                MSO_SHAPE.RECTANGLE,
-                Inches(left),
-                Inches(img_top),
-                Inches(card_w),
-                Inches(img_h),
+                MSO_SHAPE.RECTANGLE, Inches(thumb_x), Inches(ry + pad), Inches(thumb_w), Inches(thumb_h),
             )
-            placeholder.fill.solid()
-            placeholder.fill.fore_color.rgb = COLOR_SURFACE
-            placeholder.line.color.rgb = COLOR_BORDER
+            placeholder.fill.background()
+            placeholder.line.color.rgb = COLOR_LINE
             placeholder.line.width = Pt(0.75)
-            ptf = placeholder.text_frame
-            ptf.word_wrap = True
-            pp = ptf.paragraphs[0]
-            pp.text = "썸네일 미제공"
-            pp.font.name = FONT_FAMILY
-            pp.font.size = TYPO_FOOTNOTE
-            pp.font.color.rgb = COLOR_TEXT_MUTED
 
-        cap_top = img_top + img_h + 0.08
-        cap_h = max(0.60, (top + height) - cap_top - 0.02)
-        cap_box = slide.shapes.add_textbox(
-            Inches(left),
-            Inches(cap_top),
-            Inches(card_w),
-            Inches(cap_h),
-        )
-        ctf = cap_box.text_frame
-        ctf.word_wrap = True
-        ctf.margin_left = Inches(0.0)
-        ctf.margin_right = Inches(0.02)
-        ctf.margin_top = Inches(0.0)
-        cp1 = ctf.paragraphs[0]
-        cp1.text = smart_truncate(str(card.get("caption") or ""), 38)
-        cp1.font.name = FONT_FAMILY
-        cp1.font.size = Pt(10.5)
-        cp1.font.bold = True
-        cp1.font.color.rgb = COLOR_TEXT_MAIN
-
-        ann = clean_slide_text(str(card.get("annotation_text") or ""))
+        # 캡션 속 줄바꿈은 공백으로 이어 최대 2줄 안에 넣는다
+        ann = " ".join(clean_slide_text(str(card.get("annotation_text") or "")).split())
+        runs = [(smart_truncate(brand, 40) or "-", Pt(12.5), True, COLOR_INK)]
         if ann:
-            cp2 = ctf.add_paragraph()
-            cp2.space_before = Pt(3)
-            cp2.text = smart_truncate(ann, 44)
-            cp2.font.name = FONT_FAMILY
-            cp2.font.size = Pt(10)
-            cp2.font.color.rgb = COLOR_TEXT_SUB
+            runs.append((smart_truncate(ann, cap_chars), Pt(cap_size), False, COLOR_INK_MUTED))
+        _box(text_x, ry + pad, text_w, thumb_h, runs)
+
+        metric = normalize_sns_metric(clean_slide_text(str(card.get("caption") or "")))
+        _box(metric_x, ry, metric_w, row_h, [(metric or "-", Pt(12), True, COLOR_INK)],
+             wrap=False, align=PP_ALIGN.RIGHT)

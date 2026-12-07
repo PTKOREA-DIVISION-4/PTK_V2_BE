@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from app.services.text_cleanup import clean_evidence_quote
+from app.services.text_cleanup import clean_evidence_quote, clean_sns_text
 from app.core.exceptions import NotFoundError
 from app.core.job_manager import KST, JobContext, JobManager
 from app.integrations.anthropic_client import AnthropicClient
@@ -750,7 +750,7 @@ class CollectionOrchestrator:
                 )
 
                 for post in top5:
-                    caption = str(post.get("caption") or "")
+                    caption = clean_sns_text(post.get("caption"))
                     pub_at = post.get("published_at") or utcnow_naive()
                     quote = extract_best_evidence_quote(caption) or caption[:180]
                     spans, _ = compute_highlight_spans(caption, quote)
@@ -874,7 +874,7 @@ class CollectionOrchestrator:
                     brand_label=f"{project.brand_name} 협업",
                     platform=p["platform"],
                     post_url=p.get("post_url") or "https://instagram.com",
-                    caption=p.get("caption") or "",
+                    caption=clean_sns_text(p.get("caption")),
                     published_at=p.get("published_at") or utcnow_naive(),
                     views=p["views"],
                     likes=p["likes"],
