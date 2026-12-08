@@ -66,6 +66,7 @@ passthrough_defaults = [
     ("ANTHROPIC_API_KEY", ""),
     ("SCRAPECREATORS_API_KEY", ""),
     ("APIFY_API_TOKEN", ""),
+    ("KOSIS_API_KEY", ""),
     ("PERPLEXITY_BASE_URL", "https://api.perplexity.ai"),
     ("PERPLEXITY_MODEL", "sonar-pro"),
     ("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
@@ -73,6 +74,7 @@ passthrough_defaults = [
     ("SCRAPECREATORS_BASE_URL", "https://api.scrapecreators.com"),
     ("APIFY_BASE_URL", "https://api.apify.com/v2"),
     ("NAVER_APIGW_BASE_URL", "https://naverapihub.apigw.ntruss.com"),
+    ("KOSIS_BASE_URL", "https://kosis.kr/openapi"),
     ("DEFAULT_NAVER_SHOPPING_CATEGORY_ID", "50000002"),
     ("CACHE_TTL_SECONDS", "86400"),
     ("HTTP_TIMEOUT_SECONDS", "45.0"),
@@ -81,6 +83,7 @@ passthrough_defaults = [
     ("MAX_CONCURRENT_SCRAPECREATORS", "4"),
     ("MAX_CONCURRENT_APIFY", "3"),
     ("MAX_CONCURRENT_ANTHROPIC", "3"),
+    ("MAX_CONCURRENT_KOSIS", "3"),
 ]
 
 lines: list[str] = [
@@ -113,9 +116,15 @@ written_keys = [
 ]
 
 for key, default in passthrough_defaults:
-    val = src.get(key, default)
+    val = src.get(key, existing.get(key, default))
     lines.append(f"{key}={val}")
     written_keys.append(key)
+
+for server_key in ("API_HOST_PORT", "DOCKER_NETWORK_MTU"):
+    val = existing.get(server_key) or src.get(server_key)
+    if val:
+        lines.append(f"{server_key}={val}")
+        written_keys.append(server_key)
 
 out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 os.chmod(out_path, 0o600)
