@@ -20,7 +20,7 @@ from app.services.localization import (
     normalize_percentage_precision,
     trim_to_complete_phrase,
 )
-from app.services.plain_language import apply_plain_language
+from app.services.plain_language import apply_plain_language, strip_middle_dots
 from app.services.press_metrics_service import PressMetricsService
 from app.services.sns_ranking_service import SnsRankingService
 from app.services.text_cleanup import SNS_BLANK_GLYPH_RE, clean_sns_text
@@ -29,10 +29,47 @@ PART_LABELS: dict[str, tuple[str, str]] = {
     SectionCode.OVERVIEW.value: ("PART 0", "핵심 요약"),
     SectionCode.OWN.value: ("PART 1", "자사 분석 (제품·SNS·언론보도)"),
     SectionCode.MARKET.value: ("PART 2", "시장 분석 (규모·수요·플레이어)"),
-    SectionCode.COMPETITOR.value: ("PART 3", "경쟁사 분석 (1:1 심층·PR·마케팅)"),
-    SectionCode.CONSUMER.value: ("PART 4", "소비자 분석 · 트렌드 · 벤치마크"),
-    SectionCode.SUMMARY_CONCLUSION.value: ("PART 5", "종합 요약 · 전략 방향 · 출처"),
+    SectionCode.COMPETITOR.value: ("PART 3", "경쟁사 분석 (1:1 심층·SNS·마케팅 근거)"),
+    SectionCode.CONSUMER.value: ("PART 4", "소비자 분석 (타깃·자사 반응 원인·브랜드 인식)"),
+    SectionCode.TREND_BENCHMARK.value: ("PART 5", "트렌드 동향 분석 (타겟·유사 카테고리 성공 사례)"),
+    SectionCode.SUMMARY_CONCLUSION.value: ("PART 6", "종합 요약 · 전략 방향 · 출처"),
 }
+
+MARKETING_6_AXES: tuple[tuple[str, list[str]], ...] = (
+    ("디지털 캠페인", ["캠페인", "광고", "영상", "브랜드필름", "tv", "모델"]),
+    ("온라인 이벤트", ["이벤트", "프로모션", "할인", "기획전", "증정", "라이브"]),
+    ("소셜 콘텐츠", ["인스타", "유튜브", "릴스", "쇼츠", "sns", "공식 계정"]),
+    ("인플루언서 협업", ["협업", "협찬", "크리에이터", "인플루언서", "유튜버", "앰버서더"]),
+    ("입소문, 커뮤니티", ["후기", "커뮤니티", "블로그", "카페", "입소문", "바이럴"]),
+    ("미디어, 홍보", ["보도", "뉴스", "팝업", "기사", "런칭", "언론"]),
+)
+
+
+def score_to_marketing_grade(score: int) -> str:
+    return {5: "최상", 4: "우수", 3: "보통", 2: "약함", 1: "미미"}.get(max(1, min(5, int(score))), "미미")
+
+
+def _extract_source_images(sources: list[RawSourceItem], *, limit: int = 2) -> list[dict[str, Any]]:
+    """Collect archived DOCUMENT_IMAGE / SNS_THUMBNAIL paths attached to RawSourceItems."""
+    out: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    for s in sources:
+        for m in getattr(s, "media_assets", None) or []:
+            lp = getattr(m, "local_path", None)
+            if not lp or not getattr(m, "is_valid", True) or lp in seen_paths:
+                continue
+            seen_paths.add(lp)
+            out.append(
+                {
+                    "local_path": lp,
+                    "caption": smart_truncate(clean_slide_text(getattr(m, "caption", None) or s.title), 46),
+                    "source_url": s.source_url,
+                    "channel": channel_label(s.channel),
+                }
+            )
+            if len(out) >= limit:
+                return out
+    return out
 
 
 _JARGON_REPLACEMENTS: tuple[tuple[str, str], ...] = (
@@ -177,6 +214,7 @@ def clean_slide_text(text: str | None) -> str:
     cleaned = re.sub(r"\[(\d{1,2})\](?=\s|$|[.,;:\)])", "", cleaned)
     cleaned = cleaned.replace("###", "").replace("##", "").replace("# ", "")
     cleaned = re.sub(r"\.{2,}", "…", cleaned)
+    cleaned = strip_middle_dots(cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned
 
@@ -1330,7 +1368,7 @@ def build_competitor_section_slides(
     slides: list[SlideDraft] = []
     order = start_order
     comp_facts = facts_by_sec.get(SectionCode.COMPETITOR.value, [])
-    brands = [project.brand_name, *[c.brand_name for c in project.competitors[:3]]]
+    brands = [project.brand_name, *[c.brand_name for c in project.competitors[:4]]]
     press_summary = PressMetricsService.summarize_press(sources=sources, brand_names=brands)
 
     slides.append(
@@ -1459,26 +1497,69 @@ def build_competitor_section_slides(
         )
         order += 1
 
-    # 3-4. 경쟁사 공식 SNS TOP 5
-    slides.append(
-        SlideDraft(
-            project_id=project.id,
-            section_code=SectionCode.COMPETITOR.value,
-            slide_order=order,
-            slide_type="COMPETITOR_SNS_TOP5",
-            title="3-4. 경쟁사 분석 — 경쟁사 공식 SNS 인기 게시물 TOP 5",
-            headcopy="경쟁사 공식 채널 고성과 콘텐츠 포맷과 크리에이터 협업 반응 패턴 비교",
-            kpi_cards_json=[],
-            bullets_json=_sns_bullets_for_posts(
-                comp_sns,
-                empty_claim="경쟁 브랜드 관심도 비교는 3-1 검색 점유율에서 확인",
-                platform_label="ScrapeCreators",
-            ),
-            visual_assets_json=_sns_cards_for_posts(comp_sns, asset_by_id),
-            footnote="출처: ScrapeCreators 경쟁사 공식 SNS 기간 내 인기 게시물 TOP 5",
+    # 3-4. 경쟁사 공식 SNS TOP 5 — 경쟁사별로 분리해 한 브랜드만 노출되거나 이름이 섞이지 않게 한다
+    comp_sns_by_brand: dict[str, list[SnsTopPost]] = {}
+    ordered_comp_labels: list[str] = []
+    preferred_order = [c.brand_name for c in project.competitors[:4]]
+    for cp in comp_sns:
+        bl = (cp.brand_label or "").strip() or "경쟁사"
+        comp_sns_by_brand.setdefault(bl, []).append(cp)
+    for pref in preferred_order:
+        if pref in comp_sns_by_brand:
+            ordered_comp_labels.append(pref)
+    for bl in comp_sns_by_brand:
+        if bl not in ordered_comp_labels:
+            ordered_comp_labels.append(bl)
+
+    if ordered_comp_labels:
+        total_comp_sns_slides = len(ordered_comp_labels)
+        for b_idx, b_label in enumerate(ordered_comp_labels, start=1):
+            b_posts = sorted(
+                comp_sns_by_brand[b_label],
+                key=lambda p: (p.rank_order, -float(p.engagement_score or 0)),
+            )[:5]
+            plats = sorted({str(p.platform or "").upper() for p in b_posts if p.platform})
+            plat_str = "/".join(plats) if plats else "SNS"
+            prefix = f"3-4 ({b_idx}/{total_comp_sns_slides})." if total_comp_sns_slides > 1 else "3-4."
+            slides.append(
+                SlideDraft(
+                    project_id=project.id,
+                    section_code=SectionCode.COMPETITOR.value,
+                    slide_order=order,
+                    slide_type="COMPETITOR_SNS_TOP5",
+                    title=f"{prefix} 경쟁사 분석 — {b_label} 공식 {plat_str} 인기 게시물 TOP 5",
+                    headcopy=f"{b_label} 공식 {plat_str} 고성과 콘텐츠 포맷과 소비자 반응 패턴 분석",
+                    kpi_cards_json=[],
+                    bullets_json=_sns_bullets_for_posts(
+                        b_posts,
+                        empty_claim=f"{b_label} 관심도 비교는 3-1 검색 점유율에서 확인",
+                        platform_label=f"{b_label} {plat_str}",
+                    ),
+                    visual_assets_json=_sns_cards_for_posts(b_posts, asset_by_id),
+                    footnote=f"출처: {b_label} 공식 {plat_str} 기간 내 인기 게시물 TOP {len(b_posts)}",
+                )
+            )
+            order += 1
+    else:
+        slides.append(
+            SlideDraft(
+                project_id=project.id,
+                section_code=SectionCode.COMPETITOR.value,
+                slide_order=order,
+                slide_type="COMPETITOR_SNS_TOP5",
+                title="3-4. 경쟁사 분석 — 경쟁사 공식 SNS 인기 게시물 TOP 5",
+                headcopy="경쟁사 공식 채널 고성과 콘텐츠 포맷과 크리에이터 협업 반응 패턴 비교",
+                kpi_cards_json=[],
+                bullets_json=_sns_bullets_for_posts(
+                    [],
+                    empty_claim="경쟁 브랜드 관심도 비교는 3-1 검색 점유율에서 확인",
+                    platform_label="ScrapeCreators",
+                ),
+                visual_assets_json=[],
+                footnote="출처: 경쟁사 공식 SNS 기간 내 인기 게시물 TOP 5",
+            )
         )
-    )
-    order += 1
+        order += 1
 
     # 3-5. 자사 vs 경쟁사 언론 보도량 비교
     brand_bar_items = [b for b in press_summary["brand_items"] if int(b.get("value", 0)) > 0]
@@ -1525,16 +1606,9 @@ def build_competitor_section_slides(
     order += 1
 
     # 3-6. 마케팅 활동 6분류 히트맵
-    axes = [
-        ("디지털 캠페인", ["캠페인", "광고", "영상", "브랜드필름", "tv"]),
-        ("온라인 이벤트", ["이벤트", "프로모션", "할인", "기획전", "증정"]),
-        ("소셜 콘텐츠", ["인스타", "유튜브", "릴스", "쇼츠", "sns"]),
-        ("인플루언서 협업", ["협업", "협찬", "크리에이터", "인플루언서", "유튜버"]),
-        ("바이럴·커뮤니티", ["후기", "커뮤니티", "블로그", "카페", "입소문"]),
-        ("미디어·PR", ["보도", "뉴스", "팝업", "기사", "런칭"]),
-    ]
     heatmap_rows: list[dict[str, Any]] = []
-    for axis_name, kws in axes:
+    brand_axis_evidence: dict[str, list[dict[str, Any]]] = {b: [] for b in brands}
+    for axis_name, kws in MARKETING_6_AXES:
         scores: list[dict[str, Any]] = []
         for b in brands:
             b_srcs = _filter_brand_sources(sources, b)
@@ -1545,19 +1619,40 @@ def build_competitor_section_slides(
             ]
             score = min(5, max(1, 1 + len(matched))) if b_srcs else 1
             cell: dict[str, Any] = {"brand": b, "score": score, "evidence_count": len(matched)}
+            ev_list: list[dict[str, Any]] = []
             if matched:
-                cell["evidence"] = [
+                ev_list = [
                     {
                         "title": smart_truncate(clean_slide_text(m.title or m.evidence_quote), 80),
+                        "quote": smart_truncate(clean_slide_text(m.evidence_quote or m.title), 96),
                         "channel": channel_label(m.channel),
                         "source_url": m.source_url,
+                        "thumbnail_path": next(
+                            (
+                                a.local_path
+                                for a in (getattr(m, "media_assets", None) or [])
+                                if a.is_valid and a.local_path
+                            ),
+                            None,
+                        ),
                     }
                     for m in matched[:3]
                 ]
+                cell["evidence"] = ev_list
             scores.append(cell)
+            top_ev = ev_list[0]["quote"] if ev_list else "-"
+            brand_axis_evidence[b].append(
+                {
+                    "axis": axis_name,
+                    "score": score,
+                    "grade": score_to_marketing_grade(score),
+                    "summary": top_ev,
+                    "evidence": ev_list,
+                }
+            )
         heatmap_rows.append({"axis": axis_name, "scores": scores})
 
-    comp_cols = [project.brand_name] + [c.brand_name for c in project.competitors[:3]]
+    comp_cols = list(brands)
     slides.append(
         SlideDraft(
             project_id=project.id,
@@ -1572,11 +1667,11 @@ def build_competitor_section_slides(
                     {
                         "asset_type": "MARKETING_HEATMAP",
                         "title": "마케팅 활동 6분류 × 브랜드 실행 강도 (1~5점)",
-                        "caption": "브랜드별 마케팅 활동 강도 (1~5점, 칸별 근거는 웹 장표에서 확인)",
+                        "caption": "브랜드별 마케팅 활동 강도 (1~5점, 브랜드별 상세 근거는 다음 장표 확인)",
                         "metadata": {"brands": comp_cols, "rows": heatmap_rows},
                     }
                 ],
-                "1~5점 = 브랜드별 활동 강도, 칸별 근거 원문은 웹 장표에서 확인",
+                "1~5점 = 미미·약함·보통·우수·최상, 브랜드별 세부 근거는 이어지는 3-7 장표에서 확인",
             ),
             bullets_json=_with_bridge_bullet(
                 facts_to_bullets(comp_facts, fallback_claim="6분류 활동 축별 자사 공백 및 경쟁사 강점 영역"),
@@ -1587,7 +1682,80 @@ def build_competitor_section_slides(
     )
     order += 1
 
-    # 3-7. 6분류 대표 실행 상세 (CASE STUDY BOARD)
+    # 3-7. 브랜드별 마케팅 활동 6분류 세부 근거 장표 (자사 + 모든 경쟁사 각 1장)
+    total_brand_mkt = len(comp_cols)
+    for b_idx, b_name in enumerate(comp_cols, start=1):
+        is_own_b = b_idx == 1
+        role_label = "자사" if is_own_b else "경쟁사"
+        axes_info = brand_axis_evidence.get(b_name) or []
+        b_sources = _filter_brand_sources(sources, b_name)
+        b_facts = _filter_brand_facts(facts, b_name)
+        ref_images = _extract_source_images(b_sources, limit=2)
+        rows = [
+            [
+                ax["axis"],
+                f"{ax['score']}점 ({ax['grade']})",
+                ax["summary"] if ax["summary"] else "-",
+            ]
+            for ax in axes_info
+        ]
+        ev_items: list[dict[str, Any]] = []
+        for ax in axes_info:
+            for ev in (ax.get("evidence") or [])[:1]:
+                ev_items.append(
+                    {
+                        "channel": ev.get("channel") or "웹 리서치",
+                        "title": f"[{b_name} · {ax['axis']}] {ev.get('title') or ''}",
+                        "quote": ev.get("quote") or ev.get("title") or "",
+                        "full_content": ev.get("quote") or "",
+                        "source_url": ev.get("source_url"),
+                        "thumbnail_path": ev.get("thumbnail_path"),
+                    }
+                )
+        visual_assets: list[dict[str, Any]] = [
+            {
+                "asset_type": "MARKETING_BRAND_EVIDENCE",
+                "title": f"{b_name} 마케팅 6분류 상세 근거",
+                "caption": f"{b_name}({role_label}) 영역별 평가 등급 및 대표 사례",
+                "metadata": {
+                    "brand": b_name,
+                    "is_own": is_own_b,
+                    "axes": axes_info,
+                    "reference_images": ref_images,
+                },
+            }
+        ]
+        if ev_items:
+            visual_assets.append(
+                {
+                    "asset_type": "EVIDENCE_INDEX",
+                    "title": f"{b_name} 마케팅 근거 인덱스",
+                    "metadata": {"items": ev_items},
+                }
+            )
+        slides.append(
+            SlideDraft(
+                project_id=project.id,
+                section_code=SectionCode.COMPETITOR.value,
+                slide_order=order,
+                slide_type="COMPETITOR_MARKETING_BRAND_DETAIL",
+                title=f"3-7 ({b_idx}/{total_brand_mkt}). 마케팅 활동 6분류 세부 근거 — {b_name} ({role_label})",
+                headcopy=f"{b_name} 디지털 캠페인·이벤트·SNS·인플루언서·입소문·PR 영역별 등급 및 실제 사례 근거",
+                table_json={
+                    "headers": ["마케팅 영역", "등급", "대표 캠페인·실행 사례 및 근거"],
+                    "rows": rows,
+                },
+                visual_assets_json=visual_assets,
+                bullets_json=facts_to_bullets(
+                    b_facts or comp_facts,
+                    fallback_claim=f"{b_name} 주요 마케팅 영역별 실행 강점과 공백 진단",
+                ),
+                footnote=f"출처: {b_name} 마케팅 6분류 리서치·공식 SNS·커뮤니티·언론 보도",
+            )
+        )
+        order += 1
+
+    # 3-8. 6분류 대표 실행 상세 (CASE STUDY BOARD)
     # 실제 수집 이미지가 있는 경쟁사 게시물만 프레임으로 쓰고, 고정 일반론·가짜 컷은 넣지 않는다.
     comp_frames: list[dict[str, Any]] = []
     for cp in comp_sns:
@@ -1609,7 +1777,7 @@ def build_competitor_section_slides(
     comp_voc_pool = [
         s
         for s in sources
-        if any(c.brand_name.lower() in f"{s.title or ''} {s.evidence_quote or ''}".lower() for c in project.competitors[:3])
+        if any(c.brand_name.lower() in f"{s.title or ''} {s.evidence_quote or ''}".lower() for c in project.competitors[:4])
         and (s.evidence_quote or s.title)
     ]
     comp_voc_bubbles = [
@@ -1640,8 +1808,8 @@ def build_competitor_section_slides(
             section_code=SectionCode.COMPETITOR.value,
             slide_order=order,
             slide_type="COMPETITOR_MARKETING_DETAIL",
-            title="3-7. 경쟁사 분석 — 마케팅 6분류별 대표 전술 및 크리에이티브 실행",
-            headcopy="경쟁사별 고효율 캠페인·인플루언서 시딩·이벤트 전술의 구체적 실행 방식 및 벤치마크 포인트",
+            title="3-8. 경쟁사 분석 — 대표 크리에이티브 실행 및 소비자 반응",
+            headcopy="경쟁사 고효율 캠페인·인플루언서 시딩·이벤트 전술의 구체적 실행 방식 및 참고 포인트",
             table_json=None,
             visual_assets_json=[comp_case_asset],
             bullets_json=facts_to_bullets(comp_facts[1:] or comp_facts, fallback_claim="경쟁사 주요 마케팅 실행 사례별 성과 포인트 분석"),
@@ -1678,19 +1846,19 @@ def build_consumer_section_slides(
             project_id=project.id,
             section_code=SectionCode.CONSUMER.value,
             order=order,
-            part_title="PART 4 · 4. 소비자 분석 및 트렌드 (소비자 반응·참고 사례)",
-            subtitle="구매 요인(KBF)·브랜드별 인식·소셜 트렌드 및 유사 산업 벤치마크",
+            part_title="PART 4 · 4. 소비자 분석 (타깃·자사 반응 원인·브랜드 인식)",
+            subtitle="사용 장면별 제약·자사 긍정/부정 반응 원인·실발화 및 브랜드별 인식 비교",
             slide_topics=[
-                "4-1~4-3: 타깃 페르소나, VOC 감성·채널 비중 및 실발화 원문 대조",
-                "4-4~4-5: 자사·경쟁 인식 비교 및 소셜·콘텐츠 소비 트렌드",
-                "4-6: 타 업종 선도 사례 벤치마크 및 자사 적용 방향",
+                "4-1~4-3: 사용 장면별 제약·득실, VOC 감성 분포 및 실발화 원문 대조",
+                "4-4: 자사 긍정·부정 반응 원인(Why) 심층 분석",
+                "4-5: 자사·경쟁 브랜드별 소비자 인식 키워드 비교",
             ],
             kpi_chips=[
                 {"label": "분석 VOC 원문", "value": f"{len(consumer_sources)}건", "delta": f"긍정 {pos_cnt} / 우려 {neg_cnt}", "basis": "블로그·카페·커뮤니티"},
                 {"label": "긍정 발화 비중", "value": f"{(pos_cnt / max(1, len(consumer_sources))) * 100:.1f}%", "delta": f"{len(channel_counts)}개 채널", "basis": "문맥 감성 분류"},
-                {"label": "소비자 검증 팩트", "value": f"{len(consumer_facts)}건", "delta": "벤치마크 포함", "basis": "Perplexity+VOC"},
+                {"label": "소비자 검증 팩트", "value": f"{len(consumer_facts)}건", "delta": "원인 분석 포함", "basis": "Perplexity+VOC"},
             ],
-            footnote=f"PART 4 범위: {project.brand_name} 타겟 소비자 실사용 VOC 및 트렌드 벤치마크",
+            footnote=f"PART 4 범위: {project.brand_name} 타겟 소비자 실사용 VOC 및 자사 반응 원인 분석",
         )
     )
     order += 1
@@ -1772,6 +1940,10 @@ def build_consumer_section_slides(
                     "full_content": clean_slide_text(ps.evidence_quote or ps.content or ps.title)[:360],
                     "source_url": ps.source_url,
                     "published_at": ps.published_at.strftime("%Y-%m-%d") if ps.published_at else None,
+                    "thumbnail_path": next(
+                        (a.local_path for a in (getattr(ps, "media_assets", None) or []) if a.is_valid and a.local_path),
+                        None,
+                    ),
                 }
             )
         if i < len(neg_quotes):
@@ -1785,6 +1957,10 @@ def build_consumer_section_slides(
                     "full_content": clean_slide_text(ns.evidence_quote or ns.content or ns.title)[:360],
                     "source_url": ns.source_url,
                     "published_at": ns.published_at.strftime("%Y-%m-%d") if ns.published_at else None,
+                    "thumbnail_path": next(
+                        (a.local_path for a in (getattr(ns, "media_assets", None) or []) if a.is_valid and a.local_path),
+                        None,
+                    ),
                 }
             )
 
@@ -1818,8 +1994,85 @@ def build_consumer_section_slides(
     )
     order += 1
 
-    # 4-4. 브랜드별 소비자 인식 비교
-    compare_brands = [project.brand_name, *[c.brand_name for c in project.competitors[:3]]]
+    # 4-4. 자사 긍정·부정 반응 원인 심층 분석 (Why)
+    own_cons_srcs = _filter_brand_sources(consumer_sources, project.brand_name) or consumer_sources
+    own_pos_srcs = [s for s in own_cons_srcs if s.sentiment == "POSITIVE"][:3]
+    own_neg_srcs = [s for s in own_cons_srcs if s.sentiment in {"NEGATIVE", "MIXED"}][:3]
+    own_sent_rows: list[list[str]] = []
+    own_sent_evidence: list[dict[str, Any]] = []
+    for s in own_pos_srcs:
+        q = smart_truncate(clean_slide_text(s.evidence_quote or s.title), 74)
+        own_sent_rows.append(["긍정", "만족 요인", q or "-", channel_label(s.channel)])
+        own_sent_evidence.append(
+            {
+                "sentiment": "POSITIVE",
+                "channel": channel_label(s.channel),
+                "title": clean_slide_text(s.title)[:100],
+                "quote": q,
+                "full_content": clean_slide_text(s.evidence_quote or s.content or s.title)[:360],
+                "source_url": s.source_url,
+                "thumbnail_path": next(
+                    (a.local_path for a in (getattr(s, "media_assets", None) or []) if a.is_valid and a.local_path),
+                    None,
+                ),
+            }
+        )
+    for s in own_neg_srcs:
+        q = smart_truncate(clean_slide_text(s.evidence_quote or s.title), 74)
+        own_sent_rows.append(["부정", "불만·이탈 요인", q or "-", channel_label(s.channel)])
+        own_sent_evidence.append(
+            {
+                "sentiment": "NEGATIVE",
+                "channel": channel_label(s.channel),
+                "title": clean_slide_text(s.title)[:100],
+                "quote": q,
+                "full_content": clean_slide_text(s.evidence_quote or s.content or s.title)[:360],
+                "source_url": s.source_url,
+                "thumbnail_path": next(
+                    (a.local_path for a in (getattr(s, "media_assets", None) or []) if a.is_valid and a.local_path),
+                    None,
+                ),
+            }
+        )
+
+    slides.append(
+        SlideDraft(
+            project_id=project.id,
+            section_code=SectionCode.CONSUMER.value,
+            slide_order=order,
+            slide_type="OWN_SENTIMENT_DEEP_DIVE",
+            title=f"4-4. 소비자 분석 — {project.brand_name} 긍정·부정 반응의 구체적 원인 분석",
+            headcopy=f"{project.brand_name} {project.product_name}에 대한 소비자 만족 이유와 불만·이탈 원인 심층 진단",
+            table_json=(
+                {
+                    "headers": ["구분", "핵심 요인", "왜 그렇게 느끼는가 (구체적 이유)", "근거·시사점"],
+                    "rows": own_sent_rows[:6],
+                }
+                if own_sent_rows
+                else None
+            ),
+            visual_assets_json=(
+                [
+                    {
+                        "asset_type": "EVIDENCE_INDEX",
+                        "title": f"{project.brand_name} 반응 원인 근거 인덱스",
+                        "metadata": {"items": own_sent_evidence},
+                    }
+                ]
+                if own_sent_evidence
+                else []
+            ),
+            bullets_json=facts_to_bullets(
+                _filter_brand_facts(consumer_facts, project.brand_name) or consumer_facts,
+                fallback_claim=f"{project.brand_name} 긍정 자산 강화 및 부정·이탈 원인 해소 포인트",
+            ),
+            footnote=f"출처: {project.brand_name} 소비자 반응 심층 리서치 및 블로그·카페·커뮤니티 후기",
+        )
+    )
+    order += 1
+
+    # 4-5. 브랜드별 소비자 인식 비교
+    compare_brands = [project.brand_name, *[c.brand_name for c in project.competitors[:4]]]
     comp_brand_rows = []
     brand_sentiment_rows: list[dict[str, Any]] = []
     for b_idx, b in enumerate(compare_brands):
@@ -1858,7 +2111,7 @@ def build_consumer_section_slides(
             section_code=SectionCode.CONSUMER.value,
             slide_order=order,
             slide_type="CONSUMER_BRAND_COMPARE",
-            title="4-4. 소비자 분석 — 자사·경쟁사 브랜드별 소비자 인식 키워드 비교",
+            title="4-5. 소비자 분석 — 자사·경쟁사 브랜드별 소비자 인식 키워드 비교",
             headcopy=f"{project.brand_name} 대비 경쟁 브랜드 선택 시 소비자가 언급하는 인식 격차와 전환 장벽 진단",
             table_json={
                 "headers": ["브랜드", "핵심 호감·연상 키워드", "우려·이탈 키워드", "자사 시사점"],
@@ -1877,12 +2130,58 @@ def build_consumer_section_slides(
                 else []
             ),
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="브랜드 간 소비자 지각 이미지 및 선택 분기 요인"),
-            footnote="출처: Apify 커뮤니티·블로그 브랜드별 발화 비교 및 Perplexity 인식 리서치",
+            footnote="출처: 커뮤니티·블로그 브랜드별 발화 비교 및 소비자 인식 리서치",
+        )
+    )
+    order += 1
+    return slides, order
+
+
+def build_trend_benchmark_section_slides(
+    *,
+    project: Project,
+    sources: list[RawSourceItem],
+    facts_by_sec: dict[str, list[FactItem]],
+    start_order: int,
+    own_sns: list[SnsTopPost] | None = None,
+    comp_sns: list[SnsTopPost] | None = None,
+) -> tuple[list[SlideDraft], int]:
+    """Build Part 5 (Trend & Benchmark Analysis): divider + social trend + cross-brand benchmark overview & cases."""
+    slides: list[SlideDraft] = []
+    order = start_order
+    trend_facts = (
+        facts_by_sec.get(SectionCode.TREND_BENCHMARK.value, [])
+        or facts_by_sec.get(SectionCode.CONSUMER.value, [])
+    )
+    trend_sources = [
+        s for s in sources
+        if s.section_code == SectionCode.TREND_BENCHMARK.value
+    ]
+    target_label = (getattr(project, "target_audience", None) or "").strip() or f"{project.product_name} 핵심 주요 고객"
+    trend_images = _extract_source_images(trend_sources, limit=3)
+
+    slides.append(
+        make_section_divider(
+            project_id=project.id,
+            section_code=SectionCode.TREND_BENCHMARK.value,
+            order=order,
+            part_title="PART 5 · 5. 트렌드 동향 분석 (타겟·유사 카테고리 성공 사례)",
+            subtitle=f"{target_label} 대상 유사 카테고리 타 브랜드의 캠페인·이벤트·SNS·인플루언서 성공 사례 분석",
+            slide_topics=[
+                "5-1: 해시태그 3갈래 비교 및 타겟 연령대 콘텐츠 포맷 트렌드",
+                "5-2: 유사 카테고리 타 브랜드 영역별 마케팅 성공 사례 맵",
+                "5-3: 타겟 공략·인플루언서 협업 심층 성공 사례 및 자사 적용 방향",
+            ],
+            kpi_chips=[
+                {"label": "분석 타겟", "value": target_label[:22], "delta": project.industry_category, "basis": "트렌드 기준"},
+                {"label": "트렌드 자료", "value": f"{len(trend_sources)}건", "delta": "유사 카테고리 포함", "basis": "리서치·사례"},
+            ],
+            footnote=f"PART 5 범위: {target_label} 및 {project.industry_category} 유사 카테고리 성공 사례 분석",
         )
     )
     order += 1
 
-    # 4-5. 소셜·소비 트렌드 & 해시태그 3갈래 비교
+    # 5-1. 소셜·소비 트렌드 & 해시태그 3갈래 비교
     hashtag_3way = SnsRankingService.analyze_three_way_hashtags(
         own_posts=own_sns or [],
         comp_posts=comp_sns or [],
@@ -1894,10 +2193,10 @@ def build_consumer_section_slides(
     slides.append(
         SlideDraft(
             project_id=project.id,
-            section_code=SectionCode.CONSUMER.value,
+            section_code=SectionCode.TREND_BENCHMARK.value,
             slide_order=order,
             slide_type="CONSUMER_TRENDS_SOCIAL",
-            title="4-5. 소비자 분석 — 해시태그 3갈래 비교 및 콘텐츠 포맷 트렌드",
+            title="5-1. 트렌드 동향 분석 — 해시태그 3갈래 비교 및 콘텐츠 포맷 트렌드",
             headcopy=hashtag_3way["format_gap_diagnosis"],
             table_json=None,
             visual_assets_json=[
@@ -1912,30 +2211,125 @@ def build_consumer_section_slides(
                 }
             ],
             bullets_json=_with_bridge_bullet(
-                facts_to_bullets(consumer_facts, fallback_claim="소셜 미디어 내 소비자 관심 키워드 및 포맷 변화"),
+                facts_to_bullets(trend_facts, fallback_claim="소셜 미디어 내 타겟 관심 키워드 및 콘텐츠 포맷 변화"),
                 "CONSUMER_TRENDS_SOCIAL",
             ),
-            footnote="출처: Perplexity 소셜·소비 트렌드 리서치 및 SNS 해시태그 3분류 집계",
+            footnote="출처: 소셜·소비 트렌드 리서치 및 SNS 해시태그 3분류 집계",
         )
     )
     order += 1
 
-    # 4-6. 유사 산업 선도 벤치마크 → 자사 적용 (구 4-6·4-7 통합)
-    # 사례·메커니즘·적용 방향은 LLM 이 근거와 함께 채운다. 고정 일반론·고정 지표는 두지 않는다.
+    # 5-2. 유사 타겟·유사 카테고리 타 브랜드 마케팅 성공 사례 맵
+    bench_evidence = [
+        {
+            "channel": channel_label(s.channel),
+            "title": clean_slide_text(s.title)[:100],
+            "quote": smart_truncate(clean_slide_text(s.evidence_quote or s.title), 110),
+            "full_content": clean_slide_text(s.evidence_quote or s.content or s.title)[:360],
+            "source_url": s.source_url,
+            "thumbnail_path": next(
+                (a.local_path for a in (getattr(s, "media_assets", None) or []) if a.is_valid and a.local_path),
+                None,
+            ),
+        }
+        for s in trend_sources[:6]
+    ]
+    overview_assets: list[dict[str, Any]] = []
+    if trend_images:
+        overview_assets.append(
+            {
+                "asset_type": "TREND_REFERENCE_GALLERY",
+                "title": "트렌드·성공 사례 참조 이미지",
+                "metadata": {"images": trend_images},
+            }
+        )
+    if bench_evidence:
+        overview_assets.append(
+            {
+                "asset_type": "EVIDENCE_INDEX",
+                "title": "트렌드 성공 사례 근거 인덱스",
+                "metadata": {"items": bench_evidence},
+            }
+        )
     slides.append(
         SlideDraft(
             project_id=project.id,
-            section_code=SectionCode.CONSUMER.value,
+            section_code=SectionCode.TREND_BENCHMARK.value,
             slide_order=order,
             slide_type="CONSUMER_BENCHMARKS",
-            title="4-6. 소비자 분석 — 유사 산업 선도 사례 벤치마크 및 자사 적용 방향",
-            headcopy=f"{project.industry_category} 인접 업종 선도 브랜드의 성공 메커니즘과 {project.brand_name} 적용 방향",
+            title="5-2. 트렌드 동향 분석 — 유사 타겟·카테고리 타 브랜드 성공 사례 비교",
+            headcopy=f"{target_label} 공략에 성공한 유사 카테고리 타 브랜드의 캠페인·이벤트·SNS·인플루언서 사례",
             table_json=None,
-            bullets_json=facts_to_bullets(consumer_facts, fallback_claim="유사 산업 고성과 브랜드의 타겟 접점 확보 사례 요약"),
-            footnote="출처: Perplexity 크로스 인더스트리 마케팅 벤치마크 리서치",
+            visual_assets_json=overview_assets,
+            bullets_json=facts_to_bullets(
+                trend_facts,
+                fallback_claim=f"{target_label} 대상 유사 카테고리 선도 브랜드의 핵심 성공 메커니즘 요약",
+            ),
+            footnote="출처: 유사 카테고리·타겟 연령대 마케팅 성공 사례 리서치",
         )
     )
     order += 1
+
+    # 5-3 (1/4 ~ 4/4). 브랜드별 트렌드 동향 심층 성공 사례 (각 영역별 대표 타 브랜드 1장씩 세세하게 + 참고 이미지)
+    trend_case_areas = [
+        ("디지털 캠페인", "주요 고객 공략 디지털 캠페인 심층 사례"),
+        ("온라인 이벤트", "참여·전환형 온라인 이벤트·프로모션 심층 사례"),
+        ("소셜 콘텐츠", "입소문·숏폼 소셜 콘텐츠 심층 사례"),
+        ("인플루언서 협업", "주요 고객 연령대 인플루언서·팝업 협업 심층 사례"),
+    ]
+    total_cases = len(trend_case_areas)
+    for c_idx, (area_name, area_desc) in enumerate(trend_case_areas, start=1):
+        img_slice = trend_images[(c_idx - 1) : (c_idx + 1)] if trend_images else []
+        case_assets: list[dict[str, Any]] = [
+            {
+                "asset_type": "TREND_CASE_DETAIL",
+                "title": f"{area_name} 심층 사례",
+                "caption": f"{target_label} 대상 {area_name} 대표 성공 사례 분석",
+                "metadata": {
+                    "brand_name": f"{area_name} 대표 사례",
+                    "area": area_name,
+                    "campaign_name": area_desc,
+                    "target_channel": target_label,
+                    "source_url": None,
+                    "source_title": None,
+                    "reference_images": img_slice,
+                },
+            }
+        ]
+        if bench_evidence:
+            case_assets.append(
+                {
+                    "asset_type": "EVIDENCE_INDEX",
+                    "title": f"{area_name} 사례 근거 인덱스",
+                    "metadata": {"items": bench_evidence[:4]},
+                }
+            )
+        slides.append(
+            SlideDraft(
+                project_id=project.id,
+                section_code=SectionCode.TREND_BENCHMARK.value,
+                slide_order=order,
+                slide_type="TREND_BENCHMARK_CASE_DETAIL",
+                title=f"5-3 ({c_idx}/{total_cases}). 트렌드 동향 심층 사례 — {area_name}",
+                headcopy=f"{target_label} 반응을 끌어낸 {area_name} 타 브랜드 실행 구조와 {project.brand_name} 적용 방향",
+                table_json={
+                    "headers": ["심층 분석 항목", "세부 실행 내용 및 근거"],
+                    "rows": [
+                        ["캠페인 실행 개요", f"{target_label} 대상 유사 카테고리 {area_name} 대표 실행 사례"],
+                        ["핵심 실행 전략", "주요 고객 맥락에 맞춘 메시지, 채널, 크리에이터 조합 실행 구조"],
+                        ["확인된 성과 및 반응", "출처로 확인된 조회, 참여, 매출, 화제성 지표 요약"],
+                        [f"{project.brand_name} 적용 전략", f"{project.brand_name} {project.product_name} 캠페인 이식 포인트"],
+                    ],
+                },
+                visual_assets_json=case_assets,
+                bullets_json=facts_to_bullets(
+                    trend_facts[c_idx - 1 : c_idx + 1] or trend_facts,
+                    fallback_claim=f"{area_name} 타 브랜드 성공 요인의 {project.brand_name} 적용 전략",
+                ),
+                footnote="출처: 유사 카테고리 타 브랜드 캠페인·인플루언서 협업 리서치",
+            )
+        )
+        order += 1
     return slides, order
 
 
@@ -1973,35 +2367,35 @@ def build_section5_slides(
     result: list[SlideDraft] = []
     order = start_order
 
-    # PART 5 Divider
+    # PART 6 Divider
     result.append(
         make_section_divider(
             project_id=project.id,
             section_code=SectionCode.SUMMARY_CONCLUSION.value,
             order=order,
-            part_title="PART 5 · 5. 종합 요약 및 전략 제언 (요약·부록)",
-            subtitle="1~4장 핵심 사실 종합 요약·AS-IS→TO-BE 전략 과제 및 출처 목록",
+            part_title="PART 6 · 6. 종합 요약 및 전략 제언 (요약·부록)",
+            subtitle="1~5장 핵심 사실 종합 요약·AS-IS→TO-BE 전략 과제 및 출처 목록",
             slide_topics=[
-                "5-1~5-2(또는 5-4): 3C+C 핵심 현황 요약",
+                "6-1~6-2(또는 6-4): 자사·시장·경쟁·소비자·트렌드 핵심 현황 요약",
                 "AS-IS → TO-BE 전략 방향 및 액션 플랜 도출",
                 "데이터 공백 명시 및 검증된 고유 출처 URL 부록",
             ],
             kpi_chips=[
                 {"label": "요약 구성", "value": "요약 4장" if split_mode == SummarySplitMode.SPLIT_4 else "요약 2장", "delta": "영역별 압축", "basis": "가독성 우선"},
-                {"label": "검증 팩트 풀", "value": f"{len(facts)}건", "delta": "추적 가능", "basis": "1~4장 기반"},
+                {"label": "검증 팩트 풀", "value": f"{len(facts)}건", "delta": "추적 가능", "basis": "1~5장 기반"},
                 {"label": "전체 원천 자료", "value": f"{len(sources)}건", "delta": "부록 URL 연결", "basis": "수집 원문 풀"},
             ],
-            footnote=f"PART 5 범위: {project.brand_name} 종합 전략 도출 및 출처 무결성 인덱스",
+            footnote=f"PART 6 범위: {project.brand_name} 종합 전략 도출 및 출처 무결성 인덱스",
         )
     )
     order += 1
 
     if split_mode == SummarySplitMode.SPLIT_4:
         summary_specs = [
-            ("5-1. 현황 요약 (1/4) — 자사 브랜드·제품 핵심 진단", SectionCode.OWN.value, f"{project.brand_name} {project.product_name} 자사 자산 요약"),
-            ("5-2. 현황 요약 (2/4) — 시장·유통·규제 환경 요약", SectionCode.MARKET.value, f"{project.industry_category} 시장 변화 요약"),
-            ("5-3. 현황 요약 (3/4) — 경쟁 구도 및 활동 6분류 요약", SectionCode.COMPETITOR.value, "경쟁사 SoS·마케팅 비교 요약"),
-            ("5-4. 현황 요약 (4/4) — 소비자 인식 및 VOC 핵심 요약", SectionCode.CONSUMER.value, "실사용자 KBF 및 불만 요약"),
+            ("6-1. 현황 요약 (1/4) — 자사 브랜드·제품 핵심 진단", SectionCode.OWN.value, f"{project.brand_name} {project.product_name} 자사 자산 요약"),
+            ("6-2. 현황 요약 (2/4) — 시장·유통·규제 환경 요약", SectionCode.MARKET.value, f"{project.industry_category} 시장 변화 요약"),
+            ("6-3. 현황 요약 (3/4) — 경쟁 구도 및 활동 6분류 요약", SectionCode.COMPETITOR.value, "경쟁사 SoS·마케팅 비교 요약"),
+            ("6-4. 현황 요약 (4/4) — 소비자 인식 및 트렌드 핵심 요약", SectionCode.CONSUMER.value, "실사용자 KBF·불만 및 트렌드 요약"),
         ]
         for title, sec_code, fallback in summary_specs:
             sec_slides = by_sec.get(sec_code, [])
@@ -2021,7 +2415,7 @@ def build_section5_slides(
                         headcopy=non_div[0].headcopy if non_div else fallback,
                         table_json={"headers": ["세부 분석 영역", "핵심 요약 포인트"], "rows": summary_rows},
                         bullets_json=sec_bullets(sec_code, fallback),
-                        footnote="출처: 1~4장 검증 슬라이드 및 원문 팩트 기반 요약",
+                        footnote="출처: 1~5장 검증 슬라이드 및 원문 팩트 기반 요약",
                     )
                 )
             )
@@ -2039,7 +2433,7 @@ def build_section5_slides(
                         section_code=SectionCode.SUMMARY_CONCLUSION.value,
                         slide_order=order,
                         slide_type="SUMMARY_PART",
-                        title="5-1. 현황 요약 (1/2) — 자사 자산 및 시장 기회 요약",
+                        title="6-1. 현황 요약 (1/2) — 자사 자산 및 시장 기회 요약",
                         headcopy=f"{project.brand_name} '{project.product_name}'의 브랜드 자산과 시장 수요·규제 변화 핵심 정리",
                         table_json={
                             "headers": ["영역", "핵심 진단 내용"],
@@ -2059,7 +2453,7 @@ def build_section5_slides(
                         section_code=SectionCode.SUMMARY_CONCLUSION.value,
                         slide_order=order + 1,
                         slide_type="SUMMARY_PART",
-                        title="5-2. 현황 요약 (2/2) — 경쟁 구도 및 소비자 VOC 핵심 요약",
+                        title="6-2. 현황 요약 (2/2) — 경쟁 구도·소비자·트렌드 핵심 요약",
                         headcopy="경쟁사 검색 점유율(SoS)·마케팅 공백과 실소비자 구매·이탈 요인 종합",
                         table_json={
                             "headers": ["영역", "핵심 진단 내용"],
@@ -2078,6 +2472,7 @@ def build_section5_slides(
         order += 2
 
     linked_ids = [f.id for f in facts[:6]]
+    conclusion_num = "6-5" if split_mode == SummarySplitMode.SPLIT_4 else "6-3"
     result.append(
         sanitize_slide_draft(
             SlideDraft(
@@ -2085,11 +2480,11 @@ def build_section5_slides(
                 section_code=SectionCode.SUMMARY_CONCLUSION.value,
                 slide_order=order,
                 slide_type="CONCLUSION_ASIS_TOBE",
-                title="5-3. 전략적 시사점 및 과제 방향 (AS-IS → TO-BE)",
+                title=f"{conclusion_num}. 전략적 시사점 및 과제 방향 (AS-IS → TO-BE)",
                 headcopy=f"{project.brand_name} '{project.product_name}'의 현재 진단(AS-IS)과 제안서 핵심 과제(TO-BE)",
                 bullets_json=[
                     {
-                        "claim": f"1~4장 검증 팩트 {len(facts)}건을 토대로 도출한 AS-IS → TO-BE 실행 방향",
+                        "claim": f"1~5장 검증 팩트 {len(facts)}건을 토대로 도출한 AS-IS → TO-BE 실행 방향",
                         "evidence_quote": facts[0].evidence_quote[:110] if facts else None,
                         "source_name": "팩트북 종합 결론",
                         "source_url": facts[0].source_url if facts else None,
@@ -2112,7 +2507,7 @@ def build_section5_slides(
                     ],
                     "linked_fact_ids": linked_ids,
                 },
-                footnote="출처: 1~4장 검증 팩트 기반 AS-IS → TO-BE 전략 브릿지",
+                footnote="출처: 1~5장 검증 팩트 기반 AS-IS → TO-BE 전략 브릿지",
             )
         )
     )

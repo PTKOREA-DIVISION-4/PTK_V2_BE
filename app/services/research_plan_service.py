@@ -221,10 +221,19 @@ class ResearchPlanService:
                 "data_sources": ["apify", "anthropic"],
             },
             {
+                "section_code": SectionCode.TREND_BENCHMARK.value,
+                "item_key": "trend_benchmark_cases",
+                "title": "5. 트렌드 동향 분석 — 타겟 연령대·유사 카테고리 타 브랜드 성공 사례",
+                "description": (
+                    "타겟 연령대·유사 카테고리 타 브랜드의 디지털 캠페인·온라인 이벤트·소셜 콘텐츠·인플루언서 협업 성공 사례 조사"
+                ),
+                "data_sources": ["perplexity", "anthropic"],
+            },
+            {
                 "section_code": SectionCode.SUMMARY_CONCLUSION.value,
                 "item_key": "summary_split_and_asis_tobe",
-                "title": "5. 현황 요약(2장/4장 분할) 및 결론·과제 방향(AS-IS → TO-BE)",
-                "description": "검증된 1~4장 팩트를 2장 또는 4장으로 분할 요약하고 AS-IS → 핵심 과제 → TO-BE 전략 방향 도출",
+                "title": "6. 현황 요약(2장/4장 분할) 및 결론·과제 방향(AS-IS → TO-BE)",
+                "description": "검증된 1~5장 팩트를 2장 또는 4장으로 분할 요약하고 AS-IS → 핵심 과제 → TO-BE 전략 방향 도출",
                 "data_sources": ["anthropic"],
             },
         ]

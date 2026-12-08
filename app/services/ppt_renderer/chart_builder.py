@@ -380,7 +380,7 @@ def build_consumer_sentiment_chart(
     ax.barh(y_pos, pos_pcts, height=bar_h, color="#111111", label="긍정")
     ax.barh(y_pos, neu_pcts, left=pos_pcts, height=bar_h, color="#8C8C8C", label="중립")
     left_neg = [p + n for p, n in zip(pos_pcts, neu_pcts)]
-    ax.barh(y_pos, neg_pcts, left=left_neg, height=bar_h, color="#DC2626", label="부정·우려")
+    ax.barh(y_pos, neg_pcts, left=left_neg, height=bar_h, color="#DC2626", label="부정 및 우려")
 
     for i in range(len(rows)):
         if pos_pcts[i] >= 10.0:
@@ -568,7 +568,7 @@ def build_press_brand_topic_chart(
     *,
     rows: list[dict[str, Any]],
     topics: list[str],
-    title: str = "브랜드별 언론 보도량 · 주제 구성",
+    title: str = "브랜드별 언론 보도량 및 주제 구성",
     output_path: Path,
 ) -> Path | None:
     """Horizontal stacked bar: one bar per brand, segments = press topics (counts)."""
@@ -786,8 +786,8 @@ def build_positioning_map_chart(
 
     ax.set_xlim(0, max_x)
     ax.set_ylim(min_y, max_y)
-    ax.text(max_x * 0.97, max_y - 2.0, "고점유·성장 우위", ha="right", va="top", fontsize=7.5, color="#111111", fontweight="bold")
-    ax.text(max_x * 0.03, min_y + 2.0, "저점유·정체 구간", ha="left", va="bottom", fontsize=7.5, color="#8C8C8C")
+    ax.text(max_x * 0.97, max_y - 2.0, "고점유, 성장 우위", ha="right", va="top", fontsize=7.5, color="#111111", fontweight="bold")
+    ax.text(max_x * 0.03, min_y + 2.0, "저점유, 정체 구간", ha="left", va="bottom", fontsize=7.5, color="#8C8C8C")
     ax.set_title(title[:46], fontsize=9.8, fontweight="bold", color="#111111", pad=22, loc="left")
     ax.set_xlabel("검색 점유율 (%)", fontsize=8.2, color="#4A4A4A")
     ax.set_ylabel("전기 대비 증감률 (%)", fontsize=8.2, color="#4A4A4A")

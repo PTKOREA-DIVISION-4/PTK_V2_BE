@@ -2,7 +2,13 @@ from types import SimpleNamespace
 
 from pptx import Presentation
 
-from app.services.plain_language import find_jargon, plain_slide_fields, to_plain_korean
+from app.services.plain_language import (
+    find_jargon,
+    find_middle_dots,
+    plain_slide_fields,
+    strip_middle_dots,
+    to_plain_korean,
+)
 
 
 def _has_batchim(ch: str) -> bool:
@@ -70,8 +76,18 @@ def test_quotes_and_raw_posts_are_not_rewritten() -> None:
     assert slide.title == "VOC 분석"  # 입력 객체는 바꾸지 않음 (DB 원본 보존)
 
 
+def test_middle_dots_are_replaced_naturally() -> None:
+    assert strip_middle_dots("캠페인·이벤트·SNS·인플루언서") == "캠페인, 이벤트, SNS, 인플루언서"
+    assert strip_middle_dots("5점 · 최상") == "5점 (최상)"
+    assert strip_middle_dots("PART 5 · 5. 트렌드 동향 분석") == "PART 5 — 5. 트렌드 동향 분석"
+    assert strip_middle_dots("https://example.com/a·b") == "https://example.com/a·b"
+    assert find_middle_dots("긍정·부정") == ["·"]
+    assert find_middle_dots("긍정, 부정") == []
+
+
 def test_whole_rendered_deck_has_no_replaceable_jargon(rendered_sanitized_deck) -> None:
     leftovers = []
+    middle_dot_hits = []
     for i, s in enumerate(Presentation(str(rendered_sanitized_deck)).slides, 1):
         for sh in s.shapes:
             texts = [sh.text_frame.text] if getattr(sh, "has_text_frame", False) else []
@@ -79,5 +95,8 @@ def test_whole_rendered_deck_has_no_replaceable_jargon(rendered_sanitized_deck) 
                 texts += [c.text for r in sh.table.rows for c in r.cells]
             for t in texts:
                 leftovers += [(i, term, t[:40]) for term in find_jargon(t)]
+                if find_middle_dots(t):
+                    middle_dot_hits.append((i, t[:60]))
                 assert "news_press" not in t, (i, t)  # 내부 채널 키가 그대로 보이면 안 됨
     assert leftovers == []
+    assert middle_dot_hits == []

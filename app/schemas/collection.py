@@ -61,6 +61,7 @@ class SourceItemSummary(BaseModel):
     sentiment: str
     review_status: ReviewStatus
     has_media: bool = False
+    thumbnail_path: str | None = None
 
 
 class SourceItemDetail(SourceItemSummary):

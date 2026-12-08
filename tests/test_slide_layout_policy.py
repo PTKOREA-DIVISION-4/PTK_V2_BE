@@ -413,9 +413,9 @@ def test_product_rows_use_spec_points_and_no_fixed_rows(tmp_path: Path) -> None:
     texts = [sh.text_frame.text for sh in Presentation(str(out)).slides[-1].shapes if getattr(sh, "has_text_frame", False)]
     joined = "\n".join(texts)
     assert "• 질소 주입 폼" in joined and "• 248g 경량" in joined and "• 6mm 드롭" in joined
-    assert "2026-09 · 15.9만원" in joined
-    assert "출시 시기·가격대" in joined  # 두 번째 제품은 '-' 라 라벨이 한 번만 나와야 함
-    assert joined.count("출시 시기·가격대") == 1
+    assert "2026-09, 15.9만원" in joined
+    assert "출시 시기, 가격대" in joined  # 두 번째 제품은 '-' 라 라벨이 한 번만 나와야 함
+    assert joined.count("출시 시기, 가격대") == 1
 
 
 def test_own_channel_cards_show_views_against_followers(tmp_path: Path) -> None:

@@ -39,7 +39,7 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["Step 3. Slide Review 
     "/slides/generate",
     response_model=list[SlideDraftResponse],
     responses={404: {"model": ErrorEnvelope}},
-    summary="채택된 자료 기반 0~5장 표준 목차 슬라이드 초안 생성",
+    summary="채택된 자료 기반 0~6장 표준 목차 슬라이드 초안 생성",
 )
 async def generate_slides(
     project_id: str,

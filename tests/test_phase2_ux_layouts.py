@@ -240,4 +240,4 @@ def test_phase2_pptx_layouts_and_zero_sub_9pt_runs(tmp_path: Path) -> None:
     assert "#알파브랜드" in joined
     assert "#언박싱" in joined
     assert "22.5%" in joined
-    assert "보습력·순함" in joined
+    assert "보습력, 순함" in joined

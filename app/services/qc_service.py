@@ -10,10 +10,15 @@ from app.repositories.slide_draft_repo import SlideDraftRepository
 from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.common import QcSeverity, SectionCode, SummarySplitMode
 from app.schemas.qc import QcCheckItem, QcReportResponse
+from app.services.brand_name_guard import (
+    canonical_brand_list,
+    detect_sns_brand_mismatches,
+    find_brand_typos,
+)
 
 
 class QcService:
-    """4-Gate Pre-flight Quality Control blocking incomplete, empty, or ungrounded PPTX exports."""
+    """5-Gate Pre-flight Quality Control blocking incomplete, empty, ungrounded, or brand-mismatched PPTX exports."""
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -42,8 +47,8 @@ class QcService:
                 QcCheckItem(
                     gate_code="REQUIRED_SECTIONS",
                     severity=QcSeverity.BLOCKER,
-                    message="생성된 슬라이드 초안이 없습니다. 최소 0~5장 표준 섹션이 모두 존재해야 합니다.",
-                    user_action_hint="자료 검수 완료 후 '0~5장 장표 초안 생성'을 먼저 실행해 주세요.",
+                    message="생성된 슬라이드 초안이 없습니다. 최소 0~6장 표준 섹션이 모두 존재해야 합니다.",
+                    user_action_hint="자료 검수 완료 후 '0~6장 장표 초안 생성'을 먼저 실행해 주세요.",
                 )
             )
         elif missing_sections:
@@ -62,7 +67,7 @@ class QcService:
                 QcCheckItem(
                     gate_code="REQUIRED_SECTIONS",
                     severity=QcSeverity.PASS,
-                    message="0. 분석 개요 ~ 5. 현황 요약 및 결론 전체 표준 섹션이 모두 구성되었습니다.",
+                    message="0. 분석 개요 ~ 6. 현황 요약 및 결론 전체 표준 섹션이 모두 구성되었습니다.",
                 )
             )
             if len(slides) >= 6 and not any(s.slide_type == "INDEX" for s in slides):
@@ -200,6 +205,50 @@ class QcService:
                         message=f"Summary {len(summary_parts)}장 분할 구성 및 참조 이미지 무결성이 확인되었습니다.",
                     )
                 )
+
+        # Gate 5: Brand Name Spelling & SNS Content Consistency
+        canonical_brands = canonical_brand_list(project)
+        typo_hits: list[tuple[str, str, str]] = []
+        for s in slides:
+            for field_text in (s.title, s.headcopy):
+                for wrong, right in find_brand_typos(field_text, canonical_brands):
+                    typo_hits.append((s.id, wrong, right))
+        sns_mismatches = detect_sns_brand_mismatches(slides, canonical_brands)
+
+        if sns_mismatches:
+            bad_slide, wrong_b, rendered_b = sns_mismatches[0]
+            checks.append(
+                QcCheckItem(
+                    gate_code="BRAND_CONSISTENCY",
+                    severity=QcSeverity.BLOCKER,
+                    message=(
+                        f"장표 브랜드 불일치: '{bad_slide.title}' 리드 문장은 {', '.join(wrong_b)}를 언급하지만 "
+                        f"실제 게시물은 {', '.join(rendered_b)}입니다."
+                    ),
+                    target_section=SectionCode(bad_slide.section_code),
+                    target_slide_id=bad_slide.id,
+                    user_action_hint="해당 슬라이드의 리드 문장을 실제 노출 브랜드에 맞게 수정하거나 다시 생성해 주세요.",
+                )
+            )
+        elif typo_hits:
+            sid, wrong, right = typo_hits[0]
+            checks.append(
+                QcCheckItem(
+                    gate_code="BRAND_CONSISTENCY",
+                    severity=QcSeverity.WARNING,
+                    message=f"브랜드명 오타 의심 {len(typo_hits)}건 감지 (예: '{wrong}' → '{right}').",
+                    target_slide_id=sid,
+                    user_action_hint="장표 제목·리드 문장의 브랜드 표기를 확인해 주세요.",
+                )
+            )
+        else:
+            checks.append(
+                QcCheckItem(
+                    gate_code="BRAND_CONSISTENCY",
+                    severity=QcSeverity.PASS,
+                    message="모든 장표의 브랜드명 표기와 SNS 리드·본문 브랜드 정합성이 확인되었습니다.",
+                )
+            )
 
         severities = [c.severity for c in checks]
         if QcSeverity.BLOCKER in severities:

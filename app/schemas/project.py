@@ -132,6 +132,23 @@ class ProjectCreateRequest(BaseModel):
         description="네이버 쇼핑 인사이트 카테고리 ID (예: 50000002 화장품/미용)",
         examples=["50000002"],
     )
+    target_audience: str | None = Field(
+        default=None,
+        max_length=160,
+        description="핵심 타겟 연령대·고객층 (예: 2030 여성, 2539 직장인)",
+        examples=["2030 여성"],
+    )
+    benchmark_brands: list[str] = Field(
+        default_factory=list,
+        max_length=6,
+        description="트렌드 동향 분석 참고 브랜드(미입력 시 타겟·유사 카테고리 기준 자동 선정)",
+        examples=[["참고브랜드A", "참고브랜드B"]],
+    )
+    brief_note: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="기획자 사전 요청사항(Global Brief)",
+    )
     competitors: list[CompetitorTargetInput] = Field(
         default_factory=list,
         max_length=4,
@@ -156,6 +173,9 @@ class ProjectUpdateRequest(BaseModel):
     period_start: date | None = None
     period_end: date | None = None
     naver_shopping_category_id: str | None = None
+    target_audience: str | None = Field(default=None, max_length=160)
+    benchmark_brands: list[str] | None = Field(default=None, max_length=6)
+    brief_note: str | None = Field(default=None, max_length=2000)
     competitors: list[CompetitorTargetInput] | None = Field(default=None, max_length=4)
     sns_accounts: list[SnsAccountInput] | None = None
     keyword_groups: list[KeywordGroupInput] | None = None
@@ -173,6 +193,9 @@ class ProjectResponse(BaseModel):
     current_stage: ProjectStage
     summary_split_mode: SummarySplitMode
     naver_shopping_category_id: str | None = None
+    target_audience: str | None = None
+    benchmark_brands: list[str] = Field(default_factory=list)
+    brief_note: str | None = None
     competitors: list[CompetitorTargetResponse] = Field(default_factory=list)
     sns_accounts: list[SnsAccountResponse] = Field(default_factory=list)
     keyword_groups: list[KeywordGroupResponse] = Field(default_factory=list)

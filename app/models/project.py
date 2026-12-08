@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Date, ForeignKey, Integer, JSON, String
+from sqlalchemy import Date, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -38,6 +38,9 @@ class Project(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     naver_shopping_category_id: Mapped[str | None] = mapped_column(
         String(32), nullable=True
     )
+    target_audience: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    benchmark_brands: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=list)
+    brief_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     competitors: Mapped[list["CompetitorTarget"]] = relationship(
         back_populates="project",

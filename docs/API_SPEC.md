@@ -279,3 +279,20 @@
   - 컨테이너 안에서 각 제공사 기본 주소로 인증 없이 접속해 본다(최대 10초). HTTP 응답이 오면(401·404 포함) `ok: true`.
   - `results[]`: `key`, `label`, `url`, `ok`, `status_code`, `latency_ms`, `error`(예: `연결 시간 초과(10초)`)
   - `history[]`: 최근 점검 최대 60회 (`checked_at`, `latency_ms`{key: ms, 실패면 `null`}). 서버 메모리에만 있어 재배포하면 비워진다.
+
+
+---
+
+## 3. 최근 스키마 확장 (목차 · 브리프 · 근거 문서 이미지 · QC)
+
+- **표준 목차(`SectionCode`) 순서**: `0_OVERVIEW` → `1_OWN` → `2_MARKET` → `3_COMPETITOR` → `4_CONSUMER` → `5_TREND_BENCHMARK` (5. 트렌드 동향 분석) → `5_SUMMARY_CONCLUSION` (6. 현황 요약·결론)
+- **프로젝트 브리프 필드 확장** (`POST /projects`, `PATCH /projects/{id}`, `ProjectResponse`):
+  - `target_audience?: string` — 핵심 타겟 연령대·고객층
+  - `benchmark_brands?: string[]` — 트렌드 동향 분석 참고 브랜드 목록 (최대 6개, 미입력 시 자동 선정)
+  - `brief_note?: string` — 기획자 사전 요청사항
+- **근거 문서 이미지 노출** (`GET /sources`, `GET /sources/{source_id}`):
+  - `SourceItemSummary.thumbnail_path?: string` — 크롤링·로컬 아카이빙된 대표 이미지 경로(`/media/{project_id}/{filename}` 변환용)
+  - `SourceItemDetail.media_assets: MediaAssetResponse[]` — `DOCUMENT_IMAGE` / `SNS_THUMBNAIL` 목록
+- **신규 슬라이드 타입 & QC Gate**:
+  - `COMPETITOR_MARKETING_BRAND_DETAIL` (브랜드별 마케팅 6분류 세부 근거), `OWN_SENTIMENT_DEEP_DIVE` (자사 긍정·부정 반응 원인 심층), `TREND_BENCHMARK_CASES` (유사 타겟·카테고리 성공 사례 심층)
+  - QC Gate `BRAND_CONSISTENCY`: 브랜드명 오타 및 SNS 리드–본문 브랜드 불일치 검증

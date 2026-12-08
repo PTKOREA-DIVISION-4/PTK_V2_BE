@@ -25,6 +25,11 @@ def build_perplexity_queries(project: Project) -> list[ResearchQuerySpec]:
     comp_str = ", ".join(comp_list) or "주요 직접 경쟁 브랜드"
     comp_brands_str = ", ".join(comp_brands) or "주요 경쟁 브랜드"
 
+    target_audience = (getattr(project, "target_audience", None) or "").strip()
+    benchmark_brands = [b.strip() for b in (getattr(project, "benchmark_brands", None) or []) if b and b.strip()]
+    audience_desc = f"핵심 타겟({target_audience})" if target_audience else f"{product} 핵심 타겟 연령대"
+    bench_hint = f"({', '.join(benchmark_brands)} 포함)" if benchmark_brands else ""
+
     queries: list[ResearchQuerySpec] = [
         ResearchQuerySpec(
             section_code=SectionCode.MARKET.value,
@@ -56,10 +61,12 @@ def build_perplexity_queries(project: Project) -> list[ResearchQuerySpec]:
         ),
         ResearchQuerySpec(
             section_code=SectionCode.OWN.value,
-            title=f"{brand} {product} 최근 언론 보도 동향·대표 캠페인·팝업/협업 성과",
+            title=f"{brand} {product} 최근 언론 보도 동향 및 마케팅 활동 6분류 심층 조사",
             prompt=(
-                f"{period} 기간 중심으로 '{brand}'의 '{product}' 관련 주요 언론 보도 이슈(신제품 출시·팝업·체험·협업·IR/실적), "
-                "대표 캠페인/팝업 사례와 진행 방식·성과, 크리에이터 시딩 및 브랜드 커뮤니케이션 포지셔닝을 출처 URL과 함께 정리해줘."
+                f"{period} 기간 중심으로 자사 브랜드 '{brand}'('{product}' 포함)의 마케팅 활동 6분류를 심층 조사해줘. "
+                "1) 디지털 캠페인·모델 기용·브랜드 필름 2) 온라인 이벤트·프로모션·라이브커머스 3) 공식 소셜 콘텐츠(인스타·유튜브·릴스) "
+                "4) 인플루언서·크리에이터·브랜드 협업 5) 바이럴·커뮤니티 입소문·체험 팝업 6) 언론·미디어 PR 및 매출·판매 성과. "
+                "각 항목별 실제 사례명, 진행 내용, 확인 가능한 성과와 출처 URL을 정리하고 확인되지 않는 항목은 '-'로 표시해줘."
             ),
         ),
         ResearchQuerySpec(
@@ -90,6 +97,21 @@ def build_perplexity_queries(project: Project) -> list[ResearchQuerySpec]:
             )
         )
 
+    # 자사 단독 긍정·부정 반응의 구체적 원인(Why) 심층 조사
+    queries.append(
+        ResearchQuerySpec(
+            section_code=SectionCode.CONSUMER.value,
+            title=f"[자사 반응 원인 심층] {brand} {product} 긍정·부정 반응의 구체적 이유와 구매·이탈 트리거",
+            prompt=(
+                f"한국 소비자가 자사 브랜드 '{brand}' '{product}'에 대해 긍정적으로 평가하는 이유와 부정적·아쉬움으로 평가하는 이유를 "
+                "단순 키워드 나열이 아니라 구체적 원인(Why) 중심으로 심층 조사해줘. "
+                "1) 긍정 평가 원인 4~5가지(제품력·소재/내구성·디자인·AS·브랜드 신뢰·사용 경험 등 — 왜 만족하는지 구체적 맥락과 실제 후기 인용) "
+                "2) 부정·이탈 원인 4~5가지(가격·무게/규격·AS 불만·할인 피로감·대체재 이동 등 — 왜 불만/이탈하는지 구체적 맥락과 실제 후기 인용). "
+                "출처 URL이 확인된 내용만 적고 확인되지 않는 항목은 '-'로 표시해줘."
+            ),
+        )
+    )
+
     # 브랜드마다 소비자 반응(좋다는 점·불만)을 따로 조사 — 브랜드별 소비자 인식 비교 장표의 빈칸을 줄인다
     for b_name, b_product in [(brand, product), *[(c.brand_name, c.product_name or product) for c in competitors]]:
         queries.append(
@@ -117,7 +139,7 @@ def build_perplexity_queries(project: Project) -> list[ResearchQuerySpec]:
                 ),
             ),
             ResearchQuerySpec(
-                section_code=SectionCode.CONSUMER.value,
+                section_code=SectionCode.TREND_BENCHMARK.value,
                 title=f"{industry}({product}) 해시태그 3갈래 비교·소셜 트렌드 및 고성과 콘텐츠 포맷",
                 prompt=(
                     f"{period} 기준 한국 '{industry}'·'{product}' 시장의 해시태그를 3갈래(자사 브랜드 태그 vs 경쟁사 태그 vs 소비자 행동·상황 태그)로 구분해 비교하고, "
@@ -126,12 +148,15 @@ def build_perplexity_queries(project: Project) -> list[ResearchQuerySpec]:
                 ),
             ),
             ResearchQuerySpec(
-                section_code=SectionCode.CONSUMER.value,
-                title=f"{industry}·유사 라이프스타일 브랜드 검증 마케팅 벤치마크 6분류 사례",
+                section_code=SectionCode.TREND_BENCHMARK.value,
+                title=f"{industry} 유사 카테고리·핵심 타겟 연령대 선도 브랜드 마케팅 성공 사례 벤치마크 (캠페인·이벤트·SNS·인플루언서)",
                 prompt=(
-                    f"한국 '{industry}' 및 인접 라이프스타일/패션/아웃도어/여행 소비재 분야에서 실제로 공개·보도된 브랜드 마케팅 성공 사례 4~6건을 조사해줘. "
-                    "가상의 브랜드가 아닌 실제 브랜드명, 활동 분류(디지털 캠페인, 온라인 이벤트/라이브, 소셜 콘텐츠, 크리에이터 협업, 바이럴/체험 팝업, 언론 PR), "
-                    "검증 가능한 정량/정성 성과, 그리고 자사('{brand}') 적용 시사점을 출처 URL과 함께 정리해줘."
+                    f"한국 '{industry}' 및 동일·인접 라이프스타일/패션/소비재 카테고리에서 "
+                    f"{audience_desc}을 대상으로 실제 성과를 낸 타 브랜드{bench_hint}의 "
+                    "마케팅 성공 사례 4~6건을 영역별로 조사해줘. "
+                    "1) 디지털 캠페인 성공 사례 2) 온라인 이벤트·프로모션 성공 사례 3) 소셜 콘텐츠 성공 사례 4) 인플루언서·크리에이터 협업 사업 성공 사례. "
+                    "각 사례마다 실제 브랜드명, 타겟 공략 포인트, 구체적 실행 내용(인플루언서·콘텐츠 포맷), 확인 가능한 정량/정성 성과, "
+                    f"그리고 자사('{brand}') 적용 시사점을 출처 URL과 함께 정리해줘. 가상의 사례나 미확인 수치는 추측하지 말고 '-'로 표기해줘."
                 ),
             ),
         ]
