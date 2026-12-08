@@ -826,16 +826,30 @@ class CollectionOrchestrator:
 
                 for post in top5:
                     caption = clean_sns_text(post.get("caption"))
+                    transcript_excerpt = ""
+                    if acc.platform.upper() == "YOUTUBE" and post.get("post_url") and len(caption) < 180:
+                        transcript_excerpt = await client.fetch_youtube_transcript(
+                            video_url=str(post["post_url"]),
+                            force_refresh=force_refresh,
+                        )
+                    summary_info = SnsRankingService.summarize_post_fallback(
+                        post,
+                        followers=int(res.get("followers", 0) or 0),
+                        transcript=transcript_excerpt,
+                    )
                     pub_at = post.get("published_at") or utcnow_naive()
-                    quote = extract_best_evidence_quote(caption) or caption[:180]
-                    spans, _ = compute_highlight_spans(caption, quote)
+                    content_body = caption or "(본문 없음)"
+                    if transcript_excerpt:
+                        content_body = f"{content_body}\n[영상 자막 발췌] {transcript_excerpt[:450]}"
+                    quote = extract_best_evidence_quote(content_body) or content_body[:180]
+                    spans, _ = compute_highlight_spans(content_body, quote)
                     raw_item = RawSourceItem(
                         project_id=project.id,
                         section_code=sec,
                         provider="SCRAPECREATORS",
                         channel=acc.platform.lower(),
                         title=f"[{acc.brand_label} TOP {post['rank_order']}] {caption[:60]}",
-                        content=caption or "(본문 없음)",
+                        content=content_body,
                         source_url=sanitize_source_url(post.get("post_url")),
                         author=acc.handle,
                         published_at=pub_at,
@@ -850,6 +864,8 @@ class CollectionOrchestrator:
                             "thumbnail_url": post.get("thumbnail_url"),
                             "followers": res.get("followers", 0),
                             "is_creator_collab": post["is_creator_collab"],
+                            **({"transcript_excerpt": transcript_excerpt} if transcript_excerpt else {}),
+                            "why_trending": summary_info["why_trending"],
                         },
                     )
                     raw_sources.append(raw_item)
@@ -868,7 +884,7 @@ class CollectionOrchestrator:
                             engagement_score=post["engagement_score"],
                             rank_order=post["rank_order"],
                             is_creator_collab=post["is_creator_collab"],
-                            key_takeaway=f"조회 {post['views']:,} / 좋아요 {post['likes']:,} / 댓글 {post['comments']:,}",
+                            key_takeaway=f"{summary_info['content_summary']} | {summary_info['why_trending']}"[:480],
                         )
                     )
 
@@ -1002,9 +1018,23 @@ class CollectionOrchestrator:
                 )
                 for post in top5:
                     caption = clean_sns_text(post.get("caption"))
+                    transcript_excerpt = ""
+                    if acc["platform"].upper() == "YOUTUBE" and post.get("post_url") and len(caption) < 180:
+                        transcript_excerpt = await client.fetch_youtube_transcript(
+                            video_url=str(post["post_url"]),
+                            force_refresh=force_refresh,
+                        )
+                    summary_info = SnsRankingService.summarize_post_fallback(
+                        post,
+                        followers=int(res.get("followers", 0) or 0),
+                        transcript=transcript_excerpt,
+                    )
                     pub_at = post.get("published_at") or utcnow_naive()
-                    quote = extract_best_evidence_quote(caption) or caption[:180]
-                    spans, _ = compute_highlight_spans(caption, quote)
+                    content_body = caption or "(본문 없음)"
+                    if transcript_excerpt:
+                        content_body = f"{content_body}\n[영상 자막 발췌] {transcript_excerpt[:450]}"
+                    quote = extract_best_evidence_quote(content_body) or content_body[:180]
+                    spans, _ = compute_highlight_spans(content_body, quote)
                     extra_raw.append(
                         RawSourceItem(
                             project_id=project.id,
@@ -1012,7 +1042,7 @@ class CollectionOrchestrator:
                             provider="SCRAPECREATORS",
                             channel=acc["platform"].lower(),
                             title=f"[{acc['brand_label']} TOP {post['rank_order']}] {caption[:60]}",
-                            content=caption or "(본문 없음)",
+                            content=content_body,
                             source_url=sanitize_source_url(post.get("post_url")),
                             author=acc["handle"],
                             published_at=pub_at,
@@ -1028,6 +1058,8 @@ class CollectionOrchestrator:
                                 "followers": res.get("followers", 0),
                                 "is_creator_collab": post["is_creator_collab"],
                                 "auto_discovered": True,
+                                **({"transcript_excerpt": transcript_excerpt} if transcript_excerpt else {}),
+                                "why_trending": summary_info["why_trending"],
                             },
                         )
                     )
@@ -1046,7 +1078,7 @@ class CollectionOrchestrator:
                             engagement_score=post["engagement_score"],
                             rank_order=post["rank_order"],
                             is_creator_collab=post["is_creator_collab"],
-                            key_takeaway=f"조회 {post['views']:,} / 좋아요 {post['likes']:,} / 댓글 {post['comments']:,}",
+                            key_takeaway=f"{summary_info['content_summary']} | {summary_info['why_trending']}"[:480],
                         )
                     )
             if extra_posts:

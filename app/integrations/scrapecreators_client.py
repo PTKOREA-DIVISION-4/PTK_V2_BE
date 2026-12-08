@@ -158,6 +158,33 @@ class ScrapeCreatorsClient(BaseApiClient):
             if isinstance(item, dict)
         ]
 
+    async def fetch_youtube_transcript(
+        self,
+        *,
+        video_url: str,
+        force_refresh: bool = False,
+    ) -> str:
+        """Best-effort YouTube transcript fetch so video summaries reflect spoken content, not just title/thumbnail."""
+        if not video_url or "youtu" not in video_url.lower():
+            return ""
+        try:
+            raw = await self.request_json(
+                "GET",
+                "/v1/youtube/video/transcript",
+                headers=self._headers(),
+                params={"url": video_url},
+                force_refresh=force_refresh,
+            )
+        except Exception:
+            return ""
+        if not isinstance(raw, dict):
+            return ""
+        text = raw.get("transcript_only_text") or raw.get("text") or ""
+        if not text and isinstance(raw.get("transcript"), list):
+            parts = [str(seg.get("text") or "").strip() for seg in raw["transcript"] if isinstance(seg, dict)]
+            text = " ".join(p for p in parts if p)
+        return re.sub(r"\s+", " ", str(text or "")).strip()[:800]
+
     def _normalize_payload(
         self, platform: str, profile: dict[str, Any], posts_raw: dict[str, Any]
     ) -> dict[str, Any]:
@@ -305,6 +332,7 @@ class ScrapeCreatorsClient(BaseApiClient):
             or node.get("is_ad")
             or (isinstance(coauthors, list) and len(coauthors) > 0)
         )
+        hashtags = re.findall(r"#([0-9A-Za-z가-힣_]{2,24})", str(caption))
 
         return {
             "platform": platform,
@@ -316,4 +344,5 @@ class ScrapeCreatorsClient(BaseApiClient):
             "comments": int(comments or 0),
             "thumbnail_url": str(thumb),
             "is_creator_collab": is_collab,
+            "hashtags": hashtags[:8],
         }

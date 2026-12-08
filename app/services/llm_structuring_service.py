@@ -35,6 +35,7 @@ from app.services.localization import channel_label, refine_channel
 from app.services.press_relevance_service import filter_relevant_press
 from app.services.product_showcase_service import ProductShowcaseService
 from app.services.slide_pagination import paginate_and_reindex, paginate_deck
+from app.services.deck_linebreak_polisher import polish_deck_linebreaks
 from app.services.deck_synthesizer import (
     SYNTHESIS_BATCH_SPECS,
     DeckSynthesizer,
@@ -48,6 +49,7 @@ SLIDE_GENERATION_SUBTASKS: list[tuple[str, str]] = [
     ("init_blueprint", "표지·목차 및 전체 장표 골격 생성"),
     *SYNTHESIS_BATCH_SPECS,
     ("gap_fill", "빈칸 집중 재검색 (2차 검색)"),
+    ("polish_layout", "문체(명사 종결), 줄바꿈 최종 정리"),
 ]
 
 
@@ -131,6 +133,9 @@ class LlmStructuringService:
                 split_mode=split_mode,
             )
 
+        if self.claude.is_configured() and relevant_sources:
+            slides = await self.synthesizer.polish_nominal_endings_with_llm(slides)
+        slides = polish_deck_linebreaks([sanitize_slide_draft(s) for s in slides])
         await self.slide_repo.replace_all_slides(project_id, paginate_and_reindex(slides))
         project.current_stage = ProjectStage.REVIEW.value
         await self.session.commit()
@@ -329,6 +334,24 @@ class LlmStructuringService:
                 )
 
         await self._run_gap_fill(ctx, project, deck_for_fill, _save_snapshot, db_write_lock)
+
+        await ctx.update_subtask(
+            "polish_layout",
+            status="RUNNING",
+            progress_pct=30,
+            log_message="순수 명사 종결 및 줄바꿈 균형 최종 정리 중",
+        )
+        if self.claude.is_configured():
+            await self.synthesizer.polish_nominal_endings_with_llm(deck_for_fill)
+        deck_for_fill = polish_deck_linebreaks([sanitize_slide_draft(s) for s in deck_for_fill])
+        await _save_snapshot(deck_for_fill)
+        await ctx.update_subtask(
+            "polish_layout",
+            status="COMPLETED",
+            progress_pct=100,
+            collected_count=len(deck_for_fill),
+            log_message="문체(명사 종결) 및 줄바꿈 정리 완료",
+        )
 
         async with db_write_lock:
             async with ctx.session_factory() as s:

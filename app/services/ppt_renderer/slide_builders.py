@@ -830,7 +830,7 @@ class SlideBuilder:
         p = tf.paragraphs[0]
         p.text = cleaned
         p.font.name = FONT_FAMILY
-        p.font.size = TYPO_ACTION_TITLE if len(cleaned) <= 44 else TYPO_ACTION_TITLE_LONG
+        p.font.size = TYPO_ACTION_TITLE if (len(cleaned) <= 44 and "\n" not in cleaned) else TYPO_ACTION_TITLE_LONG
         p.font.bold = True
         p.font.color.rgb = COLOR_INK
         _apply_style_to_paragraph(p, style, apply_runs=False)
@@ -854,10 +854,10 @@ class SlideBuilder:
         card_w = (12.23 - 0.24 * (len(items) - 1)) / len(items)
         usable_pt = (card_w - 0.24) * 72
         lines = max(
-            max(1, -(-int(text_pt_width(cls._kpi_sub_text(k), 10)) // max(1, int(usable_pt))))
+            max(1, -(-int(text_pt_width(cls._kpi_sub_text(k), 11)) // max(1, int(usable_pt))))
             for k in items
         )
-        return 0.86 + 0.17 * (min(lines, 3) - 1)
+        return 0.94 + 0.19 * (min(lines, 3) - 1)
 
     def _draw_kpi_strip(
         self, slide: Slide, kpis: list[dict[str, Any]], *, top: float, height: float
@@ -899,7 +899,7 @@ class SlideBuilder:
                 p3.space_before = Pt(2)
                 p3.text = sub
                 p3.font.name = FONT_FAMILY
-                p3.font.size = Pt(10)
+                p3.font.size = Pt(11)
                 delta_str = str(kpi.get("delta") or "").strip()
                 if delta_str.startswith("+"):
                     p3.font.color.rgb = COLOR_INK
@@ -1163,20 +1163,24 @@ class SlideBuilder:
 
         n_rows = len(rows) + 1
         n_cols = len(headers)
-        effective_h = min(height, max(1.9, n_rows * 0.68))
+        row_budget = height / max(1, n_rows)
+        effective_h = min(height, max(2.2, n_rows * min(1.05, max(0.68, row_budget * 0.92))))
         shape = slide.shapes.add_table(n_rows, n_cols, Inches(left), Inches(top), Inches(width), Inches(effective_h))
         tbl = shape.table
         col_widths = self._compute_proportional_col_widths(headers, rows, width)
         for c_idx, col_w in enumerate(col_widths):
             tbl.columns[c_idx].width = Inches(col_w)
 
-        hdr_sz = Pt(12) if len(rows) <= 4 and n_cols <= 4 else TYPO_TABLE_HEADER
-        if len(rows) <= 4 and n_cols <= 4:
-            cell_sz = Pt(12.5)
-        elif len(rows) <= 6 and n_cols <= 4:
+        hdr_sz = Pt(13.5) if (len(rows) <= 4 and n_cols <= 4 and height >= 3.2) else (Pt(13) if n_cols <= 4 else TYPO_TABLE_HEADER)
+        if len(rows) <= 4 and n_cols <= 3 and height >= 3.6:
+            cell_sz = Pt(14)
+        elif len(rows) <= 5 and n_cols <= 4:
+            cell_sz = Pt(13)
+        elif len(rows) <= 7 and n_cols <= 4:
             cell_sz = TYPO_TABLE_CELL
         else:
-            cell_sz = Pt(10)
+            cell_sz = Pt(11)
+        pad_v = Inches(0.10 if (effective_h / max(1, n_rows)) >= 0.85 else 0.07)
         max_cell_chars = 78 if n_cols <= 3 else (52 if n_cols == 4 else 40)
 
         for c_idx, h in enumerate(headers):
@@ -1184,8 +1188,8 @@ class SlideBuilder:
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
             cell.margin_left = Inches(0.10)
             cell.margin_right = Inches(0.10)
-            cell.margin_top = Inches(0.07)
-            cell.margin_bottom = Inches(0.07)
+            cell.margin_top = pad_v
+            cell.margin_bottom = pad_v
             cell.fill.solid()
             cell.fill.fore_color.rgb = COLOR_INK if allow_hyperlinks else COLOR_SURFACE
             p = cell.text_frame.paragraphs[0]
@@ -1203,8 +1207,8 @@ class SlideBuilder:
                 cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                 cell.margin_left = Inches(0.10)
                 cell.margin_right = Inches(0.10)
-                cell.margin_top = Inches(0.07)
-                cell.margin_bottom = Inches(0.07)
+                cell.margin_top = pad_v
+                cell.margin_bottom = pad_v
                 cell.fill.solid()
                 cell.fill.fore_color.rgb = COLOR_WHITE if r_idx % 2 == 1 else COLOR_SURFACE
                 p = cell.text_frame.paragraphs[0]
@@ -1276,10 +1280,14 @@ class SlideBuilder:
         if not items:
             return
         is_full_width = width >= 8.0
-        claim_sz = Pt(13.5) if is_full_width else TYPO_BODY
-        quote_sz = Pt(10.5) if is_full_width else Pt(10)
         list_top = top + 0.08
         row_h = max(0.75, (height - 0.10) / len(items))
+        if is_full_width:
+            claim_sz = Pt(16) if row_h >= 1.25 else Pt(14.5)
+            quote_sz = Pt(12) if row_h >= 1.25 else Pt(11)
+        else:
+            claim_sz = Pt(14) if row_h >= 1.15 else TYPO_BODY
+            quote_sz = Pt(10.5)
         for idx, b in enumerate(items):
             ry = list_top + idx * row_h
             claim_txt = smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 120)
@@ -1323,15 +1331,22 @@ class SlideBuilder:
 
     @staticmethod
     def _top_band_height(bullets: list[dict[str, Any]]) -> float:
-        """SNS TOP 5 위 발견 띠 높이: 가장 긴 문장의 줄 수만큼 (13pt 기준)."""
+        """SNS TOP 5 위 발견 띠 높이: 가장 긴 문장의 줄 수만큼 (13.5pt 기준)."""
         items = bullets[:3]
         col_w = (12.23 - 0.34 * max(0, len(items) - 1)) / max(1, len(items))
         usable = col_w * 72.0 * 0.86
         lines = max(
-            [math.ceil(text_pt_width(smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 84), 13.0) / usable) for b in items]
+            [
+                sum(
+                    max(1, math.ceil(text_pt_width(seg, 13.5) / usable))
+                    for seg in (smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 84).split("\n"))
+                    if seg.strip()
+                )
+                for b in items
+            ]
             or [1]
         )
-        return lines * 13.0 * 1.3 / 72.0 + 0.22
+        return lines * 13.5 * 1.3 / 72.0 + 0.24
 
     def _draw_top_insight_band(
         self, slide: Slide, bullets: list[dict[str, Any]], *, top: float, height: float
@@ -1343,7 +1358,7 @@ class SlideBuilder:
         col_gap = 0.34
         col_w = (12.23 - col_gap * max(0, len(items) - 1)) / len(items)
         texts = [smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 84) for b in items]
-        size = min(fit_font_pt([(t, 1.0, 0.0)], col_w, height - 0.16, max_pt=13.0) for t in texts)
+        size = min(fit_font_pt([(t, 1.0, 0.0)], col_w, height - 0.16, max_pt=13.5) for t in texts)
         for idx, txt in enumerate(texts):
             cx = 0.55 + idx * (col_w + col_gap)
             _text_block(slide, cx, top + 0.04, col_w, height - 0.12, [(txt, size, True, COLOR_INK)])
@@ -1351,7 +1366,7 @@ class SlideBuilder:
 
     @staticmethod
     def _bottom_strip_height(bullets: list[dict[str, Any]]) -> float:
-        """하단 핵심 발견 띠 높이: 가장 긴 결론이 차지하는 줄 수만큼 (0.62~1.32in)."""
+        """하단 핵심 발견 띠 높이: 가장 긴 결론이 차지하는 줄 수만큼 (0.72~1.52in)."""
         items = bullets[:3]
         if not items:
             return 0.0
@@ -1360,10 +1375,15 @@ class SlideBuilder:
         size = TYPO_INSIGHT.pt
         usable = col_w * 72.0 * 0.86
         lines = max(
-            math.ceil(text_pt_width(smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 78), size) / usable)
+            sum(
+                max(1, math.ceil(text_pt_width(seg.strip(), size) / usable))
+                for seg in (smart_truncate(polish_korean_ppt_style(str(b.get("claim") or "")), 78).split("\n"))
+                if seg.strip()
+            )
+            or 1
             for b in items
         )
-        return max(0.62, min(1.32, lines * size * 1.3 / 72.0 + 0.28))
+        return max(0.72, min(1.52, lines * size * 1.28 / 72.0 + 0.30))
 
     def _draw_bottom_insight_strip(
         self,
@@ -1520,8 +1540,8 @@ class SlideBuilder:
             cleaned = clean_slide_text(raw_text)
             m = re.match(r"^\[([^\]]{1,24})\]\s*(.+)$", cleaned)
             if m:
-                return m.group(1).strip(), polish_korean_ppt_style(m.group(2).strip())
-            return default_src, polish_korean_ppt_style(cleaned)
+                return m.group(1).strip(), polish_korean_ppt_style(m.group(2).strip(), convert_endings=False)
+            return default_src, polish_korean_ppt_style(cleaned, convert_endings=False)
 
         if is_two_col_contrast:
             for row in rows:
@@ -2587,10 +2607,10 @@ class SlideBuilder:
             mp = mtf.paragraphs[0]
             mp.text = smart_truncate("  |  ".join(meta_parts), 86)
             mp.font.name = FONT_FAMILY
-            mp.font.size = Pt(11.5)
+            mp.font.size = Pt(12.5)
             mp.font.bold = True
             mp.font.color.rgb = COLOR_INK_MUTED
-            cur_y += 0.36
+            cur_y += 0.38
 
         rows = [
             r for r in ((draft.table_json or {}).get("rows") or [])
@@ -2598,9 +2618,11 @@ class SlideBuilder:
         ][:4]
         avail_h = max(1.8, (top + height) - cur_y)
         row_h = avail_h / max(1, len(rows))
-        label_w = 1.95 if has_imgs else 2.35
+        label_w = 2.05 if has_imgs else 2.45
         body_x = left_x + label_w + 0.16
         body_w = max(2.5, left_w - label_w - 0.16)
+        label_sz = Pt(13.5 if row_h >= 0.95 else 12.5)
+        body_sz = Pt(13.0 if row_h >= 0.95 else 12.0)
 
         for idx, row in enumerate(rows):
             ry = cur_y + idx * row_h
@@ -2615,7 +2637,7 @@ class SlideBuilder:
             lp_para = ltf.paragraphs[0]
             lp_para.text = clean_slide_text(str(row[0]))[:24]
             lp_para.font.name = FONT_FAMILY
-            lp_para.font.size = Pt(12)
+            lp_para.font.size = label_sz
             lp_para.font.bold = True
             lp_para.font.color.rgb = COLOR_EMPHASIS if is_apply else COLOR_INK
 
@@ -2628,7 +2650,7 @@ class SlideBuilder:
             bp = btf.paragraphs[0]
             bp.text = smart_truncate(clean_slide_text(str(row[1])), 185) or "-"
             bp.font.name = FONT_FAMILY
-            bp.font.size = Pt(11.5)
+            bp.font.size = body_sz
             bp.font.bold = is_apply
             bp.font.color.rgb = COLOR_INK
 

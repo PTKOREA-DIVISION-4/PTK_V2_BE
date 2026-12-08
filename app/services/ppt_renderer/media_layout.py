@@ -149,8 +149,13 @@ def render_sns_top5_grid(
             if align is not None:
                 para.alignment = align
 
-    cap_size = 11.0
-    cap_chars = max(20, int(2 * text_w * 72.0 * 0.86 / cap_size))  # 설명은 최대 2줄
+    brand_size = min(14.0, max(12.5, row_h * 11.5))
+    cap_size = min(12.5, max(11.0, row_h * 10.2))
+    metric_size = min(13.0, max(11.5, row_h * 10.5))
+    rank_size = min(20.0, max(16.0, row_h * 15.0))
+    why_size = max(10.5, cap_size - 0.5)
+    cap_chars = max(24, int(1.6 * text_w * 72.0 * 0.86 / cap_size))
+    why_chars = max(20, int(1.2 * text_w * 72.0 * 0.86 / why_size))
 
     for idx, card in enumerate(cards):
         ry = top + idx * row_h
@@ -166,7 +171,7 @@ def render_sns_top5_grid(
         if meta.get("is_collab") and "협업" not in brand:
             brand = f"{brand}\u2003협업"
 
-        _box(rank_x, ry, rank_w, row_h, [(str(idx + 1), Pt(18), True, COLOR_EMPHASIS if idx == 0 else COLOR_INK)])
+        _box(rank_x, ry, rank_w, row_h, [(str(idx + 1), Pt(rank_size), True, COLOR_EMPHASIS if idx == 0 else COLOR_INK)])
 
         placed = False
         lp = card.get("local_path")
@@ -182,13 +187,23 @@ def render_sns_top5_grid(
             placeholder.line.color.rgb = COLOR_LINE
             placeholder.line.width = Pt(0.75)
 
-        # 캡션 속 줄바꿈은 공백으로 이어 최대 2줄 안에 넣는다
-        ann = " ".join(clean_slide_text(str(card.get("annotation_text") or "")).split())
-        runs = [(smart_truncate(brand, 40) or "-", Pt(12.5), True, COLOR_INK)]
+        raw_ann = str(card.get("annotation_text") or "")
+        summary = clean_slide_text(str(meta.get("content_summary") or ""))
+        why_txt = clean_slide_text(str(meta.get("why_trending") or ""))
+        if not summary and "흥행 요인:" in raw_ann:
+            parts = raw_ann.split("흥행 요인:", 1)
+            summary = clean_slide_text(parts[0])
+            if not why_txt and len(parts) > 1:
+                why_txt = clean_slide_text(parts[1])
+        ann = summary or " ".join(clean_slide_text(raw_ann).split())
+
+        runs: list[tuple[str, Any, bool, Any]] = [(smart_truncate(brand, 40) or "-", Pt(brand_size), True, COLOR_INK)]
         if ann:
             runs.append((smart_truncate(ann, cap_chars), Pt(cap_size), False, COLOR_INK_MUTED))
-        _box(text_x, ry + pad, text_w, thumb_h, runs)
+        if why_txt:
+            runs.append((f"흥행 요인: {smart_truncate(why_txt, why_chars)}", Pt(why_size), True, COLOR_EMPHASIS))
+        _box(text_x, ry + pad * 0.7, text_w, row_h - pad * 1.4, runs)
 
         metric = normalize_sns_metric(clean_slide_text(str(card.get("caption") or "")))
-        _box(metric_x, ry, metric_w, row_h, [(metric or "-", Pt(12), True, COLOR_INK)],
+        _box(metric_x, ry, metric_w, row_h, [(metric or "-", Pt(metric_size), True, COLOR_INK)],
              wrap=False, align=PP_ALIGN.RIGHT)

@@ -327,17 +327,17 @@ class SnsRankingService:
         else:
             owned_alignment_pct = 0.0
 
-        top_beh_label = ", ".join(item["tag"] for item in behavior_list[:3]) or "실사용·장면형"
+        top_beh_label = ", ".join(item["tag"] for item in behavior_list[:3]) or "실사용, 장면형"
         if not own_captions:
-            gap_diag = f"소비자 행동·장면 트렌드는 {top_beh_label} 중심"
+            gap_diag = f"소비자 행동, 장면 트렌드는 {top_beh_label} 중심"
         elif owned_alignment_pct < 35.0:
             gap_diag = (
-                f"행동·장면 트렌드({top_beh_label}) 대비 자사 콘텐츠 반영률 {owned_alignment_pct:.1f}%로 낮아 "
+                f"행동, 장면 트렌드({top_beh_label}) 대비 자사 콘텐츠 반영률 {owned_alignment_pct:.1f}% 저조, "
                 "실사용 숏폼 포맷 전환 시급"
             )
         else:
             gap_diag = (
-                f"행동·장면 트렌드({top_beh_label})와 자사 콘텐츠 포맷 일치율 {owned_alignment_pct:.1f}% 수준 유지"
+                f"행동, 장면 트렌드({top_beh_label})와 자사 콘텐츠 포맷 일치율 {owned_alignment_pct:.1f}% 수준 유지"
             )
 
         return {
@@ -346,4 +346,74 @@ class SnsRankingService:
             "behavior_trend_tags": behavior_list,
             "owned_format_alignment_pct": owned_alignment_pct,
             "format_gap_diagnosis": gap_diag,
+        }
+
+    @staticmethod
+    def summarize_post_fallback(
+        post: Any,
+        *,
+        followers: int | None = None,
+        transcript: str | None = None,
+    ) -> dict[str, str]:
+        """캡션, 자막, 정량 지표만으로 영상/게시물의 내용 요약과 흥행 요인을 명사 종결로 생성한다."""
+        raw_caption = str(_post_field(post, "caption", "") or "")
+        cleaned = re.sub(r"https?://\S+", " ", raw_caption)
+        cleaned = re.sub(r"#[0-9A-Za-z가-힣_]+", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        transcript_clean = re.sub(r"\s+", " ", str(transcript or "")).strip()
+
+        summary_src = cleaned or transcript_clean
+        if summary_src:
+            # 첫 문장 또는 44자 이내 핵심구 추출
+            first_part = re.split(r"[.!?\n]| — ", summary_src)[0].strip()
+            content_summary = first_part if len(first_part) <= 44 else first_part[:42].rstrip() + "…"
+        else:
+            brand = str(_post_field(post, "brand_label", "") or "")
+            plat = str(_post_field(post, "platform", "SNS") or "SNS")
+            content_summary = f"{brand} {plat} 공식 게시물 (세부 본문 미기재)"
+
+        views = int(_post_field(post, "views", 0) or 0)
+        likes = int(_post_field(post, "likes", 0) or 0)
+        comments = int(_post_field(post, "comments", 0) or 0)
+        is_collab = bool(_post_field(post, "is_creator_collab", False))
+        lower_cap = raw_caption.lower()
+        has_ad = any(m in lower_cap for m in ("#광고", "#협찬", "#유료광고", "#ad", "paid_partnership"))
+        matched_formats = [tok for tok in BEHAVIOR_FORMAT_TOKENS if tok in lower_cap][:2]
+
+        er_pct = round(((likes + comments) / views) * 100.0, 2) if views > 0 else 0.0
+        v_ratio = (views / followers) if (views > 0 and followers and followers > 0) else None
+
+        reason_parts: list[str] = []
+        if is_collab or has_ad:
+            reason_parts.append("크리에이터 협업, 광고 집행")
+        if views >= 50_000 and er_pct < 0.1:
+            reason_parts.append(f"대규모 노출 대비 낮은 반응률({er_pct:.2f}%), 광고 부스팅 중심")
+        elif views > 0 and er_pct >= 1.5:
+            reason_parts.append(f"높은 참여 반응률({er_pct:.2f}%) 기반 자연 확산")
+        elif v_ratio is not None and v_ratio >= 5.0:
+            reason_parts.append(f"팔로워 대비 {v_ratio:.1f}배 조회 도달")
+        elif likes > 0 and views == 0:
+            reason_parts.append(f"좋아요 {likes:,}건 중심 팬덤 공감 반응")
+
+        if matched_formats:
+            fmt_txt = ", ".join(matched_formats)
+            if reason_parts:
+                reason_parts.append(f"{fmt_txt} 포맷 호응")
+            else:
+                reason_parts.append(f"{fmt_txt} 소재 및 비주얼 집중")
+
+        if not reason_parts:
+            if comments >= 20:
+                reason_parts.append(f"댓글 {comments:,}건 기반 자발적 관심 집중")
+            elif views > 0:
+                reason_parts.append(f"반응률 {er_pct:.2f}% 수준 채널 노출 성과")
+            else:
+                reason_parts.append("공식 채널 브랜드 메시지 노출 성과")
+
+        why_trending = ", ".join(reason_parts[:2])
+        if len(why_trending) > 52:
+            why_trending = why_trending[:50].rstrip(", ") + "…"
+        return {
+            "content_summary": content_summary,
+            "why_trending": why_trending,
         }
