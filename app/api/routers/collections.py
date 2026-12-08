@@ -259,7 +259,7 @@ async def get_sns_top5(
             ),
             key_takeaway=p.key_takeaway,
         )
-        if p.is_creator_collab:
+        if p.owner_type == "OWN" and (p.is_creator_collab or p.brand_label == f"{project.brand_name} 협업"):
             collab.append(dto)
         elif p.owner_type == "OWN":
             own.append(dto)

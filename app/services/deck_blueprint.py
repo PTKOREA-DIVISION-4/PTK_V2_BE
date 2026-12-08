@@ -64,7 +64,9 @@ def build_deterministic_deck(
         p for p in sns_posts if p.owner_type == "COMPETITOR" and p.brand_label != collab_label
     ]
     collab_sns = [
-        p for p in sns_posts if p.is_creator_collab or p.brand_label == collab_label
+        p
+        for p in sns_posts
+        if p.owner_type == "OWN" and (p.is_creator_collab or p.brand_label == collab_label)
     ][:6]
     profile_sources = [
         s for s in sources if (s.metadata_json or {}).get("is_account_profile")

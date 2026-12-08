@@ -324,6 +324,28 @@ def apply_brand_name_guard(deck: list[SlideDraft], project: Project) -> list[str
                                 if fr.get(fk):
                                     fr[fk] = _fix_str(fr[fk], brands, changes)
 
+    # Ensure OWN SNS/collab slides never leak competitor SNS cards
+    comp_brands_lower = {
+        c.brand_name.strip().lower()
+        for c in project.competitors
+        if (c.brand_name or "").strip() and c.brand_name.strip().lower() != project.brand_name.strip().lower()
+    }
+    if comp_brands_lower:
+        own_sns_slide_types = {"OWN_CREATOR_COLLABS", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "OWN_SNS_TOP5"}
+        for slide in deck:
+            if slide.slide_type not in own_sns_slide_types or not slide.visual_assets_json:
+                continue
+            filtered_assets: list[dict[str, Any]] = []
+            for asset in slide.visual_assets_json:
+                if isinstance(asset, dict) and asset.get("asset_type") == "SNS_TOP5_CARD":
+                    bl = str((asset.get("metadata") or {}).get("brand_label") or "").strip().lower()
+                    title_l = str(asset.get("title") or "").lower()
+                    if any(cb in bl or cb in title_l for cb in comp_brands_lower):
+                        changes.append(f"자사 SNS 장표에서 경쟁사 카드 제거({bl or title_l[:20]})")
+                        continue
+                filtered_assets.append(asset)
+            slide.visual_assets_json = filtered_assets
+
     # Fix COMPETITOR_SNS_TOP5 headcopy vs rendered-cards brand mismatch
     for slide, wrong_brands, rendered_brands in detect_sns_brand_mismatches(deck, brands):
         rendered_label = ", ".join(rendered_brands)

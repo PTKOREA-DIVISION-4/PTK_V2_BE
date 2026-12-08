@@ -164,7 +164,55 @@ def test_multi_competitor_sns_split_and_brand_marketing_details_and_trend_sectio
         split_mode=SummarySplitMode.SPLIT_2,
     )
 
-    # 1) Both competitors get their own COMPETITOR_SNS_TOP5 slide (no [:5] truncation!)
+    # 1) Competitor collab posts must NOT leak into OWN_CREATOR_COLLABS
+    comp_collab_post = SnsTopPost(
+        project_id=proj.id,
+        owner_type="COMPETITOR",
+        brand_label="베타볼트",
+        platform="INSTAGRAM",
+        post_url="https://instagram.com/p/b_collab",
+        caption="베타볼트 × 외부브랜드 협업",
+        published_at=datetime(2026, 10, 3),
+        views=80000,
+        likes=1500,
+        comments=10,
+        engagement_score=120.0,
+        rank_order=2,
+        is_creator_collab=True,
+    )
+    own_collab_post = SnsTopPost(
+        project_id=proj.id,
+        owner_type="OWN",
+        brand_label="알파브랜드",
+        platform="INSTAGRAM",
+        post_url="https://instagram.com/p/own_collab",
+        caption="#광고 알파브랜드 크리에이터 협업",
+        published_at=datetime(2026, 10, 4),
+        views=60000,
+        likes=1100,
+        comments=15,
+        engagement_score=110.0,
+        rank_order=1,
+        is_creator_collab=True,
+    )
+    deck_with_collabs = build_deterministic_deck(
+        project=proj,
+        sources=sources,
+        facts=facts,
+        datalab_series=[],
+        sns_posts=[*sns_posts, comp_collab_post, own_collab_post],
+        media_assets=[],
+        split_mode=SummarySplitMode.SPLIT_2,
+    )
+    own_collab_slide = next(s for s in deck_with_collabs if s.slide_type == "OWN_CREATOR_COLLABS")
+    own_collab_brands = [
+        (a.get("metadata") or {}).get("brand_label")
+        for a in (own_collab_slide.visual_assets_json or [])
+        if a.get("asset_type") == "SNS_TOP5_CARD"
+    ]
+    assert own_collab_brands == ["알파브랜드"]
+
+    # 2) Both competitors get their own COMPETITOR_SNS_TOP5 slide (no [:5] truncation!)
     comp_sns_slides = [s for s in deck if s.slide_type == "COMPETITOR_SNS_TOP5"]
     assert len(comp_sns_slides) == 2
     assert any("베타볼트" in s.title for s in comp_sns_slides)
