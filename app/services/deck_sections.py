@@ -2156,7 +2156,7 @@ def build_trend_benchmark_section_slides(
         s for s in sources
         if s.section_code == SectionCode.TREND_BENCHMARK.value
     ]
-    target_label = (getattr(project, "target_audience", None) or "").strip() or f"{project.product_name} 핵심 타겟"
+    target_label = (getattr(project, "target_audience", None) or "").strip() or f"{project.product_name} 핵심 주요 고객"
     trend_images = _extract_source_images(trend_sources, limit=3)
 
     slides.append(
@@ -2269,25 +2269,66 @@ def build_trend_benchmark_section_slides(
     )
     order += 1
 
-    # 5-3. 인플루언서 협업 및 타겟 공략 심층 성공 사례
-    slides.append(
-        SlideDraft(
-            project_id=project.id,
-            section_code=SectionCode.TREND_BENCHMARK.value,
-            slide_order=order,
-            slide_type="TREND_BENCHMARK_CASES",
-            title="5-3. 트렌드 동향 분석 — 타겟 연령대 인플루언서·캠페인 심층 성공 사례",
-            headcopy=f"{target_label} 반응을 끌어낸 타 브랜드의 인플루언서 협업·캠페인 실행 구조와 {project.brand_name} 적용 방향",
-            table_json=None,
-            visual_assets_json=overview_assets,
-            bullets_json=facts_to_bullets(
-                trend_facts[1:] or trend_facts,
-                fallback_claim=f"타 브랜드 인플루언서·캠페인 성공 요인의 {project.brand_name} 적용 전략",
-            ),
-            footnote="출처: 유사 카테고리 타 브랜드 캠페인·인플루언서 협업 리서치",
+    # 5-3 (1/4 ~ 4/4). 브랜드별 트렌드 동향 심층 성공 사례 (각 영역별 대표 타 브랜드 1장씩 세세하게 + 참고 이미지)
+    trend_case_areas = [
+        ("디지털 캠페인", "주요 고객 공략 디지털 캠페인 심층 사례"),
+        ("온라인 이벤트", "참여·전환형 온라인 이벤트·프로모션 심층 사례"),
+        ("소셜 콘텐츠", "입소문·숏폼 소셜 콘텐츠 심층 사례"),
+        ("인플루언서 협업", "주요 고객 연령대 인플루언서·팝업 협업 심층 사례"),
+    ]
+    total_cases = len(trend_case_areas)
+    for c_idx, (area_name, area_desc) in enumerate(trend_case_areas, start=1):
+        img_slice = trend_images[(c_idx - 1) : (c_idx + 1)] if trend_images else []
+        case_assets: list[dict[str, Any]] = [
+            {
+                "asset_type": "TREND_CASE_DETAIL",
+                "title": f"{area_name} 심층 사례",
+                "caption": f"{target_label} 대상 {area_name} 대표 성공 사례 분석",
+                "metadata": {
+                    "brand_name": f"{area_name} 대표 사례",
+                    "area": area_name,
+                    "campaign_name": area_desc,
+                    "target_channel": target_label,
+                    "source_url": None,
+                    "source_title": None,
+                    "reference_images": img_slice,
+                },
+            }
+        ]
+        if bench_evidence:
+            case_assets.append(
+                {
+                    "asset_type": "EVIDENCE_INDEX",
+                    "title": f"{area_name} 사례 근거 인덱스",
+                    "metadata": {"items": bench_evidence[:4]},
+                }
+            )
+        slides.append(
+            SlideDraft(
+                project_id=project.id,
+                section_code=SectionCode.TREND_BENCHMARK.value,
+                slide_order=order,
+                slide_type="TREND_BENCHMARK_CASE_DETAIL",
+                title=f"5-3 ({c_idx}/{total_cases}). 트렌드 동향 심층 사례 — {area_name}",
+                headcopy=f"{target_label} 반응을 끌어낸 {area_name} 타 브랜드 실행 구조와 {project.brand_name} 적용 방향",
+                table_json={
+                    "headers": ["심층 분석 항목", "세부 실행 내용 및 근거"],
+                    "rows": [
+                        ["캠페인 · 실행 개요", f"{target_label} 대상 유사 카테고리 {area_name} 대표 실행 사례"],
+                        ["핵심 실행 전략", "주요 고객 맥락에 맞춘 메시지·채널·크리에이터 조합 실행 구조"],
+                        ["확인된 성과 · 반응", "출처로 확인된 조회·참여·매출·화제성 지표 요약"],
+                        [f"{project.brand_name} 적용 전략", f"{project.brand_name} {project.product_name} 캠페인 이식 포인트"],
+                    ],
+                },
+                visual_assets_json=case_assets,
+                bullets_json=facts_to_bullets(
+                    trend_facts[c_idx - 1 : c_idx + 1] or trend_facts,
+                    fallback_claim=f"{area_name} 타 브랜드 성공 요인의 {project.brand_name} 적용 전략",
+                ),
+                footnote="출처: 유사 카테고리 타 브랜드 캠페인·인플루언서 협업 리서치",
+            )
         )
-    )
-    order += 1
+        order += 1
     return slides, order
 
 

@@ -4,6 +4,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from app.integrations.web_image_extractor import (
+    WebDocumentImageExtractor,
     _is_safe_public_url,
     extract_image_urls_from_html,
 )
@@ -244,6 +245,18 @@ def test_multi_competitor_sns_split_and_brand_marketing_details_and_trend_sectio
     assert sec_sequence.index(SectionCode.CONSUMER.value) < sec_sequence.index(SectionCode.TREND_BENCHMARK.value)
     assert sec_sequence.index(SectionCode.TREND_BENCHMARK.value) < sec_sequence.index(SectionCode.SUMMARY_CONCLUSION.value)
 
+    # Part 5 includes 4 dedicated brand-by-brand deep-dive case detail slides
+    trend_case_slides = [s for s in deck if s.slide_type == "TREND_BENCHMARK_CASE_DETAIL"]
+    assert len(trend_case_slides) == 4
+    assert all(len((s.table_json or {}).get("rows") or []) == 4 for s in trend_case_slides)
+    # Attach a real temp PNG photo to verify PPTX image rendering on TREND_BENCHMARK_CASE_DETAIL
+    from PIL import Image
+    sample_png = tmp_path / "sample_trend.png"
+    Image.new("RGB", (400, 240), color=(30, 80, 140)).save(sample_png)
+    trend_case_slides[0].visual_assets_json[0]["metadata"]["reference_images"] = [
+        {"local_path": str(sample_png), "caption": "참고 브랜드 캠페인 사례", "channel": "언론 보도"}
+    ]
+
     # Conclusion slide numbering matches summary split mode (SPLIT_2 -> 6-3, SPLIT_4 -> 6-5)
     concl_2 = next(s for s in deck if s.slide_type == "CONCLUSION_ASIS_TOBE")
     assert concl_2.title.startswith("6-3.")
@@ -291,3 +304,13 @@ def test_web_document_image_extractor_parsing_and_ssrf_guard() -> None:
     assert _is_safe_public_url("http://localhost:8000/img.png") is False
     assert _is_safe_public_url("http://192.168.1.10/img.png") is False
     assert _is_safe_public_url("file:///etc/passwd") is False
+
+    # Naver Blog URL mobile rewrite & high-res upgrade
+    assert (
+        WebDocumentImageExtractor._normalize_page_url("https://blog.naver.com/sampleid/224178432347")
+        == "https://m.blog.naver.com/sampleid/224178432347"
+    )
+    assert (
+        WebDocumentImageExtractor._upgrade_image_url("https://blogthumb.pstatic.net/img.png?type=w2")
+        == "https://blogthumb.pstatic.net/img.png?type=w800"
+    )

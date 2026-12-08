@@ -1356,13 +1356,26 @@ class CollectionOrchestrator:
                     )
                 )
                 doc_candidates: list[tuple[RawSourceItem, list[str]]] = []
-                for item in all_raw_items:
+                # 5_TREND_BENCHMARK 리서치 출처는 브랜드별 사례 이미지 확보를 위해 최우선 처리
+                prioritized_items = sorted(
+                    all_raw_items,
+                    key=lambda r: (
+                        0 if r.section_code == SectionCode.TREND_BENCHMARK.value else 1,
+                        0 if r.provider == "PERPLEXITY" else 1,
+                    ),
+                )
+                for item in prioritized_items:
                     if item.provider == "SCRAPECREATORS" or item.provider == "KOSIS":
                         continue
+                    is_trend_ppx = (
+                        item.section_code == SectionCode.TREND_BENCHMARK.value
+                        and item.provider == "PERPLEXITY"
+                    )
                     urls: list[str] = []
                     if item.source_url and item.source_url.startswith(("http://", "https://")):
                         urls.append(item.source_url)
-                    for cit in ((item.metadata_json or {}).get("citations") or [])[:3]:
+                    cit_limit = 10 if is_trend_ppx else 3
+                    for cit in ((item.metadata_json or {}).get("citations") or [])[:cit_limit]:
                         c_url = str(cit or "").strip()
                         if c_url.startswith(("http://", "https://")) and c_url not in urls:
                             urls.append(c_url)
@@ -1383,13 +1396,26 @@ class CollectionOrchestrator:
                     ) -> tuple[RawSourceItem, list[dict[str, Any]]]:
                         async with sem:
                             found: list[dict[str, Any]] = []
-                            max_imgs = 2 if src_item.provider == "PERPLEXITY" else 1
+                            is_trend_ppx = (
+                                src_item.section_code == SectionCode.TREND_BENCHMARK.value
+                                and src_item.provider == "PERPLEXITY"
+                            )
+                            max_imgs = 8 if is_trend_ppx else (2 if src_item.provider == "PERPLEXITY" else 1)
+                            per_page_limit = 1 if is_trend_ppx else max_imgs
+                            cit_titles = (
+                                (src_item.metadata_json or {}).get("citation_titles")
+                                if isinstance(src_item.metadata_json, dict)
+                                else {}
+                            ) or {}
                             for page_url in candidate_pages:
                                 imgs = await doc_extractor.extract_and_download(
                                     project_id=project_id,
                                     page_url=page_url,
-                                    max_images=max_imgs - len(found),
+                                    max_images=min(per_page_limit, max_imgs - len(found)),
                                 )
+                                for img in imgs:
+                                    img["_page_url"] = page_url
+                                    img["_page_title"] = cit_titles.get(page_url) or src_item.title
                                 found.extend(imgs)
                                 if len(found) >= max_imgs:
                                     break
@@ -1404,6 +1430,8 @@ class CollectionOrchestrator:
                             continue
                         src_item, imgs = res_entry
                         for dl in imgs:
+                            page_title = str(dl.get("_page_title") or src_item.title or "근거 문서 이미지")
+                            page_url = str(dl.get("_page_url") or "")
                             session.add(
                                 MediaAsset(
                                     project_id=project_id,
@@ -1411,8 +1439,12 @@ class CollectionOrchestrator:
                                     asset_type="DOCUMENT_IMAGE",
                                     original_url=dl.get("original_url"),
                                     local_path=dl["local_path"],
-                                    caption=(src_item.title or "근거 문서 이미지")[:480],
-                                    annotation_text=src_item.evidence_quote[:480] if src_item.evidence_quote else None,
+                                    caption=page_title[:480],
+                                    annotation_text=(
+                                        page_url[:480]
+                                        if page_url and src_item.section_code == SectionCode.TREND_BENCHMARK.value
+                                        else (src_item.evidence_quote[:480] if src_item.evidence_quote else None)
+                                    ),
                                     width=dl["width"],
                                     height=dl["height"],
                                     is_valid=dl["is_valid"],

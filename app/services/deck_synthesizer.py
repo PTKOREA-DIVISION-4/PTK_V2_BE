@@ -11,6 +11,9 @@ from urllib.parse import urlparse
 import uuid
 
 from app.integrations.anthropic_client import AnthropicClient
+from app.integrations.media_downloader import MediaDownloader
+from app.integrations.perplexity_client import PerplexityClient
+from app.integrations.web_image_extractor import WebDocumentImageExtractor, _is_safe_public_url
 from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsTopPost
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import Project
@@ -27,7 +30,7 @@ from app.services.deck_sections import (
     drop_mostly_empty_columns,
     score_to_marketing_grade,
 )
-from app.services.localization import channel_label
+from app.services.localization import channel_label, refine_channel
 from app.services.press_metrics_service import PressMetricsService
 from app.services.press_relevance_service import is_rule_off_topic, press_item_date
 from app.services.product_showcase_service import PRODUCT_SHOWCASE_ASSET, ProductShowcaseService
@@ -566,6 +569,12 @@ class DeckSynthesizer:
         except Exception as exc:
             logger.warning("product showcase enrichment skipped: %s", exc)
 
+        # Stage 1.5b: PART 5 브랜드별 트렌드 심층 사례 장표마다 해당 사례 원문/캠페인 이미지를 붙인다
+        try:
+            await self._attach_trend_case_images(deck, project, sources)
+        except Exception as exc:
+            logger.warning("trend case image enrichment skipped: %s", exc)
+
         # Stage 2: Build compact cross-slide context digest so Executive Summary & TO-BE link Part 1~5 causes
         stage1_digest = [
             {
@@ -670,6 +679,212 @@ class DeckSynthesizer:
         )
         attach_product_showcase_asset(slide, items)
 
+    async def _attach_trend_case_images(
+        self,
+        deck: list[SlideDraft],
+        project: Project,
+        sources: list[RawSourceItem],
+    ) -> None:
+        """Resolve 1~2 real campaign/article photos for each TREND_BENCHMARK_CASE_DETAIL slide."""
+        case_slides = [s for s in deck if s.slide_type == "TREND_BENCHMARK_CASE_DETAIL"]
+        if not case_slides:
+            return
+
+        trend_sources = [s for s in sources if s.section_code == SectionCode.TREND_BENCHMARK.value]
+        citation_pool: list[tuple[str, str]] = []
+        archived_assets: list[tuple[str, str, str, str]] = []  # (local_path, caption, page_url, channel)
+        seen_cit: set[str] = set()
+        for src in trend_sources:
+            meta = src.metadata_json if isinstance(src.metadata_json, dict) else {}
+            cit_titles = meta.get("citation_titles") if isinstance(meta.get("citation_titles"), dict) else {}
+            for u in [src.source_url, *(meta.get("citations") or [])]:
+                url = str(u or "").strip()
+                if url.startswith(("http://", "https://")) and url not in seen_cit:
+                    seen_cit.add(url)
+                    citation_pool.append((url, str(cit_titles.get(url) or src.title or "")))
+            for ast in getattr(src, "media_assets", None) or []:
+                if getattr(ast, "is_valid", False) and getattr(ast, "local_path", None):
+                    archived_assets.append(
+                        (
+                            str(ast.local_path),
+                            str(getattr(ast, "caption", None) or src.title or ""),
+                            str(getattr(ast, "annotation_text", None) or src.source_url or ""),
+                            channel_label(refine_channel(src.channel, getattr(ast, "annotation_text", None) or src.source_url)),
+                        )
+                    )
+
+        downloader = MediaDownloader()
+        extractor = WebDocumentImageExtractor(downloader=downloader, timeout=6.5)
+        used_paths: set[str] = set()
+        anon_markers = ("미공개", "비공개", "대표 사례", "사례", "익명")
+
+        def _brand_tokens(brand: str, campaign: str) -> list[str]:
+            raw = f"{brand} {campaign}"
+            toks = [t.strip("()[]'\"·,") for t in re.split(r"[\s·/|]+", raw)]
+            return [t.lower() for t in toks if len(t) >= 2 and t not in {"브랜드", "캠페인", "사례", "국내", "패션", "협업", "이벤트", "소셜", "콘텐츠", "디지털", "온라인", "인플루언서"}]
+
+        async def _resolve_for_slide(slide: SlideDraft) -> None:
+            detail_asset = next(
+                (a for a in (slide.visual_assets_json or []) if isinstance(a, dict) and a.get("asset_type") == "TREND_CASE_DETAIL"),
+                None,
+            )
+            if not detail_asset:
+                return
+            meta = dict(detail_asset.get("metadata") or {})
+            brand_name = str(meta.get("brand_name") or "").strip()
+            campaign_name = str(meta.get("campaign_name") or "").strip()
+            source_url = str(meta.get("source_url") or "").strip()
+            tokens = _brand_tokens(brand_name, campaign_name)
+
+            # 1) Prioritize candidate URLs: explicit source_url -> brand-matching citations
+            cand_urls: list[tuple[str, str]] = []
+            seen_u: set[str] = set()
+            cit_title_map = {u: t for u, t in citation_pool}
+            if source_url.startswith(("http://", "https://")):
+                cand_urls.append((source_url, cit_title_map.get(source_url) or campaign_name or brand_name))
+                seen_u.add(source_url)
+            for u, t in citation_pool:
+                if u in seen_u:
+                    continue
+                low_t = f"{t} {u}".lower()
+                if any(tok in low_t for tok in tokens):
+                    cand_urls.append((u, t or brand_name))
+                    seen_u.add(u)
+
+            resolved: list[dict[str, Any]] = []
+            # 2) Match already-archived local MediaAssets first
+            for lp, cap, purl, ch in archived_assets:
+                if lp in used_paths:
+                    continue
+                if (source_url and purl == source_url) or (tokens and any(tok in f"{cap} {purl}".lower() for tok in tokens)):
+                    resolved.append(
+                        {
+                            "local_path": lp,
+                            "caption": clean_slide_text(cap)[:70] or brand_name,
+                            "channel": ch,
+                            "source_url": purl or source_url or None,
+                        }
+                    )
+                    used_paths.add(lp)
+                    if len(resolved) >= 2:
+                        break
+
+            # 3) Crawl candidate article URLs on-demand for brand-specific photos
+            if len(resolved) < 2 and cand_urls:
+                for purl, ptitle in cand_urls[:3]:
+                    if len(resolved) >= 2:
+                        break
+                    imgs = await extractor.extract_and_download(
+                        project_id=project.id,
+                        page_url=purl,
+                        max_images=2 - len(resolved),
+                    )
+                    for dl in imgs:
+                        lp = str(dl.get("local_path") or "")
+                        if not lp or lp in used_paths:
+                            continue
+                        resolved.append(
+                            {
+                                "local_path": lp,
+                                "caption": clean_slide_text(ptitle)[:70] or brand_name,
+                                "channel": channel_label(refine_channel("web_document", purl)),
+                                "source_url": purl,
+                            }
+                        )
+                        used_paths.add(lp)
+                        if len(resolved) >= 2:
+                            break
+
+            # 4) If still 0 images and brand is a real named brand, fetch via Perplexity image search
+            is_named_brand = bool(brand_name) and not any(m in brand_name for m in anon_markers)
+            if not resolved and is_named_brand:
+                try:
+                    ppx = PerplexityClient()
+                    if ppx.api_key:
+                        img_res = await ppx.research_topic(
+                            topic_title=f"{brand_name} 캠페인 사례 이미지",
+                            query_prompt=f"{brand_name} {campaign_name} 한국 마케팅 캠페인 팝업 화보 대표 이미지",
+                            recency_filter="year",
+                            return_images=True,
+                        )
+                        raw_imgs = img_res.get("images") or []
+                        for item in raw_imgs[:6]:
+                            img_url = item if isinstance(item, str) else str((item or {}).get("image_url") or (item or {}).get("url") or "")
+                            if not img_url or not _is_safe_public_url(img_url):
+                                continue
+                            dl = await downloader.download_image(
+                                project_id=project.id,
+                                image_url=img_url,
+                                prefix="trend_case",
+                            )
+                            if dl and int(dl.get("width") or 0) >= 200 and int(dl.get("height") or 0) >= 120:
+                                lp = str(dl["local_path"])
+                                if lp not in used_paths:
+                                    resolved.append(
+                                        {
+                                            "local_path": lp,
+                                            "caption": clean_slide_text(f"{brand_name} · {campaign_name}")[:70],
+                                            "channel": "웹 리서치",
+                                            "source_url": source_url or None,
+                                        }
+                                    )
+                                    used_paths.add(lp)
+                                    if len(resolved) >= 2:
+                                        break
+                except Exception as exc:
+                    logger.debug("Perplexity image fallback skipped for %s: %s", brand_name, exc)
+
+            # 5) Write resolved images & refresh EVIDENCE_INDEX
+            meta["reference_images"] = resolved[:2]
+            if cand_urls and not meta.get("source_url"):
+                meta["source_url"] = cand_urls[0][0]
+                meta["source_title"] = cand_urls[0][1]
+            new_assets: list[dict[str, Any]] = []
+            has_ev = False
+            for a in slide.visual_assets_json or []:
+                if isinstance(a, dict) and a.get("asset_type") == "TREND_CASE_DETAIL":
+                    new_assets.append({**a, "metadata": meta})
+                elif isinstance(a, dict) and a.get("asset_type") == "EVIDENCE_INDEX":
+                    has_ev = True
+                    ev_items = list((a.get("metadata") or {}).get("items") or [])
+                    if meta.get("source_url"):
+                        ev_items.insert(
+                            0,
+                            {
+                                "channel": channel_label(refine_channel("web_document", meta["source_url"])),
+                                "title": clean_slide_text(str(meta.get("source_title") or f"{brand_name} · {campaign_name}"))[:100],
+                                "quote": clean_slide_text(slide.headcopy)[:110],
+                                "full_content": clean_slide_text(slide.headcopy),
+                                "source_url": meta["source_url"],
+                                "thumbnail_path": resolved[0]["local_path"] if resolved else None,
+                            },
+                        )
+                    new_assets.append({**a, "metadata": {"items": ev_items[:5]}})
+                else:
+                    new_assets.append(a)
+            if not has_ev and meta.get("source_url"):
+                new_assets.append(
+                    {
+                        "asset_type": "EVIDENCE_INDEX",
+                        "title": f"{brand_name} 사례 근거 인덱스",
+                        "metadata": {
+                            "items": [
+                                {
+                                    "channel": channel_label(refine_channel("web_document", meta["source_url"])),
+                                    "title": clean_slide_text(str(meta.get("source_title") or f"{brand_name} · {campaign_name}"))[:100],
+                                    "quote": clean_slide_text(slide.headcopy)[:110],
+                                    "full_content": clean_slide_text(slide.headcopy),
+                                    "source_url": meta["source_url"],
+                                    "thumbnail_path": resolved[0]["local_path"] if resolved else None,
+                                }
+                            ]
+                        },
+                    }
+                )
+            slide.visual_assets_json = new_assets
+
+        await asyncio.gather(*(_resolve_for_slide(sl) for sl in case_slides), return_exceptions=True)
+
     @staticmethod
     def _build_evidence_context(
         *,
@@ -680,17 +895,28 @@ class DeckSynthesizer:
         sns_posts: list[SnsTopPost],
     ) -> dict[str, Any]:
         brand_names = [project.brand_name, *[c.brand_name for c in project.competitors]]
-        perplexity_reports = [
-            {
+        perplexity_reports = []
+        for s in sources:
+            if s.provider != "PERPLEXITY":
+                continue
+            s_meta = s.metadata_json if isinstance(s.metadata_json, dict) else {}
+            is_trend_sec = s.section_code == SectionCode.TREND_BENCHMARK.value
+            cits = (s_meta.get("citations") or [])[: (10 if is_trend_sec else 5)]
+            cit_titles = s_meta.get("citation_titles") if isinstance(s_meta.get("citation_titles"), dict) else {}
+            entry: dict[str, Any] = {
                 "section": s.section_code,
                 "title": clean_slide_text(s.title).replace('"', "'")[:100],
-                "content": clean_slide_text(s.content).replace('"', "'")[:2000],
+                "content": clean_slide_text(s.content).replace('"', "'")[: (3800 if is_trend_sec else 2000)],
                 "url": s.source_url,
-                "citations": (s.metadata_json or {}).get("citations", [])[:5],
+                "citations": cits,
             }
-            for s in sources
-            if s.provider == "PERPLEXITY"
-        ]
+            if is_trend_sec:
+                entry["citation_entries"] = [
+                    {"url": str(u), "title": clean_slide_text(str(cit_titles.get(u) or ""))[:90]}
+                    for u in cits
+                    if u
+                ]
+            perplexity_reports.append(entry)
         news_items = [
             {
                 "title": clean_slide_text(s.title).replace('"', "'")[:100],
@@ -1077,21 +1303,32 @@ class DeckSynthesizer:
             f"[해시태그 3갈래 비교 & 포맷 갭 분석 (5-1 전용)]\n{json.dumps(ctx.get('hashtag_3way', {}), ensure_ascii=False)}\n\n"
             f"[자사·경쟁사 SNS 포맷 참고 (5-1 포맷 갭 비교 전용 — 5-2·5-3 사례 브랜드로 사용 금지)]\n{json.dumps(ctx['sns_posts'][:6], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
-            "아래 3개 트렌드 동향 분석(PART 5) 블록 JSON을 작성해줘. 실제 브랜드명과 검증된 실행 방식·성과만 명시하고 미확인 수치는 '-' 처리.\n"
-            f"★ 핵심 금지 규칙: consumer_benchmarks(5-2)와 trend_benchmark_cases(5-3)의 사례 행에는 자사 및 직접 경쟁사({excluded_brands})를 넣지 말고, 반드시 [PART 5 전용 리서치]에 등장하는 타 카테고리·유사 타겟 외부 브랜드 성공 사례만 정리할 것.\n"
-            "consumer_benchmarks는 유사 카테고리·타겟 연령대 외부 브랜드의 성공 사례를 4개 영역(디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업)별로 정리.\n"
-            "trend_benchmark_cases는 타겟 연령대를 겨냥해 특히 성과가 좋았던 외부 브랜드의 인플루언서 협업·캠페인 실행 구조를 심층 정리.\n"
+            "아래 트렌드 동향 분석(PART 5) 블록 JSON을 작성해줘. 실제 브랜드명과 검증된 실행 방식·성과만 명시하고 미확인 수치는 '-' 처리.\n"
+            f"★ 핵심 금지 규칙: consumer_benchmarks(5-2)와 trend_case_details(5-3 개별 심층 장표 4장)에는 자사 및 직접 경쟁사({excluded_brands})를 넣지 말고, 반드시 [PART 5 전용 리서치] 및 citation_entries에 등장하는 타 카테고리·유사 타겟 외부 브랜드 성공 사례만 정리할 것.\n"
+            "★ 실명 브랜드 우선: 리서치 본문이나 citation_entries에 구체적인 실명 브랜드(예: 특정 패션·뷰티·플랫폼 브랜드)가 있으면 '비공개/익명 브랜드' 대신 반드시 실명 브랜드 4개를 선정할 것.\n"
+            "★ 1:1 정합성: consumer_benchmarks(5-2 요약 표 4행: 디지털 캠페인·온라인 이벤트·소셜 콘텐츠·인플루언서 협업)에 들어가는 4개 브랜드와 trend_case_details(5-3 심층 장표 4장)의 4개 브랜드를 정확히 같은 순서·같은 브랜드로 맞춰서, 5-2에서 한눈에 비교하고 5-3(1/4~4/4)에서 브랜드별로 하나씩 세세하게 풀어줄 것.\n"
             "반환 JSON 키:\n"
             "- consumer_trends_social: {headcopy, bullets(3개 — 태그 갈래별 신호와 자사 포맷 갭), footnote}\n"
             "- consumer_benchmarks: {headcopy, table:{headers:['마케팅 영역','참고 브랜드','핵심 성공 사례 및 실행 방식','자사 적용 포인트'], rows(디지털 캠페인·온라인 이벤트·소셜 콘텐츠·인플루언서 협업 4행)}, bullets(3개), footnote}\n"
-            "- trend_benchmark_cases: {headcopy, table:{headers:['브랜드 · 영역','타겟 공략 전략 및 인플루언서 실행','확인된 성과 · 반응','자사 적용 방향'], rows(출처로 확인된 외부 브랜드 사례 3~4행)}, bullets(3개 — 타겟 연령대 인플루언서·캠페인 적용 방향), footnote}"
+            "- trend_case_details: 정확히 4개 객체 배열 (디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업 각 1개씩 브랜드별 심층 분석):\n"
+            "  각 객체 = {\n"
+            "    brand_name(실명 브랜드명), area(디지털 캠페인|온라인 이벤트|소셜 콘텐츠|인플루언서 협업),\n"
+            "    campaign_name(대표 캠페인·프로젝트명), target_channel(타겟 연령대 · 핵심 채널),\n"
+            "    source_url(위 citation_entries 중 이 브랜드 사례가 확인된 정확한 URL 1개, 없으면 null),\n"
+            "    headcopy(44자 이내 명사형 종결 핵심 시사점),\n"
+            "    overview(캠페인·실행 개요: 시기·배경·타겟·콘셉트를 80~150자로 구체적이고 세세하게 작성),\n"
+            "    strategy(핵심 실행 전략: 인플루언서 규모·콘텐츠 포맷·이벤트/팝업 운영 구조를 80~150자로 세세하게 작성),\n"
+            "    performance(확인된 성과·반응: 매출·조회·참여·화제성 등 출처 확인 지표와 반응을 70~140자로 작성, 미확인은 '-'),\n"
+            f"    own_application({project.brand_name} 적용 전략: {project.brand_name} {project.product_name}에 바로 이식할 타겟·포맷·메시지 실행안을 80~150자로 세세하게 작성),\n"
+            "    bullets(2~3개 핵심 시사점), footnote(출처 각주)\n"
+            "  }"
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You are a creative & trend strategist at PTKOREA translating target-age social trends and similar-category brand success cases (digital campaigns, online events, social content, influencer programs) into actionable plans with crisp Korean PPT noun endings. Return valid JSON only."
+                "You are a creative & trend strategist at PTKOREA translating target-age social trends and similar-category brand success cases (digital campaigns, online events, social content, influencer programs) into deep, brand-by-brand actionable playbooks with crisp Korean PPT style. Return valid JSON only."
             ),
             user_prompt=prompt,
-            max_tokens=5800,
+            max_tokens=7200,
         )
 
     async def _run_batch_summary_conclusion(
@@ -1177,6 +1414,11 @@ class DeckSynthesizer:
             res.get("brand_marketing_details") if isinstance(res.get("brand_marketing_details"), list) else []
         )
         brand_mkt_idx = 0
+        trend_case_details_res = (
+            res.get("trend_case_details") if isinstance(res.get("trend_case_details"), list) else []
+        )
+        trend_case_idx = 0
+        total_trend_case_slides = sum(1 for s in deck if s.slide_type == "TREND_BENCHMARK_CASE_DETAIL")
         summary_parts = res.get("summary_parts") if isinstance(res.get("summary_parts"), list) else []
         summary_idx = 0
 
@@ -1252,6 +1494,70 @@ class DeckSynthesizer:
                         slide.visual_assets_json = updated_assets
                     if "bullets" in block:
                         slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
+                continue
+
+            if slide.slide_type == "TREND_BENCHMARK_CASE_DETAIL":
+                block = (
+                    trend_case_details_res[trend_case_idx]
+                    if trend_case_idx < len(trend_case_details_res)
+                    and isinstance(trend_case_details_res[trend_case_idx], dict)
+                    else None
+                )
+                trend_case_idx += 1
+                if isinstance(block, dict):
+                    b_name = clean_slide_text(block.get("brand_name"))[:36] or f"참고 브랜드 {trend_case_idx}"
+                    area_txt = clean_slide_text(block.get("area"))[:20] or "트렌드 사례"
+                    camp_name = clean_slide_text(block.get("campaign_name"))[:60]
+                    tgt_ch = clean_slide_text(block.get("target_channel"))[:60]
+                    src_url = str(block.get("source_url") or "").strip()
+                    if not src_url.startswith(("http://", "https://")):
+                        src_url = ""
+                    slide.title = f"5-3 ({trend_case_idx}/{max(1, total_trend_case_slides)}). 트렌드 동향 심층 사례 — {b_name} ({area_txt})"
+                    hc = polish_korean_ppt_style(block.get("headcopy"))
+                    if hc:
+                        slide.headcopy = hc[:180]
+                    overview_txt = smart_truncate(
+                        polish_korean_ppt_style(block.get("overview"), convert_endings=False), 190
+                    ) or "-"
+                    strategy_txt = smart_truncate(
+                        polish_korean_ppt_style(block.get("strategy"), convert_endings=False), 190
+                    ) or "-"
+                    perf_txt = smart_truncate(
+                        polish_korean_ppt_style(block.get("performance"), convert_endings=False), 170
+                    ) or "-"
+                    apply_txt = smart_truncate(
+                        polish_korean_ppt_style(block.get("own_application"), convert_endings=False), 190
+                    ) or "-"
+                    slide.table_json = {
+                        "headers": ["심층 분석 항목", "세부 실행 내용 및 근거"],
+                        "rows": [
+                            ["캠페인 · 실행 개요", overview_txt],
+                            ["핵심 실행 전략", strategy_txt],
+                            ["확인된 성과 · 반응", perf_txt],
+                            [f"{project.brand_name} 적용 전략", apply_txt],
+                        ],
+                    }
+                    updated_assets = []
+                    for a in slide.visual_assets_json or []:
+                        if isinstance(a, dict) and a.get("asset_type") == "TREND_CASE_DETAIL":
+                            meta = dict(a.get("metadata") or {})
+                            meta["brand_name"] = b_name
+                            meta["area"] = area_txt
+                            if camp_name:
+                                meta["campaign_name"] = camp_name
+                            if tgt_ch:
+                                meta["target_channel"] = tgt_ch
+                            if src_url:
+                                meta["source_url"] = src_url
+                            updated_assets.append({**a, "title": f"{b_name} 심층 사례", "metadata": meta})
+                        else:
+                            updated_assets.append(a)
+                    slide.visual_assets_json = updated_assets
+                    if "bullets" in block:
+                        slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
+                    fn = clean_slide_text(block.get("footnote"))
+                    if fn:
+                        slide.footnote = fn[:480]
                 continue
 
             if slide.slide_type in key_map:

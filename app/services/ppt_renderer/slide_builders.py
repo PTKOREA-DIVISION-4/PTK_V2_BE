@@ -470,6 +470,7 @@ class SlideBuilder:
                 "EVIDENCE_INDEX",
                 "MARKETING_BRAND_EVIDENCE",
                 "TREND_REFERENCE_GALLERY",
+                "TREND_CASE_DETAIL",
             }
         ]
 
@@ -570,6 +571,8 @@ class SlideBuilder:
                 self._draw_brand_voc_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height, own_brand=project.brand_name if project else "")
         elif draft.slide_type == "COMPETITOR_DETAIL" and draft.table_json:
             self._draw_competitor_detail_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height)
+        elif draft.slide_type == "TREND_BENCHMARK_CASE_DETAIL" and draft.table_json:
+            self._draw_trend_case_detail(slide, draft, top=body_top, height=body_height)
         elif has_table or has_visual:
             self._draw_visual_and_table_body(
                 slide,
@@ -775,6 +778,29 @@ class SlideBuilder:
                 r_brand.font.size = TYPO_BREADCRUMB
                 r_brand.font.bold = True
                 r_brand.font.color.rgb = COLOR_EMPHASIS if is_own_b else COLOR_INK_MUTED
+        elif draft.slide_type == "TREND_BENCHMARK_CASE_DETAIL":
+            case_meta = next(
+                (
+                    (a.get("metadata") or {})
+                    for a in (draft.visual_assets_json or [])
+                    if isinstance(a, dict) and a.get("asset_type") == "TREND_CASE_DETAIL"
+                ),
+                {},
+            )
+            b_name = str(case_meta.get("brand_name") or "").strip()
+            area_txt = str(case_meta.get("area") or "").strip()
+            if b_name:
+                r_sep = cp.add_run()
+                r_sep.text = "  ·  "
+                r_sep.font.name = FONT_FAMILY
+                r_sep.font.size = TYPO_BREADCRUMB
+                r_sep.font.color.rgb = COLOR_INK_SUBTLE
+                r_brand = cp.add_run()
+                r_brand.text = f"{area_txt} · {b_name}" if area_txt else b_name
+                r_brand.font.name = FONT_FAMILY
+                r_brand.font.size = TYPO_BREADCRUMB
+                r_brand.font.bold = True
+                r_brand.font.color.rgb = COLOR_EMPHASIS
 
         # 머리에는 짧은 섹션 이름만 둔다 (세부 제목 breadcrumb 은 빼서 군더더기 제거, #105)
         del title_txt, title_style
@@ -2511,6 +2537,146 @@ class SlideBuilder:
                     run.font.size = Pt(body)
                     run.font.bold = bold
                     run.font.color.rgb = color
+
+    def _draw_trend_case_detail(
+        self,
+        slide: Slide,
+        draft: SlideDraft,
+        *,
+        top: float,
+        height: float,
+    ) -> None:
+        """Render brand-by-brand Part 5 deep-dive: structured 4-band playbook on left, real photos on right."""
+        case_asset = next(
+            (
+                a for a in (draft.visual_assets_json or [])
+                if isinstance(a, dict) and a.get("asset_type") == "TREND_CASE_DETAIL"
+            ),
+            {},
+        )
+        meta = dict(case_asset.get("metadata") or {})
+        raw_imgs = meta.get("reference_images") if isinstance(meta.get("reference_images"), list) else []
+        valid_imgs: list[tuple[Path, str]] = []
+        for img in raw_imgs:
+            if not isinstance(img, dict):
+                continue
+            lp = str(img.get("local_path") or "").strip()
+            if not lp:
+                continue
+            p = Path(lp)
+            if p.exists() and p.is_file():
+                cap = clean_slide_text(str(img.get("caption") or img.get("channel") or ""))[:42]
+                valid_imgs.append((p, cap))
+            if len(valid_imgs) >= 2:
+                break
+
+        has_imgs = len(valid_imgs) > 0
+        left_x = 0.55
+        left_w = 7.75 if has_imgs else 12.23
+        cur_y = top
+
+        # Compact meta line (campaign name · target / channel)
+        camp_name = polish_korean_ppt_style(str(meta.get("campaign_name") or ""), convert_endings=False)
+        tgt_ch = polish_korean_ppt_style(str(meta.get("target_channel") or ""), convert_endings=False)
+        meta_parts = [p for p in (camp_name, tgt_ch) if p]
+        if meta_parts:
+            mtb = slide.shapes.add_textbox(Inches(left_x), Inches(cur_y), Inches(left_w), Inches(0.32))
+            mtf = mtb.text_frame
+            mtf.word_wrap = True
+            mtf.margin_left = mtf.margin_right = mtf.margin_top = mtf.margin_bottom = Inches(0.0)
+            mp = mtf.paragraphs[0]
+            mp.text = smart_truncate("  |  ".join(meta_parts), 86)
+            mp.font.name = FONT_FAMILY
+            mp.font.size = Pt(11.5)
+            mp.font.bold = True
+            mp.font.color.rgb = COLOR_INK_MUTED
+            cur_y += 0.36
+
+        rows = [
+            r for r in ((draft.table_json or {}).get("rows") or [])
+            if isinstance(r, list) and len(r) >= 2
+        ][:4]
+        avail_h = max(1.8, (top + height) - cur_y)
+        row_h = avail_h / max(1, len(rows))
+        label_w = 1.95 if has_imgs else 2.35
+        body_x = left_x + label_w + 0.16
+        body_w = max(2.5, left_w - label_w - 0.16)
+
+        for idx, row in enumerate(rows):
+            ry = cur_y + idx * row_h
+            is_apply = idx == len(rows) - 1 or "적용" in str(row[0])
+            _hrule(slide, Inches(left_x), Inches(ry), Inches(left_w))
+            ltb = slide.shapes.add_textbox(
+                Inches(left_x), Inches(ry + 0.12), Inches(label_w), Inches(max(0.35, row_h - 0.18))
+            )
+            ltf = ltb.text_frame
+            ltf.word_wrap = True
+            ltf.margin_left = ltf.margin_right = ltf.margin_top = ltf.margin_bottom = Inches(0.0)
+            lp_para = ltf.paragraphs[0]
+            lp_para.text = clean_slide_text(str(row[0]))[:24]
+            lp_para.font.name = FONT_FAMILY
+            lp_para.font.size = Pt(12)
+            lp_para.font.bold = True
+            lp_para.font.color.rgb = COLOR_EMPHASIS if is_apply else COLOR_INK
+
+            btb = slide.shapes.add_textbox(
+                Inches(body_x), Inches(ry + 0.10), Inches(body_w), Inches(max(0.45, row_h - 0.16))
+            )
+            btf = btb.text_frame
+            btf.word_wrap = True
+            btf.margin_left = btf.margin_right = btf.margin_top = btf.margin_bottom = Inches(0.0)
+            bp = btf.paragraphs[0]
+            bp.text = smart_truncate(clean_slide_text(str(row[1])), 185) or "-"
+            bp.font.name = FONT_FAMILY
+            bp.font.size = Pt(11.5)
+            bp.font.bold = is_apply
+            bp.font.color.rgb = COLOR_INK
+
+        _hrule(slide, Inches(left_x), Inches(top + height), Inches(left_w))
+
+        if has_imgs:
+            img_x = 8.58
+            img_w = 4.20
+            hdr_tb = slide.shapes.add_textbox(Inches(img_x), Inches(top), Inches(img_w), Inches(0.28))
+            htf = hdr_tb.text_frame
+            htf.margin_left = htf.margin_right = htf.margin_top = htf.margin_bottom = Inches(0.0)
+            hp = htf.paragraphs[0]
+            hp.text = "사례 참고 이미지"
+            hp.font.name = FONT_FAMILY
+            hp.font.size = Pt(11)
+            hp.font.bold = True
+            hp.font.color.rgb = COLOR_INK_SUBTLE
+
+            gallery_top = top + 0.34
+            gallery_h = max(1.6, height - 0.34)
+            gap = 0.16
+            slot_h = (gallery_h - gap * (len(valid_imgs) - 1)) / len(valid_imgs)
+            for i_idx, (img_path, cap_txt) in enumerate(valid_imgs):
+                sy = gallery_top + i_idx * (slot_h + gap)
+                pic_h = max(0.85, slot_h - 0.28)
+                try:
+                    add_contained_image(
+                        slide,
+                        image_path=img_path,
+                        box_left=img_x,
+                        box_top=sy,
+                        box_width=img_w,
+                        box_height=pic_h,
+                    )
+                except Exception:
+                    continue
+                if cap_txt:
+                    ctb = slide.shapes.add_textbox(
+                        Inches(img_x), Inches(sy + pic_h + 0.04), Inches(img_w), Inches(0.22)
+                    )
+                    ctf = ctb.text_frame
+                    ctf.word_wrap = False
+                    ctf.margin_left = ctf.margin_right = ctf.margin_top = ctf.margin_bottom = Inches(0.0)
+                    cp_cap = ctf.paragraphs[0]
+                    cp_cap.text = cap_txt
+                    cp_cap.font.name = FONT_FAMILY
+                    cp_cap.font.size = Pt(9.5)
+                    cp_cap.font.color.rgb = COLOR_INK_MUTED
 
     @staticmethod
     def _draw_footnote(

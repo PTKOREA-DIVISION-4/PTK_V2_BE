@@ -35,6 +35,9 @@ _SKIP_IMAGE_TOKENS = (
     "1x1",
     "loading",
     "placeholder",
+    "w80_blur",
+    "_blur",
+    "/ic_",
 )
 _BINARY_DOC_EXTS = (".pdf", ".zip", ".gz", ".mp4", ".mov", ".avi", ".mp3", ".pptx", ".xlsx", ".docx")
 _DIRECT_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
@@ -146,6 +149,22 @@ class WebDocumentImageExtractor:
         self.downloader = downloader or MediaDownloader()
         self.timeout = timeout
 
+    @staticmethod
+    def _normalize_page_url(page_url: str) -> str:
+        """Rewrite desktop Naver Blog URLs to mobile URLs so real HTML/images are accessible."""
+        parsed = urlparse(page_url)
+        host = (parsed.hostname or "").lower()
+        if host == "blog.naver.com" and re.match(r"^/[^/]+/\d+", parsed.path or ""):
+            return parsed._replace(netloc="m.blog.naver.com").geturl()
+        return page_url
+
+    @staticmethod
+    def _upgrade_image_url(img_url: str) -> str:
+        """Upgrade low-res Naver blog thumbnail query (?type=w2) to crisp w800."""
+        if "pstatic.net" in img_url and "type=w2" in img_url:
+            return img_url.replace("type=w2", "type=w800")
+        return img_url
+
     async def extract_and_download(
         self,
         *,
@@ -156,6 +175,7 @@ class WebDocumentImageExtractor:
         if not page_url or not _is_safe_public_url(page_url):
             return []
 
+        page_url = self._normalize_page_url(page_url)
         path_lower = urlparse(page_url).path.lower()
         if path_lower.endswith(_BINARY_DOC_EXTS):
             return []
@@ -174,7 +194,8 @@ class WebDocumentImageExtractor:
             return []
 
         archived: list[dict[str, Any]] = []
-        for img_url in candidate_urls:
+        for raw_img_url in candidate_urls:
+            img_url = self._upgrade_image_url(raw_img_url)
             if not _is_safe_public_url(img_url):
                 continue
             dl = await self.downloader.download_image(
@@ -182,6 +203,12 @@ class WebDocumentImageExtractor:
                 image_url=img_url,
                 prefix="doc",
             )
+            if not dl and img_url != raw_img_url:
+                dl = await self.downloader.download_image(
+                    project_id=project_id,
+                    image_url=raw_img_url,
+                    prefix="doc",
+                )
             if not dl:
                 continue
             if not self._meets_size(dl):
