@@ -392,7 +392,7 @@ class SlideBuilder:
         cover_sub = (
             polish_korean_ppt_style(draft.headcopy)
             if draft and draft.headcopy
-            else f"{project.brand_name} {project.product_name} 시장·경쟁·소비자 팩트북"
+            else f"{project.brand_name} {project.product_name} 시장, 경쟁, 소비자 팩트북"
         )
 
         p1 = tf.add_paragraph()
@@ -768,12 +768,12 @@ class SlideBuilder:
                 is_own_b = bool(mkt_meta.get("is_own"))
                 role_txt = "자사" if is_own_b else "경쟁사"
                 r_sep = cp.add_run()
-                r_sep.text = "  ·  "
+                r_sep.text = "  /  "
                 r_sep.font.name = FONT_FAMILY
                 r_sep.font.size = TYPO_BREADCRUMB
                 r_sep.font.color.rgb = COLOR_INK_SUBTLE
                 r_brand = cp.add_run()
-                r_brand.text = f"{role_txt} · {b_name}"
+                r_brand.text = f"{role_txt} {b_name}"
                 r_brand.font.name = FONT_FAMILY
                 r_brand.font.size = TYPO_BREADCRUMB
                 r_brand.font.bold = True
@@ -791,12 +791,12 @@ class SlideBuilder:
             area_txt = str(case_meta.get("area") or "").strip()
             if b_name:
                 r_sep = cp.add_run()
-                r_sep.text = "  ·  "
+                r_sep.text = "  /  "
                 r_sep.font.name = FONT_FAMILY
                 r_sep.font.size = TYPO_BREADCRUMB
                 r_sep.font.color.rgb = COLOR_INK_SUBTLE
                 r_brand = cp.add_run()
-                r_brand.text = f"{area_txt} · {b_name}" if area_txt else b_name
+                r_brand.text = f"{b_name} ({area_txt})" if area_txt else b_name
                 r_brand.font.name = FONT_FAMILY
                 r_brand.font.size = TYPO_BREADCRUMB
                 r_brand.font.bold = True
@@ -843,7 +843,7 @@ class SlideBuilder:
     @staticmethod
     def _kpi_sub_text(kpi: dict[str, Any]) -> str:
         sub_parts = [str(kpi.get("delta") or ""), str(kpi.get("basis") or "")]
-        return " · ".join(s for s in sub_parts if s)
+        return ", ".join(s for s in sub_parts if s)
 
     @classmethod
     def _kpi_strip_height(cls, kpis: list[dict[str, Any]]) -> float:
@@ -1024,7 +1024,7 @@ class SlideBuilder:
             topic_path = build_press_brand_topic_chart(
                 rows=list(meta.get("rows") or []),
                 topics=list(meta.get("topics") or []),
-                title=str(first.get("title") or "브랜드별 언론 보도량 · 주제 구성"),
+                title=str(first.get("title") or "브랜드별 언론 보도량 및 주제 구성"),
                 output_path=self.work_dir / f"press_bt_{sid}.png",
             )
             if topic_path is not None:
@@ -1532,7 +1532,7 @@ class SlideBuilder:
                 if raw_p and raw_p != "-" and "추가 긍정 원문" not in raw_p:
                     pos_quotes.append(_extract_src_quote(raw_p, "긍정 실사용"))
                 if raw_n and raw_n != "-" and "보완 수집 필요" not in raw_n:
-                    neg_quotes.append(_extract_src_quote(raw_n, "부정·우려"))
+                    neg_quotes.append(_extract_src_quote(raw_n, "부정, 우려"))
         else:
             sent_idx = next((idx for h, idx in col_indices.items() if "감성" in h or "긍/부정" in h or "유형" in h or "구분" in h), -1)
             src_idx = next((idx for h, idx in col_indices.items() if "채널" in h or "출처" in h or "키워드" in h), 0)
@@ -1546,7 +1546,7 @@ class SlideBuilder:
                 if 0 <= quote_idx < len(row):
                     quote = clean_slide_text(str(row[quote_idx]))
                 else:
-                    quote = " · ".join(clean_slide_text(str(c)) for c in row if clean_slide_text(str(c)))
+                    quote = ", ".join(clean_slide_text(str(c)) for c in row if clean_slide_text(str(c)))
                 if not quote or quote == "-":
                     continue
                 target_list = neg_quotes if any(tok in sentiment for tok in ("부정", "불만", "우려", "이슈", "허들", "-")) else pos_quotes
@@ -1560,7 +1560,7 @@ class SlideBuilder:
         col_w = (12.23 - gap) / 2.0
         columns = [
             ("긍정 소비자 반응", COLOR_INK, pos_quotes[:4], 0.55),
-            ("부정·개선 요구 반응", COLOR_NEGATIVE, neg_quotes[:4], 0.55 + col_w + gap),
+            ("부정 및 개선 요구 반응", COLOR_NEGATIVE, neg_quotes[:4], 0.55 + col_w + gap),
         ]
         # 두 열이 같은 행 격자를 쓴다: 행 높이 = (본문 높이 - 머리) / 더 많은 쪽 건수 (#105)
         header_h = 0.52
@@ -1750,14 +1750,14 @@ class SlideBuilder:
 
             if not has_views:
                 _text(cx, cy + card_h - 0.92 * fk, card_w, 0.80 * fk, [
-                    ("팔로워·구독자", f_label, False, COLOR_INK_SUBTLE),
+                    ("팔로워 / 구독자", f_label, False, COLOR_INK_SUBTLE),
                     (followers_txt, f_value, True, COLOR_EMPHASIS if idx == 0 else COLOR_INK),
                 ])
                 continue
 
             half = (card_w) / 2
             _text(cx, cy + 0.86 * k, half - 0.1, 0.80 * fk, [
-                ("팔로워·구독자", f_label, False, COLOR_INK_SUBTLE),
+                ("팔로워 / 구독자", f_label, False, COLOR_INK_SUBTLE),
                 (followers_txt, f_value, True, COLOR_INK),
             ])
             _text(cx + half, cy + 0.86 * k, half, 0.80 * fk, [
@@ -1916,7 +1916,7 @@ class SlideBuilder:
         columns = [
             ("자사 브랜드 태그", list(hashtag_3way.get("own_tags") or []), COLOR_EMPHASIS),
             ("경쟁사 태그", list(hashtag_3way.get("competitor_tags") or []), COLOR_INK),
-            ("행동·포맷 트렌드 태그", list(hashtag_3way.get("behavior_trend_tags") or []), COLOR_INK),
+            ("행동, 포맷 트렌드 태그", list(hashtag_3way.get("behavior_trend_tags") or []), COLOR_INK),
         ]
         gap = 0.34
         col_w = (12.23 - gap * 2) / 3.0
@@ -1928,7 +1928,7 @@ class SlideBuilder:
             tag_lbl = f"{t_idx + 1}. {smart_truncate(str(item.get('tag') or ''), 20)}"
             cnt = int(item.get("count") or 0)
             share = float(item.get("share_pct") or 0.0)
-            return tag_lbl, f"{cnt}건 · {share:.1f}%"
+            return tag_lbl, f"{cnt}건 ({share:.1f}%)"
 
         lists = [tags[:6] for _, tags, _ in columns]
         n_rows = max(1, max(len(t) for t in lists))
@@ -2023,7 +2023,7 @@ class SlideBuilder:
         ctf = chrome.text_frame
         ctf.vertical_anchor = MSO_ANCHOR.MIDDLE
         cp = ctf.paragraphs[0]
-        cp.text = f"[{ch_type}]  {smart_truncate(domain, 34)}  ·  {pub_at}"
+        cp.text = f"[{ch_type}]  {smart_truncate(domain, 34)}  |  {pub_at}"
         cp.font.name = FONT_FAMILY
         cp.font.size = Pt(11)
         cp.font.bold = True
@@ -2269,7 +2269,7 @@ class SlideBuilder:
             stf.margin_left = Inches(0.0)
             stf.margin_right = Inches(0.12)
             sp0 = stf.paragraphs[0]
-            sp0.text = "핵심 스펙 · 차별점"
+            sp0.text = "핵심 스펙 및 차별점"
             sp0.font.name = FONT_FAMILY
             sp0.font.size = Pt(round(9.5 * min(k, 1.1) * 2) / 2)
             sp0.font.bold = True
@@ -2277,10 +2277,10 @@ class SlideBuilder:
             spec_lines = [smart_truncate(polish_korean_ppt_style(x, convert_endings=False), 40) for x in (specs or ["-"])]
             if row_h < 1.25:
                 # 제품이 많아 행이 낮으면 스펙을 한 줄로 이어 쓴다 (넘침 방지)
-                spec_lines = [" · ".join(spec_lines)]
+                spec_lines = [", ".join(spec_lines)]
             spec_shown = spec_lines if row_h < 1.25 else [f"• {x}" for x in spec_lines]
             spec_pt = fit_font_pt(
-                [("핵심 스펙 · 차별점", 0.8, 0.0)] + [(x, 1.0, 0.25) for x in spec_shown],
+                [("핵심 스펙 및 차별점", 0.8, 0.0)] + [(x, 1.0, 0.25) for x in spec_shown],
                 spec_w - 0.12, row_h - 0.30, max_pt=round(13 * min(k, 1.1) * 2) / 2,
             )
             for line in spec_lines:
@@ -2295,7 +2295,7 @@ class SlideBuilder:
                 _para.alignment = PP_ALIGN.LEFT
 
             # 타깃·출시
-            side_items = [(lbl, _cell(row, i)) for lbl, i in (("주요 고객·위치", 2), ("출시 시기·가격대", 3))]
+            side_items = [(lbl, _cell(row, i)) for lbl, i in (("주요 고객, 위치", 2), ("출시 시기, 가격대", 3))]
             side_items = [(lbl, val) for lbl, val in side_items if val]
             if side_items:
                 stb = slide.shapes.add_textbox(Inches(side_x), Inches(ry + 0.12), Inches(side_w), Inches(row_h - 0.24))
@@ -2351,7 +2351,7 @@ class SlideBuilder:
                     rp = rtf.add_paragraph()
                     rp.space_before = Pt(4)
                     mark = rp.add_run()
-                    mark.text = "＋ " if tone == "POSITIVE" else "－ " if tone == "NEGATIVE" else "· "
+                    mark.text = "＋ " if tone == "POSITIVE" else "－ " if tone == "NEGATIVE" else "- "
                     mark.font.name = FONT_FAMILY
                     mark.font.size = Pt(rv_pt)
                     mark.font.bold = True

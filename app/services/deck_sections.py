@@ -20,7 +20,7 @@ from app.services.localization import (
     normalize_percentage_precision,
     trim_to_complete_phrase,
 )
-from app.services.plain_language import apply_plain_language
+from app.services.plain_language import apply_plain_language, strip_middle_dots
 from app.services.press_metrics_service import PressMetricsService
 from app.services.sns_ranking_service import SnsRankingService
 from app.services.text_cleanup import SNS_BLANK_GLYPH_RE, clean_sns_text
@@ -40,8 +40,8 @@ MARKETING_6_AXES: tuple[tuple[str, list[str]], ...] = (
     ("온라인 이벤트", ["이벤트", "프로모션", "할인", "기획전", "증정", "라이브"]),
     ("소셜 콘텐츠", ["인스타", "유튜브", "릴스", "쇼츠", "sns", "공식 계정"]),
     ("인플루언서 협업", ["협업", "협찬", "크리에이터", "인플루언서", "유튜버", "앰버서더"]),
-    ("바이럴·커뮤니티", ["후기", "커뮤니티", "블로그", "카페", "입소문", "바이럴"]),
-    ("미디어·PR", ["보도", "뉴스", "팝업", "기사", "런칭", "언론"]),
+    ("입소문, 커뮤니티", ["후기", "커뮤니티", "블로그", "카페", "입소문", "바이럴"]),
+    ("미디어, 홍보", ["보도", "뉴스", "팝업", "기사", "런칭", "언론"]),
 )
 
 
@@ -214,6 +214,7 @@ def clean_slide_text(text: str | None) -> str:
     cleaned = re.sub(r"\[(\d{1,2})\](?=\s|$|[.,;:\)])", "", cleaned)
     cleaned = cleaned.replace("###", "").replace("##", "").replace("# ", "")
     cleaned = re.sub(r"\.{2,}", "…", cleaned)
+    cleaned = strip_middle_dots(cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned
 
@@ -1693,7 +1694,7 @@ def build_competitor_section_slides(
         rows = [
             [
                 ax["axis"],
-                f"{ax['score']}점 · {ax['grade']}",
+                f"{ax['score']}점 ({ax['grade']})",
                 ax["summary"] if ax["summary"] else "-",
             ]
             for ax in axes_info
@@ -2314,9 +2315,9 @@ def build_trend_benchmark_section_slides(
                 table_json={
                     "headers": ["심층 분석 항목", "세부 실행 내용 및 근거"],
                     "rows": [
-                        ["캠페인 · 실행 개요", f"{target_label} 대상 유사 카테고리 {area_name} 대표 실행 사례"],
-                        ["핵심 실행 전략", "주요 고객 맥락에 맞춘 메시지·채널·크리에이터 조합 실행 구조"],
-                        ["확인된 성과 · 반응", "출처로 확인된 조회·참여·매출·화제성 지표 요약"],
+                        ["캠페인 실행 개요", f"{target_label} 대상 유사 카테고리 {area_name} 대표 실행 사례"],
+                        ["핵심 실행 전략", "주요 고객 맥락에 맞춘 메시지, 채널, 크리에이터 조합 실행 구조"],
+                        ["확인된 성과 및 반응", "출처로 확인된 조회, 참여, 매출, 화제성 지표 요약"],
                         [f"{project.brand_name} 적용 전략", f"{project.brand_name} {project.product_name} 캠페인 이식 포인트"],
                     ],
                 },

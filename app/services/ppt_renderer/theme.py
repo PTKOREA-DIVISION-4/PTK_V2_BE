@@ -76,5 +76,5 @@ SECTION_BADGE_LABELS: dict[str, str] = {
     "3_COMPETITOR": "3. 경쟁사 분석",
     "4_CONSUMER": "4. 소비자 분석",
     "5_TREND_BENCHMARK": "5. 트렌드 동향 분석",
-    "5_SUMMARY_CONCLUSION": "6. 현황 요약 · 결론",
+    "5_SUMMARY_CONCLUSION": "6. 현황 요약 및 결론",
 }

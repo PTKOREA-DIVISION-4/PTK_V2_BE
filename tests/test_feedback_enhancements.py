@@ -230,7 +230,7 @@ def test_multi_competitor_sns_split_and_brand_marketing_details_and_trend_sectio
     hm_rows[0]["scores"][1]["score"] = 5  # 베타볼트 디지털 캠페인 = 5점 최상
     DeckSynthesizer._sync_heatmap_and_brand_details(deck)
     beta_detail = next(s for s in brand_mkt_slides if "베타볼트" in s.title)
-    assert beta_detail.table_json["rows"][0][1] == "5점 · 최상"
+    assert beta_detail.table_json["rows"][0][1] == "5점 (최상)"
 
     # 3) Own-brand positive/negative cause deep-dive slide exists
     own_sent = next(s for s in deck if s.slide_type == "OWN_SENTIMENT_DEEP_DIVE")

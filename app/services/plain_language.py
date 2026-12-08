@@ -16,11 +16,11 @@ import re
 # (바꿀 말, 쉬운 말). 긴 표현을 먼저 둔다 — 'AS-IS → TO-BE' 가 'AS-IS' 보다 먼저 처리돼야 한다.
 PLAIN_TERMS: tuple[tuple[str, str], ...] = (
     # 예전에 만든 장표의 파트 제목 (영어 괄호 통째로)
-    ("Own Brand & Channels", "제품·채널"),
-    ("Market Size, Demand & Players", "규모·수요·주요 업체"),
-    ("1:1 Deep Dive & 6-Axis Activity", "1:1 심층 비교·마케팅 6분야"),
-    ("VOC & Benchmarks", "소비자 반응·참고 사례"),
-    ("Summary & Appendix", "요약·부록"),
+    ("Own Brand & Channels", "제품, 채널"),
+    ("Market Size, Demand & Players", "규모, 수요, 주요 업체"),
+    ("1:1 Deep Dive & 6-Axis Activity", "1:1 심층 비교, 마케팅 6분야"),
+    ("VOC & Benchmarks", "소비자 반응, 참고 사례"),
+    ("Summary & Appendix", "요약, 부록"),
     # 영어 제목·약어
     ("Executive Summary", "핵심 요약"),
     ("AS-IS → TO-BE", "현재 → 개선 방향"),
@@ -50,14 +50,14 @@ PLAIN_TERMS: tuple[tuple[str, str], ...] = (
     ("다중 API 수집 로그", "자료 수집 기록"),
     ("공개 API", "공개 자료"),
     ("카테고리 ID 매핑", "카테고리 번호 연결"),
-    ("POS/매출", "매장 판매·매출"),
+    ("POS/매출", "매장 판매, 매출"),
     ("사전 QC", "사전 품질 점검"),
     ("QC", "품질 점검"),
     ("SoS", "검색 점유율"),
     ("SOV", "언급 점유율"),
     ("UGC", "소비자 게시물"),
     ("ER", "반응률"),
-    ("News/PR", "뉴스·홍보"),
+    ("News/PR", "뉴스, 홍보"),
     ("PR", "홍보"),
     ("IG", "인스타그램"),
     # 내부 도구·코드 이름 (보고서 독자는 알 필요가 없음)
@@ -105,9 +105,9 @@ PLAIN_TERMS: tuple[tuple[str, str], ...] = (
     ("편중", "쏠림"),
     ("정량", "수치"),
     ("정성", "내용"),
-    ("감성 분포", "긍정·부정 분포"),
-    ("감성 비율", "긍정·부정 비율"),
-    ("감성 분류", "긍정·부정 분류"),
+    ("감성 분포", "긍정, 부정 분포"),
+    ("감성 비율", "긍정, 부정 비율"),
+    ("감성 분류", "긍정, 부정 분류"),
 )
 
 # 쉬운 말이 앞에 이미 있는 괄호 속 약어 — '검색 점유율(SoS)' 는 '검색 점유율' 로
@@ -115,6 +115,43 @@ _PAREN_ACRONYM_RE = re.compile(r"\s?\((?:SoS|SOV|ER|VOC|USP|KBF|KPI|CAGR|UGC|PR|
 
 _ASCII_TERM = re.compile(r"^[A-Za-z][A-Za-z\- &>→]*$")
 _URL_RE = re.compile(r"https?://\S+")
+_MIDDLE_DOT_RE = re.compile(r"[\u00b7\u318d\u2027\u30fb]")
+_SCORE_GRADE_DOT_RE = re.compile(r"(\d+점)\s*[\u00b7\u318d\u2027\u30fb]+\s*([가-힣]+)")
+_PART_DOT_RE = re.compile(r"(PART\s*\d+|표지)\s*[\u00b7\u318d\u2027\u30fb]+\s*")
+
+
+def strip_middle_dots(text: str | None) -> str:
+    """장표 문구의 가운뎃점(·, ㆍ, ‧, ・)을 자연스러운 한국어 구분(쉼표·괄호·대시)으로 바꾼다. URL 은 유지."""
+    if not text:
+        return text or ""
+    s = str(text)
+    if not _MIDDLE_DOT_RE.search(s):
+        return s
+    urls: dict[str, str] = {}
+
+    def _mask(m: re.Match[str]) -> str:
+        key = f"\x00MD{len(urls)}\x00"
+        urls[key] = m.group(0)
+        return key
+
+    s = _URL_RE.sub(_mask, s)
+    s = _SCORE_GRADE_DOT_RE.sub(r"\1 (\2)", s)
+    s = _PART_DOT_RE.sub(r"\1 — ", s)
+    s = re.sub(r"^\s*[\u00b7\u318d\u2027\u30fb]+\s*|\s*[\u00b7\u318d\u2027\u30fb]+\s*$", "", s)
+    s = re.sub(r"\s*[\u00b7\u318d\u2027\u30fb]+\s*", ", ", s)
+    s = re.sub(r",\s*,+", ", ", s)
+    s = re.sub(r"[ \t]{2,}", " ", s).strip()
+    for key, url in urls.items():
+        s = s.replace(key, url)
+    return s
+
+
+def find_middle_dots(text: str | None) -> list[str]:
+    """URL 을 제외하고 남아 있는 가운뎃점 목록 (검사·테스트용)."""
+    if not text:
+        return []
+    s = _URL_RE.sub(" ", str(text))
+    return _MIDDLE_DOT_RE.findall(s)
 
 # 받침에 따라 바뀌는 조사: (받침 없음, 받침 있음)
 _PARTICLES = (("는", "은"), ("가", "이"), ("를", "을"), ("와", "과"), ("로", "으로"))
@@ -186,6 +223,7 @@ def to_plain_korean(text: str | None) -> str:
     for pattern, new in _COMPILED:
         if pattern.search(s):
             s = _replace_one(s, pattern, new)
+    s = strip_middle_dots(s)
     s = re.sub(r"[ \t]{2,}", " ", s).strip()
     for key, url in urls.items():
         s = s.replace(key, url)
@@ -218,6 +256,9 @@ AUTHORED_METADATA_KEYS = {
     "summary",
     "subtitle",
     "macro_label",
+    "campaign_name",
+    "target_channel",
+    "area",
 }
 
 
@@ -301,7 +342,12 @@ def plain_slide_fields(slide: object) -> dict[str, object]:
         out["table_json"] = {
             **table,
             "headers": [_plain_cell(h) for h in (table.get("headers") or [])],
-            "rows": (table.get("rows") or [])
+            "rows": [
+                [strip_middle_dots(c) if isinstance(c, str) else c for c in row]
+                if isinstance(row, list)
+                else row
+                for row in (table.get("rows") or [])
+            ]
             if is_appendix
             else [[_plain_cell(c) for c in row] if isinstance(row, list) else row for row in (table.get("rows") or [])],
         }

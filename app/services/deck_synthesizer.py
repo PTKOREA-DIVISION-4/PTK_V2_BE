@@ -67,7 +67,9 @@ PPT_STYLE_PROMPT_RULES = (
     "무관 기사·타사 기사 혼재, 선별·추가 수집·추가 점검 필요, 분석 한계 같은 표현 금지 "
     "(나쁜 예: '총 보도 41건 = 고유 이슈 41건', '타사 기사 혼재 — 선별 필요', '인스타 표본 없음'). "
     "근거가 없는 항목은 표 셀 '-' 로 두거나 그 문장을 아예 빼고, 브랜드와 무관한 자료(행사 이름에만 브랜드가 붙은 기사, 다른 회사 기사)는 언급하지 않음. "
-    "내부 채널 키(naver_blog, community_web 등)는 쓰지 않고 한글 이름(네이버 블로그, 웹 문서 등)으로 씀."
+    "내부 채널 키(naver_blog, community_web 등)는 쓰지 않고 한글 이름(네이버 블로그, 웹 문서 등)으로 씀.\n"
+    "12) 가운뎃점(·) 절대 금지: 제목, 헤드카피, 본문, 표, 각주 어디에도 가운뎃점('·', 'ㆍ')을 절대 쓰지 않음. "
+    "단어 나열은 쉼표(', ')나 공백, '및'으로 자연스럽게 작성 (예: '캠페인, 이벤트, SNS' / '긍정 및 부정 반응')."
 )
 
 SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
@@ -647,7 +649,7 @@ class DeckSynthesizer:
                 ax_name = str(r[0])
                 sc_val = score_map.get((brand, ax_name))
                 if sc_val is not None:
-                    updated_rows.append([ax_name, f"{sc_val}점 · {score_to_marketing_grade(sc_val)}", r[2]])
+                    updated_rows.append([ax_name, f"{sc_val}점 ({score_to_marketing_grade(sc_val)})", r[2]])
                 else:
                     updated_rows.append(r)
             slide.table_json = {**slide.table_json, "rows": updated_rows}
@@ -1202,7 +1204,7 @@ class DeckSynthesizer:
             "- competitor_press: {headcopy, bullets(3개 — 자사 vs 경쟁사 언론 보도량 및 PR 메시지 차이), footnote}\n"
             "- competitor_marketing_6: {headcopy, "
             f"heatmap_scores:[{{axis, scores:[{{brand, score(1~5 정수), note(점수 근거가 된 실제 활동 <=34자, 근거 없으면 '')}}]}}] "
-            f"(정확히 6축: 디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업, 바이럴·커뮤니티, 미디어·PR x 브랜드 {brands}), bullets(3개), footnote}}\n"
+            f"(정확히 6축: 디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업, 입소문, 커뮤니티, 미디어, 홍보 x 브랜드 {brands}), bullets(3개), footnote}}\n"
             "- competitor_marketing_detail: {headcopy, table:{headers:['마케팅 축','경쟁사 대표 실행 사례','자사 전략 시사점'], rows(수집 원문으로 확인된 사례만 2~3행)}, bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
@@ -1471,7 +1473,7 @@ class DeckSynthesizer:
                                 polish_korean_ppt_style(ax_obj.get("evidence_detail"), convert_endings=False),
                                 78,
                             ) or "-"
-                            new_rows.append([ax_name, f"{sc_val}점 · {grade}", detail])
+                            new_rows.append([ax_name, f"{sc_val}점 ({grade})", detail])
                             meta_axes.append({"axis": ax_name, "score": sc_val, "grade": grade, "summary": detail})
                         slide.table_json = {
                             "headers": ["마케팅 영역", "등급", "대표 캠페인·실행 사례 및 근거"],
@@ -1531,9 +1533,9 @@ class DeckSynthesizer:
                     slide.table_json = {
                         "headers": ["심층 분석 항목", "세부 실행 내용 및 근거"],
                         "rows": [
-                            ["캠페인 · 실행 개요", overview_txt],
+                            ["캠페인 실행 개요", overview_txt],
                             ["핵심 실행 전략", strategy_txt],
-                            ["확인된 성과 · 반응", perf_txt],
+                            ["확인된 성과 및 반응", perf_txt],
                             [f"{project.brand_name} 적용 전략", apply_txt],
                         ],
                     }
