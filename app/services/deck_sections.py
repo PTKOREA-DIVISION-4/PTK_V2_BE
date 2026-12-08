@@ -93,49 +93,132 @@ _JARGON_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("수집된 자료에 따르면", ""),
 )
 
-_ENDING_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"불가하다(?=\.?\s*$)"), "불가"),
-    (re.compile(r"불가합니다(?=\.?\s*$)"), "불가"),
-    (re.compile(r"필요하다(?=\.?\s*$)"), "필요"),
-    (re.compile(r"필요합니다(?=\.?\s*$)"), "필요"),
-    (re.compile(r"가능하다(?=\.?\s*$)"), "가능"),
-    (re.compile(r"가능합니다(?=\.?\s*$)"), "가능"),
-    (re.compile(r"중요하다(?=\.?\s*$)"), "중요"),
-    (re.compile(r"유효하다(?=\.?\s*$)"), "유효"),
-    (re.compile(r"부족하다(?=\.?\s*$)"), "부족"),
-    (re.compile(r"다양하다(?=\.?\s*$)"), "다양"),
-    (re.compile(r"뚜렷하다(?=\.?\s*$)"), "뚜렷"),
-    (re.compile(r"우세하다(?=\.?\s*$)"), "우세"),
-    (re.compile(r"양호하다(?=\.?\s*$)"), "양호"),
-    (re.compile(r"저조하다(?=\.?\s*$)"), "저조"),
-    (re.compile(r"미미하다(?=\.?\s*$)"), "미미"),
-    (re.compile(r"있습니다(?=\.?\s*$)"), "있음"),
-    (re.compile(r"있다(?=\.?\s*$)"), "있음"),
-    (re.compile(r"없습니다(?=\.?\s*$)"), "없음"),
-    (re.compile(r"없다(?=\.?\s*$)"), "없음"),
-    (re.compile(r"분석된다(?=\.?\s*$)"), "분석됨"),
-    (re.compile(r"확인된다(?=\.?\s*$)"), "확인됨"),
-    (re.compile(r"추정된다(?=\.?\s*$)"), "추정됨"),
-    (re.compile(r"집계된다(?=\.?\s*$)"), "집계됨"),
-    (re.compile(r"판단된다(?=\.?\s*$)"), "판단됨"),
-    (re.compile(r"예상된다(?=\.?\s*$)"), "예상됨"),
-    (re.compile(r"해석된다(?=\.?\s*$)"), "해석됨"),
-    (re.compile(r"요구된다(?=\.?\s*$)"), "요구됨"),
-    (re.compile(r"됩니다(?=\.?\s*$)"), "됨"),
-    (re.compile(r"된다(?=\.?\s*$)"), "됨"),
-    (re.compile(r"합니다(?=\.?\s*$)"), "함"),
-    (re.compile(r"한다(?=\.?\s*$)"), "함"),
-    (re.compile(r"달한다(?=\.?\s*$)"), "달함"),
-    (re.compile(r"보인다(?=\.?\s*$)"), "보임"),
-    (re.compile(r"나타난다(?=\.?\s*$)"), "나타남"),
-    (re.compile(r"높다(?=\.?\s*$)"), "높음"),
-    (re.compile(r"낮다(?=\.?\s*$)"), "낮음"),
-    (re.compile(r"크다(?=\.?\s*$)"), "큼"),
-    (re.compile(r"적다(?=\.?\s*$)"), "적음"),
-    (re.compile(r"많다(?=\.?\s*$)"), "많음"),
-    (re.compile(r"([가-힣])이다(?=\.?\s*$)"), r"\1임"),
-    (re.compile(r"([가-힣])입니다(?=\.?\s*$)"), r"\1임"),
+# 실질 명사(체언) 자체가 '함/음/임'으로 끝나는 단어는 동사/형용사 명사형과 구분해 유지한다.
+_REAL_NOUN_M_WHITELIST: frozenset[str] = frozenset(
+    {
+        "포함", "결함", "경험", "쏠림", "흐름", "움직임", "책임", "모임", "믿음", "묶음",
+        "느낌", "부담", "가감", "보람", "바램", "바람", "위임", "사임", "전임", "신임",
+        "선임", "담임", "후임", "취임", "마음", "음식", "이름", "그림", "도움", "기쁨",
+        "아쉬움", "어려움", "가벼움", "무거움", "부드러움",
+    }
 )
+
+_ENDING_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?:할\s+수|수)\s*(?:있다|있습니다|있음)(?=\.?\s*$)"), "가능"),
+    (re.compile(r"(?:할\s+수|수)\s*(?:없다|없습니다|없음)(?=\.?\s*$)"), "불가"),
+    (re.compile(r"(격차|차이|비중|규모|영향)(?:가|이)?\s*(?:더\s*)?(?:크다|큽니다|큼)(?=\.?\s*$)"), r"\1 확대"),
+    (re.compile(r"더\s*(?:크다|큽니다|큼)(?=\.?\s*$)"), "격차 확대"),
+    (re.compile(r"(?:로|으로)\s+(?:바꾼다|바꿉니다|바꾸다|바꿈)(?=\.?\s*$)"), " 전환"),
+    (re.compile(r"([가-힣]+)(?:을|를)\s+(?:바꾼다|바꿉니다|바꾸다|바꿈)(?=\.?\s*$)"), r"\1 전환"),
+    (re.compile(r"(?:바꾼다|바꿉니다|바꾸다|바꿈)(?=\.?\s*$)"), "전환"),
+    (re.compile(r"불가(?:하다|합니다|함)(?=\.?\s*$)"), "불가"),
+    (re.compile(r"필요(?:하다|합니다|함)(?=\.?\s*$)"), "필요"),
+    (re.compile(r"시급(?:하다|합니다|함)(?=\.?\s*$)"), "시급"),
+    (re.compile(r"가능(?:하다|합니다|함)(?=\.?\s*$)"), "가능"),
+    (re.compile(r"중요(?:하다|합니다|함)(?=\.?\s*$)"), "핵심 과제"),
+    (re.compile(r"유효(?:하다|합니다|함)(?=\.?\s*$)"), "유효 전략"),
+    (re.compile(r"부족(?:하다|합니다|함)(?=\.?\s*$)"), "부족"),
+    (re.compile(r"다양(?:하다|합니다|함)(?=\.?\s*$)"), "다양한 구성"),
+    (re.compile(r"뚜렷(?:하다|합니다|함)(?=\.?\s*$)"), "선명한 양상"),
+    (re.compile(r"우세(?:하다|합니다|함)(?=\.?\s*$)"), "우위"),
+    (re.compile(r"양호(?:하다|합니다|함)(?=\.?\s*$)"), "양호"),
+    (re.compile(r"저조(?:하다|합니다|함)(?=\.?\s*$)"), "저조"),
+    (re.compile(r"미미(?:하다|합니다|함)(?=\.?\s*$)"), "미미"),
+    (re.compile(r"차지(?:한다|합니다|함)(?=\.?\s*$)"), "점유"),
+    (re.compile(r"못(?:한다|합니다|함)(?=\.?\s*$)"), "불가"),
+    (re.compile(r"에\s*달(?:한다|합니다|함)(?=\.?\s*$)"), " 기록"),
+    (re.compile(r"(?:근거|자료|데이터|사례|정보)(?:가|이)?\s*(?:없다|없습니다|없음)(?=\.?\s*$)"), "근거 미확인"),
+    (re.compile(r"([가-힣]+)(?:가|이)\s*(?:없다|없습니다|없음)(?=\.?\s*$)"), r"\1 부재"),
+    (re.compile(r"([가-힣]+)(?:가|이)\s*(?:있다|있습니다|있음)(?=\.?\s*$)"), r"\1 보유"),
+    (re.compile(r"(?:있다|있습니다|있음)(?=\.?\s*$)"), "존재"),
+    (re.compile(r"(?:없다|없습니다|없음)(?=\.?\s*$)"), "부재"),
+    (re.compile(r"(?:로|으로)\s*분석(?:된다|됩니다|됨)(?=\.?\s*$)"), " 분석"),
+    (re.compile(r"(?:로|으로)\s*확인(?:된다|됩니다|됨)(?=\.?\s*$)"), " 확인"),
+    (re.compile(r"(?:로|으로)\s*추정(?:된다|됩니다|됨)(?=\.?\s*$)"), " 추정"),
+    (re.compile(r"(?:로|으로)\s*집계(?:된다|됩니다|됨)(?=\.?\s*$)"), " 집계"),
+    (re.compile(r"(?:로|으로)\s*판단(?:된다|됩니다|됨)(?=\.?\s*$)"), " 판단"),
+    (re.compile(r"(?:로|으로)\s*예상(?:된다|됩니다|됨)(?=\.?\s*$)"), " 전망"),
+    (re.compile(r"(?:로|으로)\s*해석(?:된다|됩니다|됨)(?=\.?\s*$)"), " 해석"),
+    (re.compile(r"(?:가|이)?\s*요구(?:된다|됩니다|됨)(?=\.?\s*$)"), " 필요"),
+    (re.compile(r"분석(?:된다|됩니다|됨)(?=\.?\s*$)"), "분석"),
+    (re.compile(r"확인(?:된다|됩니다|됨)(?=\.?\s*$)"), "확인"),
+    (re.compile(r"추정(?:된다|됩니다|됨)(?=\.?\s*$)"), "추정"),
+    (re.compile(r"집계(?:된다|됩니다|됨)(?=\.?\s*$)"), "집계"),
+    (re.compile(r"판단(?:된다|됩니다|됨)(?=\.?\s*$)"), "판단"),
+    (re.compile(r"예상(?:된다|됩니다|됨)(?=\.?\s*$)"), "전망"),
+    (re.compile(r"해석(?:된다|됩니다|됨)(?=\.?\s*$)"), "해석"),
+    (re.compile(r"([가-힣]+)(?:를|을)?\s*보(?:인다|입니다|임)(?=\.?\s*$)"), r"\1 양상"),
+    (re.compile(r"보(?:인다|입니다|임)(?=\.?\s*$)"), "관측"),
+    (re.compile(r"나타(?:난다|납니다|남)(?=\.?\s*$)"), "관측"),
+    (re.compile(r"([가-힣]+)(?:가|이)\s*더\s*높(?:다|습니다|음)(?=\.?\s*$)"), r"\1 우위"),
+    (re.compile(r"([가-힣]+)(?:가|이)\s*높(?:다|습니다|음)(?=\.?\s*$)"), r"\1 고수준"),
+    (re.compile(r"([가-힣]+)(?:가|이)\s*낮(?:다|습니다|음)(?=\.?\s*$)"), r"\1 저조"),
+    (re.compile(r"높(?:다|습니다|음)(?=\.?\s*$)"), "고수준"),
+    (re.compile(r"낮(?:다|습니다|음)(?=\.?\s*$)"), "저조"),
+    (re.compile(r"(?:크다|큽니다|큼)(?=\.?\s*$)"), "규모 확대"),
+    (re.compile(r"적(?:다|습니다|음)(?=\.?\s*$)"), "소규모"),
+    (re.compile(r"많(?:다|습니다|음)(?=\.?\s*$)"), "다수"),
+)
+
+_SINO_HADA_DOEDA_RE = re.compile(r"([가-힣]{2,})(?:된다|됩니다|됨|한다|합니다|함)(?=\.?\s*$)")
+_COPULA_IM_RE = re.compile(r"([가-힣]{2,})(?:이다|입니다|임)(?=\.?\s*$)")
+_FORBIDDEN_VERBAL_M_TAIL_RE = re.compile(
+    r"(?:^|\s)([가-힣]*(?:함|됨|임|큼|바꿈|있음|없음|높음|낮음|보임|나타남|달함|많음|적음|한다|된다|이다|다))(?=[.!?]?\s*$)"
+)
+
+
+def _enforce_clause_nominal_ending(clause: str) -> str:
+    """단일 문장/절 끝의 '~다/~함/~음/~됨/~임/~큼/~바꿈'을 순수 명사(체언) 종결로 변환한다."""
+    t = clause.strip()
+    if not t:
+        return ""
+    for pat, repl in _ENDING_REPLACEMENTS:
+        if pat.search(t):
+            t = pat.sub(repl, t).strip()
+            break
+    else:
+        last_tok = t.rstrip(".").split()[-1] if t.rstrip(".").split() else ""
+        if last_tok not in _REAL_NOUN_M_WHITELIST:
+            if _SINO_HADA_DOEDA_RE.search(t):
+                t = _SINO_HADA_DOEDA_RE.sub(r"\1", t).strip()
+            elif _COPULA_IM_RE.search(t):
+                t = _COPULA_IM_RE.sub(r"\1", t).strip()
+    if t.endswith(".") and not t.endswith("..") and not re.search(r"\d\.$", t):
+        t = t[:-1].rstrip()
+    return re.sub(r"[ \t]{2,}", " ", t).strip()
+
+
+def enforce_nominal_ending(text: str | None) -> str:
+    """문장(복문 포함)의 끝을 순수 체언/명사구 종결형으로 통일한다."""
+    t = (text or "").strip()
+    if not t or t.startswith(("http://", "https://")):
+        return t
+    # 줄바꿈이 있는 경우 각 줄과 각 문장('.', '. ') 단위를 모두 명사 종결로 다듬는다
+    out_lines: list[str] = []
+    for line in t.split("\n"):
+        clauses = re.split(r"(?<=[가-힣A-Za-z0-9%\)])\.\s+", line.strip())
+        converted = [_enforce_clause_nominal_ending(c) for c in clauses if c.strip()]
+        out_lines.append(". ".join(c for c in converted if c))
+    return "\n".join(out_lines).strip()
+
+
+def find_verbal_nominal_endings(text: str | None) -> list[str]:
+    """문장 끝에 남은 금지 어미('~다', '~함', '~음', '~됨', '~임', '~큼', '~바꿈') 탐지 (검증/테스트용)."""
+    if not text or str(text).strip().startswith(("http://", "https://")):
+        return []
+    hits: list[str] = []
+    for line in str(text).split("\n"):
+        for clause in re.split(r"(?<=[가-힣A-Za-z0-9%\)])\.\s+", line.strip()):
+            c = clause.strip().rstrip(".")
+            if not c:
+                continue
+            last_tok = c.split()[-1]
+            if last_tok in _REAL_NOUN_M_WHITELIST:
+                continue
+            m = _FORBIDDEN_VERBAL_M_TAIL_RE.search(c)
+            if m:
+                hits.append(m.group(1))
+    return hits
 
 
 def _format_publisher_or_host(raw: str | None) -> str:
@@ -215,12 +298,14 @@ def clean_slide_text(text: str | None) -> str:
     cleaned = cleaned.replace("###", "").replace("##", "").replace("# ", "")
     cleaned = re.sub(r"\.{2,}", "…", cleaned)
     cleaned = strip_middle_dots(cleaned)
-    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    cleaned = re.sub(r"\r\n?", "\n", cleaned)
+    cleaned = re.sub(r"[ \t]*\n+[ \t]*", "\n", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
     return cleaned
 
 
 def polish_korean_ppt_style(text: str | None, *, convert_endings: bool = True) -> str:
-    """Replace AI/system jargon and convert prose ~다 endings to crisp PPT noun endings."""
+    """Replace AI/system jargon and convert prose ~다/~함/~음 endings to pure PPT noun endings."""
     t = clean_slide_text(text)
     if not t:
         return ""
@@ -229,12 +314,9 @@ def polish_korean_ppt_style(text: str | None, *, convert_endings: bool = True) -
     for old, new in _JARGON_REPLACEMENTS:
         if old in t:
             t = t.replace(old, new)
-    t = re.sub(r"\s{2,}", " ", t).strip()
+    t = re.sub(r"[ \t]{2,}", " ", t).strip()
     if convert_endings and t:
-        for pat, repl in _ENDING_REPLACEMENTS:
-            t = pat.sub(repl, t)
-        if t.endswith(".") and not t.endswith("..") and not re.search(r"\d\.$", t):
-            t = t[:-1].rstrip()
+        t = enforce_nominal_ending(t)
     return t
 
 
@@ -463,19 +545,22 @@ def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
         slide.kpi_cards_json = filtered_kpis
     if slide.table_json and isinstance(slide.table_json, dict):
         is_app = slide.slide_type == "APPENDIX_SOURCES"
+        is_verbatim_quote_tbl = slide.slide_type == "CONSUMER_VOC_VOICES"
         rows = slide.table_json.get("rows") or []
         polished_rows = []
         for row in rows:
             if not isinstance(row, list):
                 continue
-            polished_rows.append(
-                [
-                    _clean_and_localize(str(cell), convert_endings=False)
-                    if not (str(cell).startswith("http://") or str(cell).startswith("https://"))
-                    else str(cell)
-                    for cell in row
-                ]
-            )
+            row_cells: list[str] = []
+            for c_idx, cell in enumerate(row):
+                raw_s = str(cell)
+                if raw_s.startswith(("http://", "https://")):
+                    row_cells.append(raw_s)
+                    continue
+                is_quote_cell = is_verbatim_quote_tbl or raw_s.lstrip().startswith(("[", "\"", "'", "“", "‘"))
+                should_convert = (not is_app) and (not is_quote_cell) and c_idx > 0
+                row_cells.append(_clean_and_localize(raw_s, convert_endings=should_convert))
+            polished_rows.append(row_cells)
         if not is_app:
             polished_rows = [
                 [cell if c_idx == 0 else normalize_missing_cell(cell) for c_idx, cell in enumerate(row)]
@@ -678,31 +763,48 @@ def attach_verified_source_urls(
 
 
 def _sns_cards_for_posts(
-    posts: list[SnsTopPost], asset_by_id: dict[str, MediaAsset]
+    posts: list[SnsTopPost],
+    asset_by_id: dict[str, MediaAsset],
+    *,
+    follower_count: int | None = None,
+    transcript_by_url: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    return [
-        {
-            "asset_type": "SNS_TOP5_CARD",
-            "title": f"TOP {p.rank_order} | {p.brand_label}",
-            "local_path": (
-                asset_by_id[p.media_asset_id].local_path
-                if p.media_asset_id in asset_by_id
-                else None
-            ),
-            "caption": format_post_metrics_caption(p),
-            "annotation_text": smart_truncate(clean_sns_text(p.caption), 48),
-            "metadata": {
-                "is_collab": p.is_creator_collab,
-                "post_url": p.post_url,
-                "platform": p.platform,
-                "brand_label": p.brand_label,
-                "views": p.views,
-                "likes": p.likes,
-                "comments": p.comments,
-            },
-        }
-        for p in posts[:5]
-    ]
+    t_map = transcript_by_url or {}
+    cards: list[dict[str, Any]] = []
+    for p in posts[:5]:
+        raw_cap = clean_sns_text(p.caption)
+        transcript = t_map.get(p.post_url, "")
+        fallback_info = SnsRankingService.summarize_post_fallback(
+            p, followers=follower_count, transcript=transcript
+        )
+        summary_txt = polish_korean_ppt_style(fallback_info["content_summary"]) or smart_truncate(raw_cap, 44)
+        why_txt = polish_korean_ppt_style(fallback_info["why_trending"])
+        cards.append(
+            {
+                "asset_type": "SNS_TOP5_CARD",
+                "title": f"TOP {p.rank_order} | {p.brand_label}",
+                "local_path": (
+                    asset_by_id[p.media_asset_id].local_path
+                    if p.media_asset_id in asset_by_id
+                    else None
+                ),
+                "caption": format_post_metrics_caption(p),
+                "annotation_text": summary_txt,
+                "metadata": {
+                    "is_collab": p.is_creator_collab,
+                    "post_url": p.post_url,
+                    "platform": p.platform,
+                    "brand_label": p.brand_label,
+                    "views": p.views,
+                    "likes": p.likes,
+                    "comments": p.comments,
+                    "content_summary": summary_txt,
+                    "why_trending": why_txt,
+                    "original_caption": raw_cap[:240],
+                },
+            }
+        )
+    return cards
 
 
 def _sns_bullets_for_posts(
@@ -1013,12 +1115,23 @@ def build_own_section_slides(
     )
     order += 1
 
+    transcript_by_url: dict[str, str] = {}
+    for src in sources:
+        meta = src.metadata_json if isinstance(src.metadata_json, dict) else {}
+        if src.source_url and meta.get("transcript_excerpt"):
+            transcript_by_url[src.source_url] = str(meta["transcript_excerpt"])
+
     # 1-5. 공식 인스타그램 TOP 5
     ig_posts = [p for p in own_sns if p.platform.upper() == "INSTAGRAM"]
     ig_anomaly = SnsRankingService.analyze_sns_anomalies(
         ig_posts, follower_count=own_followers_by_plat.get("INSTAGRAM")
     )
-    ig_cards = _sns_cards_for_posts(ig_posts, asset_by_id)
+    ig_cards = _sns_cards_for_posts(
+        ig_posts,
+        asset_by_id,
+        follower_count=own_followers_by_plat.get("INSTAGRAM"),
+        transcript_by_url=transcript_by_url,
+    )
     if ig_cards:
         ig_cards[0]["metadata"]["anomaly"] = ig_anomaly
     ig_bullets = _sns_bullets_for_posts(
@@ -1061,7 +1174,12 @@ def build_own_section_slides(
     yt_anomaly = SnsRankingService.analyze_sns_anomalies(
         yt_posts, follower_count=own_followers_by_plat.get("YOUTUBE")
     )
-    yt_cards = _sns_cards_for_posts(yt_posts, asset_by_id)
+    yt_cards = _sns_cards_for_posts(
+        yt_posts,
+        asset_by_id,
+        follower_count=own_followers_by_plat.get("YOUTUBE"),
+        transcript_by_url=transcript_by_url,
+    )
     if yt_cards:
         yt_cards[0]["metadata"]["anomaly"] = yt_anomaly
     yt_bullets = _sns_bullets_for_posts(
@@ -1100,7 +1218,7 @@ def build_own_section_slides(
     order += 1
 
     # 1-7. 크리에이터 협업 & 캠페인 — 표 대신 TOP 5와 같은 썸네일 카드, 1번 카드 강조
-    collab_cards = _sns_cards_for_posts(collab_sns, asset_by_id)
+    collab_cards = _sns_cards_for_posts(collab_sns, asset_by_id, transcript_by_url=transcript_by_url)
     for c_idx, card in enumerate(collab_cards):
         card["title"] = f"협업 {c_idx + 1} | {card['metadata'].get('brand_label') or project.brand_name}"
         card["metadata"]["is_highlight"] = c_idx == 0
@@ -1511,6 +1629,18 @@ def build_competitor_section_slides(
         if bl not in ordered_comp_labels:
             ordered_comp_labels.append(bl)
 
+    comp_followers_by_brand: dict[str, int] = {}
+    comp_transcript_by_url: dict[str, str] = {}
+    for src in sources:
+        meta = src.metadata_json if isinstance(src.metadata_json, dict) else {}
+        if meta.get("is_account_profile") and meta.get("owner_type") == "COMPETITOR":
+            bl = str(meta.get("brand_label") or "").strip()
+            fl = int(meta.get("followers") or 0)
+            if bl and fl > comp_followers_by_brand.get(bl, 0):
+                comp_followers_by_brand[bl] = fl
+        if src.source_url and meta.get("transcript_excerpt"):
+            comp_transcript_by_url[src.source_url] = str(meta["transcript_excerpt"])
+
     if ordered_comp_labels:
         total_comp_sns_slides = len(ordered_comp_labels)
         for b_idx, b_label in enumerate(ordered_comp_labels, start=1):
@@ -1535,7 +1665,12 @@ def build_competitor_section_slides(
                         empty_claim=f"{b_label} 관심도 비교는 3-1 검색 점유율에서 확인",
                         platform_label=f"{b_label} {plat_str}",
                     ),
-                    visual_assets_json=_sns_cards_for_posts(b_posts, asset_by_id),
+                    visual_assets_json=_sns_cards_for_posts(
+                        b_posts,
+                        asset_by_id,
+                        follower_count=comp_followers_by_brand.get(b_label),
+                        transcript_by_url=comp_transcript_by_url,
+                    ),
                     footnote=f"출처: {b_label} 공식 {plat_str} 기간 내 인기 게시물 TOP {len(b_posts)}",
                 )
             )

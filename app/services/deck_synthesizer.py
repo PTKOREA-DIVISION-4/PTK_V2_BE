@@ -44,12 +44,18 @@ from app.services.deck_blueprint import (
     sanitize_slide_draft,
     smart_truncate,
 )
+from app.services.deck_linebreak_polisher import (
+    apply_nominal_polish_updates,
+    collect_slides_needing_nominal_polish,
+)
 
 logger = logging.getLogger(__name__)
 
 PPT_STYLE_PROMPT_RULES = (
     "[작성 규칙 — PTKOREA 실무 보고서 기준]\n"
-    "1) 어미 통일: 모든 headcopy·bullet claim은 반드시 명사형 종결(~함, ~음, ~증가, ~우위, ~필요, ~집중)로 끝냄. '~다.', '~입니다.', '~됩니다.' 서술형 절대 금지.\n"
+    "1) 어미 통일 (순수 체언/명사 종결): 모든 headcopy, bullet claim, 표 셀, 요약 문장은 반드시 순수 명사(예: ~ 확대, ~ 전환, ~ 우위, ~ 공백, ~ 필요, ~ 기록, ~ 수준, ~ 확보, ~ 부족)로 끝냄. "
+    "서술형('~다.', '~입니다.', '~됩니다.')과 동명사 어미('~함', '~음', '~됨', '~임', '~큼', '~바꿈', '~보임', '~높음', '~낮음', '~없음', '~있음')은 절대 금지 "
+    "(나쁜 예: '비중이 더 큼', '포지션을 바꿈', '성장이 두드러짐', '적용이 필요함' -> 좋은 예: '비중 우위', '포지션 전환', '성장 가속', '적용 필요').\n"
     "2) AI 말투/메타 용어 금지: '단일 분석 타겟', '비교 경쟁 세트', '수집·검증 원천', '관찰된 특징', '트랙 분기', '제공된 자료에 따르면', 당연한 배경 설명('분석 대상은 OOO다') 사용 금지.\n"
     "3) 글자 수 하드 리밋 (말줄임표 '…' 원천 차단): headcopy 44자 이내, bullet claim 45자 이내(핵심 제목 22자 + 부연 23자 형태 권장), 표 셀 32자 이내 완결 어구로 작성.\n"
     "4) 핵심 결론(So What) 압축: 표·차트가 있는 장표는 이미 표에 나온 숫자를 하단 bullet에서 단순 반복하지 말고, '그래서 무엇을 의미하는가(So What)' 핵심 시사점 2개만 압축 작성.\n"
@@ -342,7 +348,7 @@ def _sanitize_heatmap_rows(raw_rows: Any, brands: list[str]) -> list[dict[str, A
             cell: dict[str, Any] = {"brand": b, "score": val}
             note = clean_slide_text(sc_obj.get("note")) if isinstance(sc_obj, dict) else ""
             if note:
-                cell["note"] = smart_truncate(polish_korean_ppt_style(note, convert_endings=False), 40)
+                cell["note"] = smart_truncate(polish_korean_ppt_style(note), 40)
             scores.append(cell)
         out.append({"axis": axis, "scores": scores})
     return out
@@ -504,26 +510,43 @@ class DeckSynthesizer:
         )
 
         rendered_comp_sns_slides: list[dict[str, Any]] = []
+        rendered_own_sns_slides: dict[str, list[dict[str, Any]]] = {}
         known_brands = canonical_brand_list(project)
+        sns_meta_by_url = {
+            str(s.source_url or "").strip(): (s.metadata_json if isinstance(s.metadata_json, dict) else {})
+            for s in sources
+            if str(s.source_url or "").strip()
+        }
         for s in deck:
-            if s.slide_type != "COMPETITOR_SNS_TOP5":
+            if s.slide_type not in {"COMPETITOR_SNS_TOP5", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "OWN_CREATOR_COLLABS"}:
                 continue
             r_brands = extract_rendered_sns_brands(s, known_brands)
             cards = [
                 {
+                    "rank": (a.get("metadata") or {}).get("rank_order") or idx,
                     "brand": str((a.get("metadata") or {}).get("brand_label") or ""),
                     "platform": str((a.get("metadata") or {}).get("platform") or ""),
                     "title": a.get("title"),
-                    "caption": a.get("annotation_text"),
+                    "caption": str((a.get("metadata") or {}).get("original_caption") or a.get("annotation_text") or ""),
                     "metrics": a.get("caption"),
+                    "hashtags": (sns_meta_by_url.get(str(a.get("source_url") or "").strip(), {}).get("hashtags") or [])[:6],
+                    "transcript": str(
+                        sns_meta_by_url.get(str(a.get("source_url") or "").strip(), {}).get("transcript_excerpt") or ""
+                    )[:400],
                 }
-                for a in (s.visual_assets_json or [])
-                if isinstance(a, dict) and a.get("asset_type") == "SNS_TOP5_CARD"
+                for idx, a in enumerate(
+                    (a for a in (s.visual_assets_json or []) if isinstance(a, dict) and a.get("asset_type") == "SNS_TOP5_CARD"),
+                    start=1,
+                )
             ]
-            rendered_comp_sns_slides.append(
-                {"slide_id": s.id, "brands": r_brands, "cards": cards}
-            )
+            if s.slide_type == "COMPETITOR_SNS_TOP5":
+                rendered_comp_sns_slides.append(
+                    {"slide_id": s.id, "brands": r_brands, "cards": cards}
+                )
+            else:
+                rendered_own_sns_slides[s.slide_type] = cards
         ctx["rendered_comp_sns_slides"] = rendered_comp_sns_slides
+        ctx["rendered_own_sns_slides"] = rendered_own_sns_slides
 
         merge_lock = asyncio.Lock()
         stage1_runners = [
@@ -602,6 +625,94 @@ class DeckSynthesizer:
         )
         apply_brand_name_guard(deck, project)
         return [sanitize_slide_draft(s) for s in deck]
+
+    async def polish_nominal_endings_with_llm(self, slides: list[SlideDraft]) -> list[SlideDraft]:
+        """최종 생성본에서 '-다/-함/-음/-됨/-임/-큼/-바꿈'이 남은 문장만 경량 Claude 호출로 순수 체언 종결형으로 다듬는다."""
+        targets = collect_slides_needing_nominal_polish(slides)
+        if not targets or not self.claude.api_key:
+            return slides
+        try:
+            prompt = (
+                "아래 항목들의 문장 끝 어미만 순수 명사(체언) 종결로 고쳐줘.\n"
+                "규칙:\n"
+                "1) 숫자, 브랜드명, 제품명, 핵심 사실과 의미는 100% 그대로 유지.\n"
+                "2) 어미 '~다', '~함', '~음', '~됨', '~임', '~큼', '~바꿈', '~보임', '~높음', '~낮음', '~있음', '~없음'은 절대 쓰지 말고 "
+                "순수 명사('~ 확대', '~ 전환', '~ 우위', '~ 기록', '~ 수준', '~ 필요', '~ 공백', '~ 확보')로 끝낼 것.\n"
+                "   예: '구매 장벽을 낮춤' -> '구매 장벽 완화', '자사 비중이 더 큼' -> '자사 비중 우위', '소통 구조를 바꿈' -> '소통 구조 전환'.\n"
+                f"3) 대상 목록:\n{json.dumps(targets[:40], ensure_ascii=False)}\n\n"
+                "반환 JSON: {\"updates\": [{\"slide_id\": \"...\", \"path\": \"...\", \"revised\": \"...\"}]}"
+            )
+            res = await self.claude.complete_json(
+                system_prompt=(
+                    "You are a Korean copy editor specializing in executive PPT pure-noun endings (체언 종결형). "
+                    "Never use ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈 at clause endings. Preserve all facts and numbers verbatim. Return valid JSON only."
+                ),
+                user_prompt=prompt,
+                max_tokens=3200,
+            )
+            if isinstance(res, dict) and isinstance(res.get("updates"), list):
+                apply_nominal_polish_updates(slides, res["updates"])
+        except Exception as exc:
+            logger.warning("Nominal ending LLM polish skipped: %s", exc)
+        return slides
+
+    @staticmethod
+    def _apply_sns_card_summaries(slide: SlideDraft, raw_cards: Any) -> None:
+        """SNS TOP 5 카드 자산에 AI가 작성한 영상/게시물 내용 요약(content_summary)과 흥행 요인(why_trending)을 병합한다."""
+        if not isinstance(raw_cards, list) or not raw_cards:
+            return
+        by_rank: dict[int, dict[str, Any]] = {}
+        ordered: list[dict[str, Any]] = []
+        for entry in raw_cards:
+            if not isinstance(entry, dict):
+                continue
+            ordered.append(entry)
+            try:
+                rank_val = int(entry.get("rank"))
+                if rank_val > 0:
+                    by_rank[rank_val] = entry
+            except (TypeError, ValueError):
+                pass
+
+        new_assets: list[dict[str, Any]] = []
+        card_pos = 0
+        for asset in slide.visual_assets_json or []:
+            if not isinstance(asset, dict) or asset.get("asset_type") != "SNS_TOP5_CARD":
+                new_assets.append(asset)
+                continue
+            card_pos += 1
+            meta = dict(asset.get("metadata") or {})
+            try:
+                rank_order = int(meta.get("rank_order") or card_pos)
+            except (TypeError, ValueError):
+                rank_order = card_pos
+            match = by_rank.get(rank_order) or (ordered[card_pos - 1] if card_pos - 1 < len(ordered) else None)
+            if not isinstance(match, dict):
+                new_assets.append(asset)
+                continue
+
+            summary = smart_truncate(polish_korean_ppt_style(match.get("content_summary")), 92)
+            why = smart_truncate(polish_korean_ppt_style(match.get("why_trending")), 72)
+            if not summary and not why:
+                new_assets.append(asset)
+                continue
+
+            if not meta.get("original_caption") and asset.get("annotation_text"):
+                meta["original_caption"] = str(asset.get("annotation_text") or "")[:300]
+            final_summary = summary or str(meta.get("content_summary") or "")
+            final_why = why or str(meta.get("why_trending") or "")
+            if final_summary:
+                meta["content_summary"] = final_summary
+            if final_why:
+                meta["why_trending"] = final_why
+
+            combined = (
+                f"{final_summary}\n흥행 요인: {final_why}"
+                if final_summary and final_why
+                else (final_summary or final_why or str(asset.get("annotation_text") or ""))
+            )
+            new_assets.append({**asset, "annotation_text": combined, "metadata": meta})
+        slide.visual_assets_json = new_assets
 
     @staticmethod
     def _sync_heatmap_and_brand_details(deck: list[SlideDraft]) -> None:
@@ -981,21 +1092,32 @@ class DeckSynthesizer:
             }
             for d in datalab_series
         ]
-        sns_items = [
-            {
-                "owner": p.owner_type,
-                "brand": p.brand_label,
-                "platform": p.platform,
-                "rank": p.rank_order,
-                "views": p.views,
-                "likes": p.likes,
-                "comments": p.comments,
-                "is_collab": p.is_creator_collab,
-                "caption": clean_slide_text(p.caption)[:110],
-                "url": p.post_url,
-            }
-            for p in sns_posts[:16]
-        ]
+        sns_meta_map: dict[str, dict[str, Any]] = {
+            str(s.source_url or "").strip(): (s.metadata_json if isinstance(s.metadata_json, dict) else {})
+            for s in sources
+            if str(s.source_url or "").strip()
+        }
+        sns_items = []
+        for p in sns_posts[:40]:
+            src_meta = sns_meta_map.get(str(p.post_url or "").strip(), {})
+            er_pct = round((p.likes + p.comments) / max(1, p.views) * 100.0, 2) if p.views > 0 else None
+            sns_items.append(
+                {
+                    "owner": p.owner_type,
+                    "brand": p.brand_label,
+                    "platform": p.platform,
+                    "rank": p.rank_order,
+                    "views": p.views,
+                    "likes": p.likes,
+                    "comments": p.comments,
+                    "er_pct": er_pct,
+                    "is_collab": p.is_creator_collab,
+                    "caption": clean_slide_text(p.caption)[:150],
+                    "hashtags": (src_meta.get("hashtags") or [])[:6],
+                    "transcript": str(src_meta.get("transcript_excerpt") or "")[:360],
+                    "url": p.post_url,
+                }
+            )
         own_posts = [p for p in sns_posts if p.owner_type == "OWN"]
         comp_posts = [p for p in sns_posts if p.owner_type == "COMPETITOR"]
         ig_followers = max(
@@ -1083,7 +1205,7 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior strategy director at PTKOREA building an executive Korean Factbook. "
-                "Write crisp Korean PPT noun-ending headlines and bullets (~함, ~음, ~필요). Never use '~다.' endings or invent statistics. Return valid RFC8259 JSON only."
+                "Write crisp Korean PPT pure-noun endings (~ 확대, ~ 전환, ~ 우위, ~ 필요, ~ 기록). Never end clauses with ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈 or invent statistics. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
             max_tokens=5000,
@@ -1094,32 +1216,36 @@ class DeckSynthesizer:
     ) -> dict[str, Any]:
         own_reports = [r for r in ctx["perplexity_reports"] if r["section"] == "1_OWN"]
         own_posts = [p for p in ctx["sns_posts"] if p["owner"] == "OWN"]
+        rendered_own = ctx.get("rendered_own_sns_slides") or {}
         prompt = (
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']}\n\n"
             f"[자사 리서치]\n{json.dumps(own_reports, ensure_ascii=False)}\n\n"
             f"[SNS 계정/자사 게시물]\n{json.dumps({'profiles': ctx['sns_profiles'], 'posts': own_posts}, ensure_ascii=False)}\n\n"
-            f"[SNS 참여율·착시 진단(ER/팔로워 배수/협업 비중)]\n{json.dumps(ctx.get('sns_anomalies', {}), ensure_ascii=False)}\n\n"
-            f"[언론 보도 주제·시기 분포 & 기사]\n{json.dumps({'overview': ctx.get('press_overview', {}), 'articles': ctx['news_items'][:10]}, ensure_ascii=False)}\n\n"
+            f"[실제 렌더링되는 자사 SNS TOP 5 / 크리에이터 협업 카드 목록 (영상 자막, 해시태그, 지표 포함)]\n{json.dumps(rendered_own, ensure_ascii=False)}\n\n"
+            f"[SNS 참여율, 착시 진단(ER/팔로워 배수/협업 비중)]\n{json.dumps(ctx.get('sns_anomalies', {}), ensure_ascii=False)}\n\n"
+            f"[언론 보도 주제, 시기 분포 & 기사]\n{json.dumps({'overview': ctx.get('press_overview', {}), 'articles': ctx['news_items'][:10]}, ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
-            "아래 5개 자사 채널·PR 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
-            "특히 SNS TOP 5(own_instagram_top5, own_youtube_top5)는 단순 수치 나열이 아니라 참여율(ER%)·유료광고 착시 여부를 함께 해석해 "
-            "headcopy에 '왜 반응이 터졌는가 / 유료·협업 의존 실체' 핵심 결론 1줄(<=48자), bullets 3개에 [1) 바이럴/착시 원인, 2) 고반응 포맷·소재 패턴, 3) 자사 채널 적용 시사점] 작성.\n"
-            "own_press_analysis는 자사 브랜드가 언론에서 어떤 주제(신제품·협업·매장·실적 등)로, 어느 시기에, 어떤 논조와 메시지로 다뤄졌는지 정리. 기사 건수 비교·중복 여부·기사 선별 이야기는 쓰지 않음.\n"
+            "아래 5개 자사 채널, 홍보 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
+            "특히 SNS TOP 5(own_instagram_top5, own_youtube_top5, own_creator_collabs)는 단순 수치 나열이 아니라 반응률(ER%)·유료광고 착시 여부를 함께 해석해 "
+            "headcopy에 '왜 반응이 터졌는가 / 유료·협업 의존 실체' 핵심 결론 1줄(<=48자), bullets 3개에 [1) 흥행/착시 원인, 2) 고반응 포맷·소재 패턴, 3) 자사 채널 적용 전략] 작성.\n"
+            "★ 영상/게시물 개별 요약 필수: rendered_own에 들어 있는 각 카드(rank 1~5)마다 자막(transcript)·캡션·해시태그·조회수/좋아요/댓글 지표를 바탕으로 "
+            "cards 배열 [{rank, content_summary(영상·게시물 실제 내용 핵심 요약 25~55자 순수 명사 종결), why_trending(왜 이 영상이 조회수·반응이 터졌는지 구체적 흥행 요인 20~45자 순수 명사 종결)}] 를 반드시 함께 반환할 것.\n"
+            "own_press_analysis는 자사 브랜드가 언론에서 어떤 주제(신제품, 협업, 매장, 실적 등)로, 어느 시기에, 어떤 논조와 메시지로 다뤄졌는지 정리. 기사 건수 비교나 수집 이야기는 쓰지 않음.\n"
             "반환 JSON 키:\n"
             "- own_channels: {headcopy, bullets(3개 — 공식 채널 팔로워·효율 진단), footnote}\n"
-            "- own_instagram_top5: {headcopy, bullets(3개 — 바이럴·참여율 진단·패턴·시사점), footnote}\n"
-            "- own_youtube_top5: {headcopy, bullets(3개 — 고조회·참여율 진단·포맷 패턴·시사점), footnote}\n"
-            "- own_creator_collabs: {headcopy, bullets(3개 — 고성과 협업 포맷·반응 원인·자사 시사점), footnote}\n"
-            "- own_press_analysis: {headcopy(보도 핵심 주제·메시지 1줄), reading_guide(월별 보도 추이 차트 읽는 법 1줄), bullets(3개 — 주요 보도 주제·핵심 메시지·논조와 브랜드에 주는 의미), footnote}"
+            "- own_instagram_top5: {headcopy, cards:[{rank, content_summary, why_trending}], bullets(3개 — 흥행·반응률 진단·패턴·적용 전략), footnote}\n"
+            "- own_youtube_top5: {headcopy, cards:[{rank, content_summary, why_trending}], bullets(3개 — 고조회·반응률 진단·포맷 패턴·적용 전략), footnote}\n"
+            "- own_creator_collabs: {headcopy, cards:[{rank, content_summary, why_trending}], bullets(3개 — 고성과 협업 포맷·반응 원인·자사 적용 전략), footnote}\n"
+            "- own_press_analysis: {headcopy(보도 핵심 주제·메시지 1줄), reading_guide(월별 보도 추이 차트 읽는 법 1줄), bullets(3개 — 주요 보도 주제·핵심 메시지·논조와 브랜드 의미), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior digital & PR director at PTKOREA. "
-                "For SNS TOP 5 slides, lead with why content went viral and actionable creative patterns using concise Korean PPT noun endings (~함, ~음). "
-                "Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
+                "For SNS TOP 5 slides, write per-post content_summary and why_trending plus actionable creative patterns using concise Korean pure-noun endings (~ 확대, ~ 기록, ~ 구조, ~ 요인). "
+                "Never end clauses with ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈. Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
-            max_tokens=6400,
+            max_tokens=7200,
         )
 
     async def _run_batch_market(
@@ -1149,7 +1275,7 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior market research director at PTKOREA. "
-                "Synthesize macro market sizing, seasonal demand, retail signals, and player landscape using crisp Korean PPT noun endings (~함, ~음). Return valid JSON only."
+                "Synthesize macro market sizing, seasonal demand, retail signals, and player landscape using crisp Korean pure-noun endings (~ 확대, ~ 우위, ~ 필요). Never end clauses with ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈. Return valid JSON only."
             ),
             user_prompt=prompt,
             max_tokens=5000,
@@ -1175,7 +1301,7 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior competitive intelligence director at PTKOREA. "
-                "Produce sharp 1:1 competitor deep dives with Korean PPT noun endings (~함, ~음, ~우위). Return valid JSON only."
+                "Produce sharp 1:1 competitor deep dives with Korean pure-noun endings (~ 확대, ~ 우위, ~ 필요). Never end clauses with ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈. Return valid JSON only."
             ),
             user_prompt=prompt,
             max_tokens=5800,
@@ -1199,22 +1325,25 @@ class DeckSynthesizer:
             "아래 경쟁사 SNS·언론보도·마케팅 6분류 블록 JSON을 작성해줘. 각 블록 bullets 3개(55자 이내 완결 1문장) 필수.\n"
             "competitor_sns_slides는 위 [실제 렌더링되는 경쟁사 SNS 슬라이드 목록]과 동일한 길이·순서의 배열로 작성하며, "
             "각 슬라이드의 headcopy·bullets에는 반드시 그 슬라이드의 cards에 포함된 브랜드만 명시(다른 경쟁사 이름 절대 혼입 금지).\n"
+            "★ 영상/게시물 개별 요약 필수: 각 슬라이드 cards 목록의 게시물마다 자막(transcript)·캡션·해시태그·조회/반응 지표를 근거로 "
+            "cards:[{rank, content_summary(25~55자 순수 명사 종결), why_trending(흥행/고반응 요인 20~45자 순수 명사 종결)}] 를 반드시 채울 것.\n"
             "반환 JSON 키:\n"
-            "- competitor_sns_slides: [{brand, headcopy, bullets(3개 — 해당 브랜드 SNS 바이럴 원인·포맷 패턴·자사 차별화), footnote}]\n"
-            "- competitor_press: {headcopy, bullets(3개 — 자사 vs 경쟁사 언론 보도량 및 PR 메시지 차이), footnote}\n"
+            "- competitor_sns_slides: [{brand, headcopy, cards:[{rank, content_summary, why_trending}], bullets(3개 — 해당 브랜드 SNS 흥행 원인·포맷 패턴·자사 차별화), footnote}]\n"
+            "- competitor_press: {headcopy, bullets(3개 — 자사 vs 경쟁사 언론 보도량 및 홍보 메시지 차이), footnote}\n"
             "- competitor_marketing_6: {headcopy, "
             f"heatmap_scores:[{{axis, scores:[{{brand, score(1~5 정수), note(점수 근거가 된 실제 활동 <=34자, 근거 없으면 '')}}]}}] "
-            f"(정확히 6축: 디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업, 입소문, 커뮤니티, 미디어, 홍보 x 브랜드 {brands}), bullets(3개), footnote}}\n"
-            "- competitor_marketing_detail: {headcopy, table:{headers:['마케팅 축','경쟁사 대표 실행 사례','자사 전략 시사점'], rows(수집 원문으로 확인된 사례만 2~3행)}, bullets(3개), footnote}"
+            f"(정확히 6축: 디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업, 입소문 및 커뮤니티, 미디어 및 홍보 x 브랜드 {brands}), bullets(3개), footnote}}\n"
+            "- competitor_marketing_detail: {headcopy, table:{headers:['마케팅 축','경쟁사 대표 실행 사례','자사 전략 의미'], rows(수집 원문으로 확인된 사례만 2~3행)}, bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a marketing strategist at PTKOREA auditing competitor SNS, PR coverage, and 6-axis marketing intensity. "
-                "Write concise Korean PPT noun endings (~함, ~음). Never misspell brand names or reference brands absent from the rendered SNS cards. "
+                "Write concise Korean pure-noun endings (~ 확대, ~ 구조, ~ 요인) and never end clauses with ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈. "
+                "Never misspell brand names or reference brands absent from the rendered SNS cards. "
                 "Score heatmap cells 1-5 strictly based on collected evidence. Return valid JSON only."
             ),
             user_prompt=prompt,
-            max_tokens=6000,
+            max_tokens=7200,
         )
 
     async def _run_batch_comp_mkt_brand_details(
@@ -1243,6 +1372,7 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior digital marketing auditor at PTKOREA writing brand-by-brand qualitative evidence slides behind the 6-axis marketing heatmap. "
+                "Use Korean pure-noun endings (~ 확대, ~ 실행, ~ 요인) and never end clauses with ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈. "
                 "Explain concretely why each brand scored high or low using real cases from the provided evidence only. Never invent campaigns or misspell brand names. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
@@ -1274,8 +1404,8 @@ class DeckSynthesizer:
         return await self.claude.complete_json(
             system_prompt=(
                 "You are a senior consumer insights director at PTKOREA. "
-                "Extract real KBF triggers, friction points, deep-dive own-brand positive/negative reasons (Why), and brand perception differences with Korean PPT noun endings (~함, ~음). "
-                "Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
+                "Extract real KBF triggers, friction points, deep-dive own-brand positive/negative reasons (Why), and brand perception differences with Korean pure-noun endings (~ 증가, ~ 요인, ~ 필요). "
+                "Never end clauses with ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈. Never put unescaped double quotes or newlines inside JSON string values; use single quotes only. Return valid RFC8259 JSON only."
             ),
             user_prompt=prompt,
             max_tokens=6400,
@@ -1361,8 +1491,8 @@ class DeckSynthesizer:
         )
         return await self.claude.complete_json(
             system_prompt=(
-                "You synthesize Executive Summary, 3C recaps, AS-IS->TO-BE strategy, and data-gap audits for PTKOREA using concise Korean PPT noun endings (~함, ~음, ~필요). "
-                "Return valid JSON only without markdown."
+                "You synthesize Executive Summary, 3C recaps, AS-IS->TO-BE strategy, and data-gap audits for PTKOREA using concise Korean pure-noun endings (~ 확대, ~ 전환, ~ 필요). "
+                "Never end clauses with ~다, ~함, ~음, ~됨, ~임, ~큼, ~바꿈. Return valid JSON only without markdown."
             ),
             user_prompt=prompt,
             max_tokens=5800,
@@ -1424,7 +1554,7 @@ class DeckSynthesizer:
         summary_parts = res.get("summary_parts") if isinstance(res.get("summary_parts"), list) else []
         summary_idx = 0
 
-        sns_slides = {"OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "COMPETITOR_SNS_TOP5"}
+        sns_slides = {"OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "OWN_CREATOR_COLLABS", "COMPETITOR_SNS_TOP5"}
         press_slides = {"OWN_PRESS_ANALYSIS", "COMPETITOR_PRESS"}
 
         for slide in deck:
@@ -1441,6 +1571,8 @@ class DeckSynthesizer:
                         slide.headcopy = hc[:180]
                     if "bullets" in block:
                         slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
+                    if "cards" in block:
+                        DeckSynthesizer._apply_sns_card_summaries(slide, block.get("cards"))
                     fn = clean_slide_text(block.get("footnote"))
                     if fn and not slide.footnote:
                         slide.footnote = fn[:480]
@@ -1470,7 +1602,7 @@ class DeckSynthesizer:
                                 sc_val = 1
                             grade = score_to_marketing_grade(sc_val)
                             detail = smart_truncate(
-                                polish_korean_ppt_style(ax_obj.get("evidence_detail"), convert_endings=False),
+                                polish_korean_ppt_style(ax_obj.get("evidence_detail")),
                                 78,
                             ) or "-"
                             new_rows.append([ax_name, f"{sc_val}점 ({grade})", detail])
@@ -1519,16 +1651,16 @@ class DeckSynthesizer:
                     if hc:
                         slide.headcopy = hc[:180]
                     overview_txt = smart_truncate(
-                        polish_korean_ppt_style(block.get("overview"), convert_endings=False), 190
+                        polish_korean_ppt_style(block.get("overview")), 190
                     ) or "-"
                     strategy_txt = smart_truncate(
-                        polish_korean_ppt_style(block.get("strategy"), convert_endings=False), 190
+                        polish_korean_ppt_style(block.get("strategy")), 190
                     ) or "-"
                     perf_txt = smart_truncate(
-                        polish_korean_ppt_style(block.get("performance"), convert_endings=False), 170
+                        polish_korean_ppt_style(block.get("performance")), 170
                     ) or "-"
                     apply_txt = smart_truncate(
-                        polish_korean_ppt_style(block.get("own_application"), convert_endings=False), 190
+                        polish_korean_ppt_style(block.get("own_application")), 190
                     ) or "-"
                     slide.table_json = {
                         "headers": ["심층 분석 항목", "세부 실행 내용 및 근거"],
@@ -1586,6 +1718,8 @@ class DeckSynthesizer:
                             slide.table_json = {**slide.table_json, "rows": valid_rows[:4]}
                 if "bullets" in block:
                     slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
+                if slide.slide_type in {"OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "OWN_CREATOR_COLLABS"} and "cards" in block:
+                    DeckSynthesizer._apply_sns_card_summaries(slide, block.get("cards"))
                 fn = clean_slide_text(block.get("footnote"))
                 if fn and not slide.footnote:
                     slide.footnote = fn[:480]

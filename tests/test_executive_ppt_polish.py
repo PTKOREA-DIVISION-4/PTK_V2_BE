@@ -7,6 +7,7 @@ import pytest
 from app.models.project import Project
 from app.schemas.common import SummarySplitMode
 from app.services.deck_blueprint import polish_korean_ppt_style
+from app.services.deck_sections import find_verbal_nominal_endings
 from app.services.deck_synthesizer import (
     DeckSynthesizer,
     PPT_STYLE_PROMPT_RULES,
@@ -20,9 +21,10 @@ _AI_JARGON = ("단일 분석 타겟", "비교 경쟁 세트", "수집·검증 �
 
 
 def _assert_ppt_noun_ending(text: str) -> None:
-    """PPT 문장은 '~다/~다.' 로 끝나지 않는다 (명사형 '~함/~음/~필요' 등)."""
+    """PPT 문장은 '~다/~함/~음/~됨/~임/~큼/~바꿈' 없이 순수 체언(명사)으로 끝낸다."""
     assert text, "빈 문장"
     assert not text.rstrip(".").endswith("다"), text
+    assert find_verbal_nominal_endings(text) == [], f"잔여 동명사 어미 발견: {text!r}"
 
 
 def test_polish_korean_ppt_style_removes_ai_jargon_and_converts_endings() -> None:
