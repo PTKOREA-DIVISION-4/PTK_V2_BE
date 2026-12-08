@@ -18,7 +18,7 @@ from app.services.brand_name_guard import (
 
 
 class QcService:
-    """4-Gate Pre-flight Quality Control blocking incomplete, empty, or ungrounded PPTX exports."""
+    """5-Gate Pre-flight Quality Control blocking incomplete, empty, ungrounded, or brand-mismatched PPTX exports."""
 
     def __init__(self, session: AsyncSession) -> None:
         self.session = session

@@ -2373,7 +2373,7 @@ def build_section5_slides(
                         headcopy=non_div[0].headcopy if non_div else fallback,
                         table_json={"headers": ["세부 분석 영역", "핵심 요약 포인트"], "rows": summary_rows},
                         bullets_json=sec_bullets(sec_code, fallback),
-                        footnote="출처: 1~4장 검증 슬라이드 및 원문 팩트 기반 요약",
+                        footnote="출처: 1~5장 검증 슬라이드 및 원문 팩트 기반 요약",
                     )
                 )
             )
@@ -2430,6 +2430,7 @@ def build_section5_slides(
         order += 2
 
     linked_ids = [f.id for f in facts[:6]]
+    conclusion_num = "6-5" if split_mode == SummarySplitMode.SPLIT_4 else "6-3"
     result.append(
         sanitize_slide_draft(
             SlideDraft(
@@ -2437,7 +2438,7 @@ def build_section5_slides(
                 section_code=SectionCode.SUMMARY_CONCLUSION.value,
                 slide_order=order,
                 slide_type="CONCLUSION_ASIS_TOBE",
-                title="6-3. 전략적 시사점 및 과제 방향 (AS-IS → TO-BE)",
+                title=f"{conclusion_num}. 전략적 시사점 및 과제 방향 (AS-IS → TO-BE)",
                 headcopy=f"{project.brand_name} '{project.product_name}'의 현재 진단(AS-IS)과 제안서 핵심 과제(TO-BE)",
                 bullets_json=[
                     {
@@ -2464,7 +2465,7 @@ def build_section5_slides(
                     ],
                     "linked_fact_ids": linked_ids,
                 },
-                footnote="출처: 1~4장 검증 팩트 기반 AS-IS → TO-BE 전략 브릿지",
+                footnote="출처: 1~5장 검증 팩트 기반 AS-IS → TO-BE 전략 브릿지",
             )
         )
     )

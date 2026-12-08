@@ -751,6 +751,31 @@ class SlideBuilder:
         r1.font.bold = True
         r1.font.color.rgb = COLOR_INK
 
+        if draft.slide_type == "COMPETITOR_MARKETING_BRAND_DETAIL":
+            mkt_meta = next(
+                (
+                    (a.get("metadata") or {})
+                    for a in (draft.visual_assets_json or [])
+                    if isinstance(a, dict) and a.get("asset_type") == "MARKETING_BRAND_EVIDENCE"
+                ),
+                {},
+            )
+            b_name = str(mkt_meta.get("brand") or "").strip()
+            if b_name:
+                is_own_b = bool(mkt_meta.get("is_own"))
+                role_txt = "자사" if is_own_b else "경쟁사"
+                r_sep = cp.add_run()
+                r_sep.text = "  ·  "
+                r_sep.font.name = FONT_FAMILY
+                r_sep.font.size = TYPO_BREADCRUMB
+                r_sep.font.color.rgb = COLOR_INK_SUBTLE
+                r_brand = cp.add_run()
+                r_brand.text = f"{role_txt} · {b_name}"
+                r_brand.font.name = FONT_FAMILY
+                r_brand.font.size = TYPO_BREADCRUMB
+                r_brand.font.bold = True
+                r_brand.font.color.rgb = COLOR_EMPHASIS if is_own_b else COLOR_INK_MUTED
+
         # 머리에는 짧은 섹션 이름만 둔다 (세부 제목 breadcrumb 은 빼서 군더더기 제거, #105)
         del title_txt, title_style
 

@@ -1157,7 +1157,7 @@
         "tags": [
           "Step 3. Slide Review & Planner Comments"
         ],
-        "summary": "채택된 자료 기반 0~5장 표준 목차 슬라이드 초안 생성",
+        "summary": "채택된 자료 기반 0~6장 표준 목차 슬라이드 초안 생성",
         "operationId": "generate_slides_api_v1_projects__project_id__slides_generate_post",
         "parameters": [
           {
@@ -1779,7 +1779,7 @@
         "tags": [
           "Step 4. Pre-flight QC & PPTX Export"
         ],
-        "summary": "PPT 출력 전 4대 사전 품질 검증(Pre-flight QC) 실행",
+        "summary": "PPT 출력 전 5대 사전 품질 검증(Pre-flight QC) 실행",
         "operationId": "run_qc_check_api_v1_projects__project_id__exports_qc_post",
         "parameters": [
           {
@@ -1831,7 +1831,7 @@
         "tags": [
           "Step 4. Pre-flight QC & PPTX Export"
         ],
-        "summary": "사전 QC 검증 통과 시 0~5장 표준 목차 PPTX 파일 생성",
+        "summary": "사전 QC 검증 통과 시 0~6장 표준 목차 PPTX 파일 생성",
         "operationId": "create_pptx_export_api_v1_projects__project_id__exports_pptx_post",
         "parameters": [
           {

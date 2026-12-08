@@ -17,7 +17,7 @@ router = APIRouter(prefix="/projects/{project_id}/exports", tags=["Step 4. Pre-f
     "/qc",
     response_model=QcReportResponse,
     responses={404: {"model": ErrorEnvelope}},
-    summary="PPT 출력 전 4대 사전 품질 검증(Pre-flight QC) 실행",
+    summary="PPT 출력 전 5대 사전 품질 검증(Pre-flight QC) 실행",
 )
 async def run_qc_check(
     project_id: str,
@@ -31,7 +31,7 @@ async def run_qc_check(
     response_model=ExportRecordResponse,
     status_code=status.HTTP_201_CREATED,
     responses={400: {"model": ErrorEnvelope}, 404: {"model": ErrorEnvelope}},
-    summary="사전 QC 검증 통과 시 0~5장 표준 목차 PPTX 파일 생성",
+    summary="사전 QC 검증 통과 시 0~6장 표준 목차 PPTX 파일 생성",
 )
 async def create_pptx_export(
     project_id: str,

@@ -1056,27 +1056,35 @@ class DeckSynthesizer:
     async def _run_batch_consumer_trends_bench(
         self, project: Project, ctx: dict[str, Any]
     ) -> dict[str, Any]:
-        trend_reports = [
+        dedicated_trend_reports = [
             r for r in ctx["perplexity_reports"]
-            if r["section"] in {"5_TREND_BENCHMARK", "4_CONSUMER", "2_MARKET"}
+            if r["section"] == "5_TREND_BENCHMARK"
+        ]
+        trend_reports = dedicated_trend_reports or [
+            r for r in ctx["perplexity_reports"]
+            if r["section"] in {"4_CONSUMER", "2_MARKET"}
         ]
         target_aud = (getattr(project, "target_audience", None) or "").strip() or f"{project.product_name} 핵심 타겟"
         bench_list = ", ".join(getattr(project, "benchmark_brands", None) or []) or "유사 카테고리 선도 브랜드"
+        excluded_brands = ", ".join(
+            [project.brand_name, *[c.brand_name for c in project.competitors]]
+        )
         whitelist_block = build_brand_whitelist_prompt_block(project)
         prompt = (
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 핵심 타겟: {target_aud} | 참고 브랜드 힌트: {bench_list}\n\n"
             f"{whitelist_block}\n\n"
-            f"[트렌드·유사 카테고리 타 브랜드 성공 사례 리서치]\n{json.dumps(trend_reports, ensure_ascii=False)}\n\n"
-            f"[해시태그 3갈래 비교 & 포맷 갭 분석]\n{json.dumps(ctx.get('hashtag_3way', {}), ensure_ascii=False)}\n\n"
-            f"[SNS 고반응 포맷 참고]\n{json.dumps(ctx['sns_posts'][:8], ensure_ascii=False)}\n\n"
+            f"[PART 5 전용 — 타 카테고리·유사 타겟 브랜드 성공 사례 리서치]\n{json.dumps(trend_reports, ensure_ascii=False)}\n\n"
+            f"[해시태그 3갈래 비교 & 포맷 갭 분석 (5-1 전용)]\n{json.dumps(ctx.get('hashtag_3way', {}), ensure_ascii=False)}\n\n"
+            f"[자사·경쟁사 SNS 포맷 참고 (5-1 포맷 갭 비교 전용 — 5-2·5-3 사례 브랜드로 사용 금지)]\n{json.dumps(ctx['sns_posts'][:6], ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 3개 트렌드 동향 분석(PART 5) 블록 JSON을 작성해줘. 실제 브랜드명과 검증된 실행 방식·성과만 명시하고 미확인 수치는 '-' 처리.\n"
-            "consumer_benchmarks는 유사 카테고리·타겟 연령대 타 브랜드의 성공 사례를 4개 영역(디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업)별로 정리.\n"
-            "trend_benchmark_cases는 타겟 연령대를 겨냥해 특히 성과가 좋았던 타 브랜드의 인플루언서 협업·캠페인 실행 구조를 심층 정리.\n"
+            f"★ 핵심 금지 규칙: consumer_benchmarks(5-2)와 trend_benchmark_cases(5-3)의 사례 행에는 자사 및 직접 경쟁사({excluded_brands})를 넣지 말고, 반드시 [PART 5 전용 리서치]에 등장하는 타 카테고리·유사 타겟 외부 브랜드 성공 사례만 정리할 것.\n"
+            "consumer_benchmarks는 유사 카테고리·타겟 연령대 외부 브랜드의 성공 사례를 4개 영역(디지털 캠페인, 온라인 이벤트, 소셜 콘텐츠, 인플루언서 협업)별로 정리.\n"
+            "trend_benchmark_cases는 타겟 연령대를 겨냥해 특히 성과가 좋았던 외부 브랜드의 인플루언서 협업·캠페인 실행 구조를 심층 정리.\n"
             "반환 JSON 키:\n"
             "- consumer_trends_social: {headcopy, bullets(3개 — 태그 갈래별 신호와 자사 포맷 갭), footnote}\n"
             "- consumer_benchmarks: {headcopy, table:{headers:['마케팅 영역','참고 브랜드','핵심 성공 사례 및 실행 방식','자사 적용 포인트'], rows(디지털 캠페인·온라인 이벤트·소셜 콘텐츠·인플루언서 협업 4행)}, bullets(3개), footnote}\n"
-            "- trend_benchmark_cases: {headcopy, table:{headers:['브랜드 · 영역','타겟 공략 전략 및 인플루언서 실행','확인된 성과 · 반응','자사 적용 방향'], rows(출처로 확인된 실제 사례 3~4행)}, bullets(3개 — 타겟 연령대 인플루언서·캠페인 적용 방향), footnote}"
+            "- trend_benchmark_cases: {headcopy, table:{headers:['브랜드 · 영역','타겟 공략 전략 및 인플루언서 실행','확인된 성과 · 반응','자사 적용 방향'], rows(출처로 확인된 외부 브랜드 사례 3~4행)}, bullets(3개 — 타겟 연령대 인플루언서·캠페인 적용 방향), footnote}"
         )
         return await self.claude.complete_json(
             system_prompt=(

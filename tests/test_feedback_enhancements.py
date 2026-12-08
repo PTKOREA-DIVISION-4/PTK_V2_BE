@@ -244,6 +244,21 @@ def test_multi_competitor_sns_split_and_brand_marketing_details_and_trend_sectio
     assert sec_sequence.index(SectionCode.CONSUMER.value) < sec_sequence.index(SectionCode.TREND_BENCHMARK.value)
     assert sec_sequence.index(SectionCode.TREND_BENCHMARK.value) < sec_sequence.index(SectionCode.SUMMARY_CONCLUSION.value)
 
+    # Conclusion slide numbering matches summary split mode (SPLIT_2 -> 6-3, SPLIT_4 -> 6-5)
+    concl_2 = next(s for s in deck if s.slide_type == "CONCLUSION_ASIS_TOBE")
+    assert concl_2.title.startswith("6-3.")
+    deck_split4 = build_deterministic_deck(
+        project=proj,
+        sources=sources,
+        facts=facts,
+        datalab_series=[],
+        sns_posts=sns_posts,
+        media_assets=[],
+        split_mode=SummarySplitMode.SPLIT_4,
+    )
+    concl_4 = next(s for s in deck_split4 if s.slide_type == "CONCLUSION_ASIS_TOBE")
+    assert concl_4.title.startswith("6-5.")
+
     # 5) PPTX renders cleanly with all new slide types & sections
     out_pptx = tmp_path / "feedback_test.pptx"
     count = PPTXRenderer().render(project=proj, slides=deck, datalab_series=[], output_path=out_pptx)
