@@ -25,7 +25,7 @@ class RawSourceItem(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     channel: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     content: Mapped[str] = mapped_column(LongText, nullable=False)
-    source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     author: Mapped[str | None] = mapped_column(String(160), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     evidence_quote: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -59,7 +59,7 @@ class MediaAsset(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         String(36), ForeignKey("raw_source_items.id", ondelete="SET NULL"), nullable=True
     )
     asset_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    original_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    original_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     local_path: Mapped[str] = mapped_column(String(512), nullable=False)
     caption: Mapped[str | None] = mapped_column(String(500), nullable=True)
     annotation_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -109,7 +109,7 @@ class SnsTopPost(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     owner_type: Mapped[str] = mapped_column(String(24), nullable=False)  # OWN | COMPETITOR
     brand_label: Mapped[str] = mapped_column(String(120), nullable=False)
     platform: Mapped[str] = mapped_column(String(32), nullable=False)
-    post_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    post_url: Mapped[str] = mapped_column(Text, nullable=False)
     caption: Mapped[str] = mapped_column(Text, nullable=False)
     published_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     views: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

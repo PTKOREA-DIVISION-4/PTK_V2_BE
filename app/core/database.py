@@ -71,6 +71,29 @@ def _ensure_project_columns(sync_conn: Any) -> None:
             sync_conn.execute(text(f"ALTER TABLE projects ADD COLUMN {col_name} {col_ddl}"))
 
 
+def _ensure_url_text_columns(sync_conn: Any) -> None:
+    """Idempotently widen legacy VARCHAR(1024) URL columns to TEXT on MySQL so long tracking URLs never fail with 1406."""
+    if sync_conn.dialect.name == "sqlite":
+        return
+    inspector = inspect(sync_conn)
+    targets = (
+        ("raw_source_items", "source_url", "TEXT NULL"),
+        ("media_assets", "original_url", "TEXT NULL"),
+        ("sns_top_posts", "post_url", "TEXT NOT NULL"),
+        ("fact_items", "source_url", "TEXT NULL"),
+    )
+    for table_name, col_name, col_ddl in targets:
+        if not inspector.has_table(table_name):
+            continue
+        col_map = {col["name"]: col for col in inspector.get_columns(table_name)}
+        col_info = col_map.get(col_name)
+        if not col_info:
+            continue
+        type_str = str(col_info.get("type") or "").upper()
+        if "TEXT" not in type_str:
+            sync_conn.execute(text(f"ALTER TABLE {table_name} MODIFY COLUMN {col_name} {col_ddl}"))
+
+
 async def init_db(target_engine: AsyncEngine | None = None) -> None:
     """Create all ORM tables if they do not exist yet and apply safe additive columns."""
     from app.models import Base  # noqa: F401 - ensures all models are registered
@@ -79,3 +102,4 @@ async def init_db(target_engine: AsyncEngine | None = None) -> None:
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_ensure_project_columns)
+        await conn.run_sync(_ensure_url_text_columns)

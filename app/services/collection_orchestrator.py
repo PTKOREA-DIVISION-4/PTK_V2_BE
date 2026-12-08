@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from app.services.text_cleanup import clean_evidence_quote, clean_sns_text
+from app.services.text_cleanup import clean_evidence_quote, clean_sns_text, sanitize_source_url
 from app.core.exceptions import NotFoundError
 from app.core.job_manager import KST, JobContext, JobManager
 from app.integrations.anthropic_client import AnthropicClient
@@ -420,7 +420,7 @@ class CollectionOrchestrator:
                         channel="perplexity_research",
                         title=spec.title[:480],
                         content=content,
-                        source_url=primary_url,
+                        source_url=sanitize_source_url(primary_url),
                         published_at=utcnow_naive(),
                         evidence_quote=quote,
                         highlight_spans=spans,
@@ -689,7 +689,7 @@ class CollectionOrchestrator:
                         channel="news_press",
                         title=str(r.get("title") or "언론 보도 기사")[:480],
                         content=content,
-                        source_url=r.get("source_url"),
+                        source_url=sanitize_source_url(r.get("source_url")),
                         published_at=utcnow_naive(),
                         evidence_quote=quote,
                         highlight_spans=spans,
@@ -836,7 +836,7 @@ class CollectionOrchestrator:
                         channel=acc.platform.lower(),
                         title=f"[{acc.brand_label} TOP {post['rank_order']}] {caption[:60]}",
                         content=caption or "(본문 없음)",
-                        source_url=post.get("post_url"),
+                        source_url=sanitize_source_url(post.get("post_url")),
                         author=acc.handle,
                         published_at=pub_at,
                         evidence_quote=quote,
@@ -859,7 +859,7 @@ class CollectionOrchestrator:
                             owner_type=acc.owner_type,
                             brand_label=acc.brand_label,
                             platform=acc.platform,
-                            post_url=post.get("post_url") or acc.account_url,
+                            post_url=sanitize_source_url(post.get("post_url") or acc.account_url) or acc.account_url,
                             caption=caption,
                             published_at=pub_at,
                             views=post["views"],
@@ -1013,7 +1013,7 @@ class CollectionOrchestrator:
                             channel=acc["platform"].lower(),
                             title=f"[{acc['brand_label']} TOP {post['rank_order']}] {caption[:60]}",
                             content=caption or "(본문 없음)",
-                            source_url=post.get("post_url"),
+                            source_url=sanitize_source_url(post.get("post_url")),
                             author=acc["handle"],
                             published_at=pub_at,
                             evidence_quote=quote,
@@ -1037,7 +1037,7 @@ class CollectionOrchestrator:
                             owner_type="COMPETITOR",
                             brand_label=acc["brand_label"],
                             platform=acc["platform"],
-                            post_url=post.get("post_url") or acc["account_url"],
+                            post_url=sanitize_source_url(post.get("post_url") or acc["account_url"]) or acc["account_url"],
                             caption=caption,
                             published_at=pub_at,
                             views=post["views"],
@@ -1100,7 +1100,7 @@ class CollectionOrchestrator:
                     owner_type="OWN",
                     brand_label=f"{project.brand_name} 협업",
                     platform=p["platform"],
-                    post_url=p.get("post_url") or "https://instagram.com",
+                    post_url=sanitize_source_url(p.get("post_url")) or "https://instagram.com",
                     caption=clean_sns_text(p.get("caption")),
                     published_at=p.get("published_at") or utcnow_naive(),
                     views=p["views"],
@@ -1216,7 +1216,7 @@ class CollectionOrchestrator:
                         channel=refine_channel(r.get("channel"), r.get("source_url")),
                         title=str(r.get("title") or "커뮤니티 게시글")[:480],
                         content=content,
-                        source_url=r.get("source_url"),
+                        source_url=sanitize_source_url(r.get("source_url")),
                         published_at=utcnow_naive(),
                         evidence_quote=quote,
                         highlight_spans=spans,
@@ -1329,7 +1329,7 @@ class CollectionOrchestrator:
                         project_id=project_id,
                         source_item_id=raw_id_by_post_url.get(post.post_url),
                         asset_type="SNS_THUMBNAIL",
-                        original_url=downloaded.get("original_url"),
+                        original_url=sanitize_source_url(downloaded.get("original_url")),
                         local_path=downloaded["local_path"],
                         caption=f"[{post.brand_label}] {post.platform} TOP {post.rank_order}",
                         annotation_text=post.key_takeaway,
@@ -1437,7 +1437,7 @@ class CollectionOrchestrator:
                                     project_id=project_id,
                                     source_item_id=src_item.id,
                                     asset_type="DOCUMENT_IMAGE",
-                                    original_url=dl.get("original_url"),
+                                    original_url=sanitize_source_url(dl.get("original_url")),
                                     local_path=dl["local_path"],
                                     caption=page_title[:480],
                                     annotation_text=(

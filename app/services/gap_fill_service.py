@@ -28,6 +28,7 @@ from app.models.collection import RawSourceItem
 from app.models.factbook import SlideDraft
 from app.models.project import Project
 from app.services.deck_sections import is_missing_value
+from app.services.text_cleanup import sanitize_source_url
 
 logger = logging.getLogger(__name__)
 
@@ -374,7 +375,7 @@ async def fill_gaps(
                     channel="gap_fill",
                     title=f"{g.row_label} · {g.header}"[:480],
                     content=quote,
-                    source_url=url,
+                    source_url=sanitize_source_url(url),
                     published_at=utcnow_naive(),
                     evidence_quote=quote[:500],
                     highlight_spans=[],

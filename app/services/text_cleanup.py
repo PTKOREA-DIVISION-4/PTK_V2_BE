@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 # 검색 요약문 앞머리: "2023. 5. 30. — ", "2023-05-30 · ", "3일 전 — ", "— ", "• ", "..." 등
 _QUOTE_LEAD_RE = re.compile(
@@ -35,6 +36,55 @@ def clean_evidence_quote(text: str | None) -> str | None:
     cleaned = re.sub(r"(?:\s*\.\s*){2,}$", ".", cleaned)  # 끝의 ". . ." 잔여물
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned or None
+
+
+_TRACKING_QUERY_KEYS = frozenset(
+    {
+        "utparam-url",
+        "fbclid",
+        "gclid",
+        "dclid",
+        "msclkid",
+        "napm",
+        "srsltid",
+        "n_media",
+        "n_query",
+        "n_rank",
+        "n_ad_group",
+        "n_ad",
+        "n_keyword_id",
+        "n_keyword",
+        "n_campaign_type",
+        "n_ad_group_type",
+        "n_match",
+    }
+)
+
+
+def sanitize_source_url(url: str | None, *, max_len: int = 2048) -> str | None:
+    """추적용 장문 쿼리 파라미터(utparam-url, utm_* 등)를 제거하고 안전한 길이로 정규화한다."""
+    if not url:
+        return None
+    s = str(url).strip()
+    if not s:
+        return None
+    try:
+        parts = urlsplit(s)
+        if parts.query:
+            kept = [
+                (k, v)
+                for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                if k.lower() not in _TRACKING_QUERY_KEYS and not k.lower().startswith("utm_")
+            ]
+            s = urlunsplit(parts._replace(query=urlencode(kept, doseq=True)))
+        if len(s) > max_len:
+            # 여전히 지나치게 길면 쿼리·프래그먼트를 제거해 원문 경로만 보존
+            parts2 = urlsplit(s)
+            base_only = urlunsplit(parts2._replace(query="", fragment=""))
+            s = base_only if base_only and len(base_only) <= max_len else s[:max_len]
+    except Exception:
+        s = s[:max_len]
+    return s or None
 
 
 def normalize_sns_metric(text: str) -> str:

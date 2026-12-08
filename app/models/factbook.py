@@ -28,7 +28,7 @@ class FactItem(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         String(36), ForeignKey("raw_source_items.id", ondelete="SET NULL"), nullable=True
     )
     source_name: Mapped[str] = mapped_column(String(120), nullable=False)
-    source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     is_quote_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     review_status: Mapped[str] = mapped_column(
