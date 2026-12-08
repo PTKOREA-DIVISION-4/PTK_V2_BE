@@ -314,3 +314,32 @@ def test_web_document_image_extractor_parsing_and_ssrf_guard() -> None:
         WebDocumentImageExtractor._upgrade_image_url("https://blogthumb.pstatic.net/img.png?type=w2")
         == "https://blogthumb.pstatic.net/img.png?type=w800"
     )
+
+
+def test_sanitize_source_url_strips_tracking_and_url_columns_are_text() -> None:
+    from sqlalchemy import Text
+    from app.models.collection import MediaAsset, RawSourceItem, SnsTopPost
+    from app.models.factbook import FactItem
+    from app.services.text_cleanup import sanitize_source_url
+
+    # Long commerce URL with tracking query (utparam-url / utm_*) shrinks to clean canonical URL
+    bloated = (
+        "https://m.example-mall.co.kr/vi/product/123456"
+        "?utparam-url=" + ("x" * 1400) + "&utm_source=search&item_id=123456"
+    )
+    cleaned = sanitize_source_url(bloated)
+    assert cleaned == "https://m.example-mall.co.kr/vi/product/123456?item_id=123456"
+
+    # Non-tracking mega query still gets bounded safely
+    mega = "https://example.com/path/article?payload=" + ("a" * 3000)
+    bounded = sanitize_source_url(mega, max_len=2048)
+    assert bounded == "https://example.com/path/article"
+
+    # All DB URL columns use Text so MySQL never fails with 1406 Data too long
+    for col in (
+        RawSourceItem.__table__.c.source_url,
+        MediaAsset.__table__.c.original_url,
+        SnsTopPost.__table__.c.post_url,
+        FactItem.__table__.c.source_url,
+    ):
+        assert isinstance(col.type, Text)
