@@ -372,7 +372,7 @@ async def fill_gaps(
                     section_code=slide.section_code,
                     provider="PERPLEXITY",
                     channel="gap_fill",
-                    title=f"[빈칸 보강] {g.row_label} · {g.header}"[:480],
+                    title=f"{g.row_label} · {g.header}"[:480],
                     content=quote,
                     source_url=url,
                     published_at=utcnow_naive(),

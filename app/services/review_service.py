@@ -39,6 +39,13 @@ from app.schemas.review import (
 from app.services.llm_structuring_service import LlmStructuringService
 
 
+def _clean_source_title(title: str | None) -> str:
+    raw = str(title or "").strip()
+    if raw.startswith("[빈칸 보강]"):
+        raw = raw[len("[빈칸 보강]") :].strip()
+    return raw
+
+
 class ReviewService:
     """Manages source bulk approval/rejection, slide draft editing, and planner comment Diff/Apply."""
 
@@ -83,7 +90,7 @@ class ReviewService:
                 section_code=SectionCode(r.section_code),
                 provider=r.provider,
                 channel=r.channel,
-                title=r.title,
+                title=_clean_source_title(r.title),
                 source_url=r.source_url,
                 author=r.author,
                 published_at=r.published_at,
@@ -115,7 +122,7 @@ class ReviewService:
             section_code=SectionCode(item.section_code),
             provider=item.provider,
             channel=item.channel,
-            title=item.title,
+            title=_clean_source_title(item.title),
             content=item.content,
             source_url=item.source_url,
             author=item.author,
