@@ -116,6 +116,12 @@ class Settings(BaseSettings):
         return path
 
     @property
+    def logs_dir(self) -> Path:
+        path = self.storage_root_path / "logs"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
     def cache_dir(self) -> Path:
         path = self.storage_root_path / "cache"
         path.mkdir(parents=True, exist_ok=True)

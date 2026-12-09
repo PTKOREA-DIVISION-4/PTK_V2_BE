@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_admin_token
+from app.core.config import get_settings
+from app.core.logging_setup import read_recent_logs
 from app.schemas.common import ErrorEnvelope
 from app.services import monitor_service
 
@@ -25,3 +27,17 @@ async def get_overview(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
 @router.get("/connectivity", summary="컨테이너에서 외부 API 접속 점검 (응답 시간·실패 원인)")
 async def get_connectivity() -> dict[str, Any]:
     return await monitor_service.check_connectivity()
+
+
+@router.get("/logs", summary="영구 볼륨 파일 로그(api.log) 최근 줄 조회")
+async def get_recent_logs(
+    lines: int = Query(default=200, ge=1, le=2000),
+    q: str | None = Query(default=None, max_length=120),
+) -> dict[str, Any]:
+    logs_dir = get_settings().logs_dir
+    matched = read_recent_logs(logs_dir, lines=lines, query=q)
+    return {
+        "log_file": str(logs_dir / "api.log"),
+        "count": len(matched),
+        "lines": matched,
+    }
