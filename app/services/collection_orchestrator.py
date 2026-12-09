@@ -32,7 +32,7 @@ from app.schemas.common import ProjectStage, SectionCode
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.kosis_stats_service import KOSIS_PROVIDER, collect_kosis_items
 from app.services.localization import refine_channel
-from app.services.press_relevance_service import normalize_press_date, split_snippet_date
+from app.services.press_relevance_service import extract_url_date, normalize_press_date, split_snippet_date
 from app.services.research_query_planner import build_perplexity_queries
 from app.services.sns_ranking_service import SnsRankingService
 
@@ -678,7 +678,11 @@ class CollectionOrchestrator:
                     str(r.get("content") or ""), reference=datetime.now(KST)
                 )
                 content = snippet_body or str(r.get("title") or "")
-                published_date = normalize_press_date(r.get("published_at")) or snippet_date
+                published_date = (
+                    normalize_press_date(r.get("published_at"))
+                    or snippet_date
+                    or extract_url_date(r.get("source_url"))
+                )
                 quote = extract_best_evidence_quote(content, [b_name, project.product_name])
                 spans, verified = compute_highlight_spans(content, quote)
                 entities.append(

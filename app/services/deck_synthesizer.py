@@ -196,10 +196,10 @@ def _parse_kr_price_token(num_str: str, unit: str) -> float | None:
     if num <= 0:
         return None
     if "만" in unit:
-        return round(num, 1)
+        return round(num, 3)
     if "원" in unit or num >= 10_000:
-        return round(num / 10_000.0, 1)
-    return round(num, 1)
+        return round(num / 10_000.0, 3)
+    return round(num, 3)
 
 
 def _extract_price_discount_from_table(table: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -317,8 +317,8 @@ def _sanitize_price_discount_items(raw_items: Any) -> list[dict[str, Any]]:
         out.append(
             {
                 "label": label,
-                "list_price": round(list_p, 1),
-                "sale_price": round(sale_p, 1),
+                "list_price": round(list_p, 3),
+                "sale_price": round(sale_p, 3),
                 "discount_pct": disc_val,
             }
         )
@@ -1199,7 +1199,7 @@ class DeckSynthesizer:
             "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션','출시 시기·가격대'], "
             "rows(핵심 스펙이 확인된 제품만 2~4행; 스펙 칸은 출처로 확인된 서로 다른 스펙 2~3개를 ' / '로 구분해 각 18자 이내 명사형으로 작성(예: '자체 소재 락스킨 / 2.9kg 경량 / 평생 보증'); "
             "출시 시기·가격대는 확인된 경우만, 아니면 '-'; 스펙이 '-' 또는 미확인인 제품은 행에서 아예 제외)}, bullets(3개), footnote}\n"
-            "- own_products_price: {headcopy, table:{headers:['라인업 (규격·용도)','포지션·핵심 특징','정가 → 실판매가','할인율·성격'], rows(3~5행, 할인율 높은 순 또는 주력 순 정렬; '공식몰 행사 제품' 같은 무의미한 문구 금지)}, "
+            "- own_products_price: {headcopy, table:{headers:['라인업 (규격·용도)','포지션·핵심 특징','정가 → 실판매가','할인율·성격'], rows(3~5행, 할인율 높은 순 또는 주력 순 정렬; '공식몰 행사 제품' 같은 무의미한 문구 금지. 묶음·세트 상품명에는 반드시 해당 묶음 총가격을, 1개/1봉 가격만 확인되면 상품명에 1입 기준을 명시)}, "
             "price_discount_items:[{label, list_price(만원 숫자), sale_price(만원 숫자), discount_pct(% 숫자)}](표에 가격이 있으면 반드시 3~5개 모두 추출해 채울 것), reading_guide(가격 비교 기준 1줄 <=60자), bullets(3개), footnote}"
         )
         return await self.claude.complete_json(
@@ -1734,7 +1734,23 @@ class DeckSynthesizer:
                         if not pd_items:
                             pd_items = _extract_price_discount_from_table(slide.table_json)
                         if pd_items:
-                            first["metadata"] = {"unit": "만원", "items": pd_items}
+                            max_p = max(
+                                max(float(it.get("list_price") or 0), float(it.get("sale_price") or 0))
+                                for it in pd_items
+                            )
+                            if 0 < max_p < 1.0:
+                                pd_items = [
+                                    {
+                                        **it,
+                                        "list_price": round(float(it["list_price"]) * 10_000),
+                                        "sale_price": round(float(it["sale_price"]) * 10_000),
+                                    }
+                                    for it in pd_items
+                                ]
+                                price_unit = "원"
+                            else:
+                                price_unit = "만원"
+                            first["metadata"] = {"unit": price_unit, "items": pd_items}
                             slide.visual_assets_json = [first, *assets[1:]]
                             # 덤벨 차트가 정가·할인가·할인율을 보여주므로 표에서는 가격 열을 뺀다.
                             slide.table_json = _keep_leading_columns(slide.table_json, 2)

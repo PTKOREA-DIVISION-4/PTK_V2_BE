@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 _SNIPPET_ABS_DATE_RE = re.compile(r"^\s*(20\d{2})\.\s*(\d{1,2})\.\s*(\d{1,2})\.?\s*[—–-]+\s*")
 _SNIPPET_REL_DATE_RE = re.compile(r"^\s*(\d{1,3})\s*(분|시간|일|주)\s*전\s*[—–-]+\s*")
 _ANY_DATE_RE = re.compile(r"(20\d{2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{1,2})")
+_URL_COMPACT_DATE_RE = re.compile(r"(?:^|[/?=&_-])(20[2-3]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?=\D|$|\d{1,8}(?:\D|$))")
 
 
 def _ymd(y: int, m: int, d: int) -> str | None:
@@ -28,6 +29,20 @@ def _ymd(y: int, m: int, d: int) -> str | None:
         return datetime(y, m, d).strftime("%Y-%m-%d")
     except ValueError:
         return None
+
+
+def extract_url_date(url: str | None) -> str | None:
+    """기사 URL 경로·쿼리에 포함된 날짜('/2025/05/19/', '20250519')를 YYYY-MM-DD 로 읽는다."""
+    if not url:
+        return None
+    s = str(url)
+    m = _ANY_DATE_RE.search(s)
+    if m:
+        return _ymd(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m2 = _URL_COMPACT_DATE_RE.search(s)
+    if m2:
+        return _ymd(int(m2.group(1)), int(m2.group(2)), int(m2.group(3)))
+    return None
 
 
 def normalize_press_date(raw: Any) -> str | None:
@@ -60,14 +75,16 @@ def split_snippet_date(text: str | None, *, reference: datetime | None = None) -
 
 
 def press_item_date(item: Any) -> str | None:
-    """기사 보도일 (YYYY-MM-DD). 저장된 날짜 → 요약문 앞 날짜 순으로 찾는다."""
+    """기사 보도일 (YYYY-MM-DD). 저장된 날짜 → 요약문 앞 날짜 → URL 날짜 순으로 찾는다."""
     meta = getattr(item, "metadata_json", None) or {}
     found = normalize_press_date(meta.get("published_date_raw"))
     if found:
         return found
     reference = getattr(item, "published_at", None)  # 수집 시각 (상대 날짜 기준)
     found, _ = split_snippet_date(getattr(item, "content", "") or "", reference=reference)
-    return found
+    if found:
+        return found
+    return extract_url_date(getattr(item, "source_url", None))
 
 
 def format_press_date(ymd: str | None) -> str:
