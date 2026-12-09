@@ -151,7 +151,7 @@ class ProjectCreateRequest(BaseModel):
     )
     brief_note: str | None = Field(
         default=None,
-        max_length=2000,
+        max_length=10000,
         description="기획자 사전 요청사항(Global Brief)",
     )
     competitors: list[CompetitorTargetInput] = Field(
@@ -180,7 +180,7 @@ class ProjectUpdateRequest(BaseModel):
     naver_shopping_category_id: str | None = None
     target_audience: str | None = Field(default=None, max_length=160)
     benchmark_brands: list[str] | None = Field(default=None, max_length=6)
-    brief_note: str | None = Field(default=None, max_length=2000)
+    brief_note: str | None = Field(default=None, max_length=10000)
     competitors: list[CompetitorTargetInput] | None = Field(default=None, max_length=4)
     sns_accounts: list[SnsAccountInput] | None = None
     keyword_groups: list[KeywordGroupInput] | None = None
