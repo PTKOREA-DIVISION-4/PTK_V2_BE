@@ -170,7 +170,9 @@ class ProjectService:
             )
 
         await self.repo.create(project)
-        await self.plan_service.create_default_plan_for_project(project)
+        loaded = await self.repo.get_by_id(project.id)
+        assert loaded is not None
+        await self.plan_service.create_default_plan_for_project(loaded)
         await self.session.commit()
 
         fresh = await self.repo.get_by_id(project.id)

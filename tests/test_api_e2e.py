@@ -271,3 +271,27 @@ async def test_full_api_e2e_workflow_and_fault_isolation(
     sum_res = await async_client.get(f"/api/v1/projects/{project_id}/summary")
     assert sum_res.status_code == 200
     assert sum_res.json()["workflow_meta"]["can_export"] is True
+
+
+@pytest.mark.asyncio
+async def test_create_project_without_competitors_and_long_brief_succeeds(
+    async_client,
+) -> None:
+    long_brief = "가" * 3500
+    res = await async_client.post(
+        "/api/v1/projects",
+        json={
+            "name": "알파브랜드 글로벌 팩트북",
+            "brand_name": "알파브랜드",
+            "product_name": "주력 가전 라인업",
+            "industry_category": "생활용품/소형가전",
+            "period_start": "2026-06-01",
+            "period_end": "2026-12-01",
+            "brief_note": long_brief,
+            "competitors": [],
+        },
+    )
+    assert res.status_code == 201
+    body = res.json()
+    assert body["competitors"] == []
+    assert len(body["brief_note"]) == 3500
