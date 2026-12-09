@@ -128,7 +128,7 @@ class SnsAccount(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     brand_label: Mapped[str] = mapped_column(String(120), nullable=False)
     platform: Mapped[str] = mapped_column(String(32), nullable=False)  # INSTAGRAM | YOUTUBE | TIKTOK | OTHER
-    account_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    account_url: Mapped[str] = mapped_column(Text, nullable=False)
     handle: Mapped[str] = mapped_column(String(120), nullable=False)
 
     project: Mapped["Project"] = relationship(back_populates="sns_accounts")

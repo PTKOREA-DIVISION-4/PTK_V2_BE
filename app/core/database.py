@@ -80,6 +80,7 @@ def _ensure_url_text_columns(sync_conn: Any) -> None:
         ("raw_source_items", "source_url", "TEXT NULL"),
         ("media_assets", "original_url", "TEXT NULL"),
         ("sns_top_posts", "post_url", "TEXT NOT NULL"),
+        ("sns_accounts", "account_url", "TEXT NOT NULL"),
         ("fact_items", "source_url", "TEXT NULL"),
     )
     for table_name, col_name, col_ddl in targets:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -67,7 +68,8 @@ class PptExportService:
         filename = f"Factbook_{safe_brand}_{ts}.pptx"
         output_path = settings.exports_dir / project_id / filename
 
-        rendered_count = self.renderer.render(
+        rendered_count = await asyncio.to_thread(
+            self.renderer.render,
             project=project,
             slides=slides,
             datalab_series=datalab,

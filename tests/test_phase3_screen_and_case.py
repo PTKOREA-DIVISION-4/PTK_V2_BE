@@ -543,3 +543,41 @@ def test_issue83_charts_units_dates_and_channel_classification(tmp_path: Path) -
     assert pos_png is not None and pos_png.exists()
 
 
+def test_issue116_sns_long_url_handle_truncation_and_temp_charts_cleanup(tmp_path: Path) -> None:
+    from app.schemas.project import SnsAccountInput
+
+    # Long tracking URL (> 512 chars) and long percent-encoded path (> 120 chars) must succeed
+    long_handle_seg = "a" * 180
+    long_query = "utm_source=" + ("x" * 600)
+    acc = SnsAccountInput(
+        owner_type="OWN",
+        brand_label="알파브랜드",
+        account_url=f"https://www.youtube.com/@{long_handle_seg}?{long_query}",
+    )
+    assert len(acc.account_url) > 512
+    assert len(acc.handle or "") == 120
+
+    # PPTXRenderer cleans up temporary charts_* directories after saving
+    proj = _make_project()
+    deck = build_deterministic_deck(
+        project=proj,
+        facts=[],
+        sources=[],
+        datalab_series=[],
+        sns_posts=[],
+        media_assets=[],
+        split_mode=SummarySplitMode.SPLIT_2,
+    )
+    out_pptx = tmp_path / "cleanup_test.pptx"
+    rendered = PPTXRenderer().render(
+        project=proj,
+        slides=deck[:4],
+        datalab_series=[],
+        output_path=out_pptx,
+    )
+    assert rendered >= 4
+    assert out_pptx.exists()
+    leftover_chart_dirs = [p for p in tmp_path.iterdir() if p.is_dir() and p.name.startswith("charts_")]
+    assert leftover_chart_dirs == []
+
+
