@@ -139,3 +139,48 @@ async def test_connectivity_reports_http_response_as_reachable_and_timeout_reaso
     assert by_key["scrapecreators"]["error"].startswith("연결 시간 초과")
     last = res.json()["history"][-1]["latency_ms"]
     assert last["scrapecreators"] is None and last["anthropic"] is not None
+
+
+@pytest.mark.asyncio
+async def test_persistent_logging_records_422_and_monitor_logs_reads_tail(
+    async_client, admin_token, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import logging
+    from app.core.logging_setup import configure_persistent_logging
+
+    monkeypatch.setenv("STORAGE_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    logs_dir = tmp_path / "logs"
+
+    log_path = configure_persistent_logging(logs_dir)
+    configure_persistent_logging(logs_dir)
+
+    app_logger = logging.getLogger("app")
+    matching = [
+        h for h in app_logger.handlers
+        if getattr(h, "baseFilename", None) == str(log_path)
+    ]
+    assert len(matching) == 1
+
+    try:
+        res_422 = await async_client.post("/api/v1/projects", json={})
+        assert res_422.status_code == 422
+
+        res_logs = await async_client.get(
+            "/api/v1/admin/monitor/logs",
+            params={"q": "422", "lines": 50},
+            headers={"X-Admin-Token": TOKEN},
+        )
+        assert res_logs.status_code == 200
+        body = res_logs.json()
+        assert body["log_file"] == str(log_path)
+        assert body["count"] >= 1
+        assert any("422 ValidationError" in line for line in body["lines"])
+    finally:
+        for logger_name in ("app", "uvicorn.error", "uvicorn.access"):
+            lg = logging.getLogger(logger_name)
+            for h in list(lg.handlers):
+                if getattr(h, "baseFilename", None) == str(log_path):
+                    lg.removeHandler(h)
+                    h.close()
+        get_settings.cache_clear()

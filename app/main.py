@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from contextlib import asynccontextmanager
 
@@ -23,7 +24,10 @@ from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, init_db
 from app.core.exceptions import AppException
 from app.core.job_manager import JobManager
+from app.core.logging_setup import configure_persistent_logging
 from app.core.usage_scope import UsageScope, current_usage_scope
+
+logger = logging.getLogger("app.http")
 
 _PROJECT_PATH_RE = re.compile(r"/projects/([0-9a-fA-F-]{36})(?:/|$)")
 
@@ -41,6 +45,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_persistent_logging(settings.logs_dir)
     app = FastAPI(
         title=settings.APP_NAME,
         version="1.0.0",
@@ -78,11 +83,21 @@ def create_app() -> FastAPI:
                 current_usage_scope.reset(token)
 
     @app.exception_handler(AppException)
-    async def handle_app_exception(_: Request, exc: AppException) -> JSONResponse:
+    async def handle_app_exception(request: Request, exc: AppException) -> JSONResponse:
+        if exc.status_code >= 500:
+            logger.error("%s %s -> %s (%s): %s", request.method, request.url.path, exc.status_code, exc.code, exc.message)
+        else:
+            logger.warning("%s %s -> %s (%s): %s", request.method, request.url.path, exc.status_code, exc.code, exc.message)
         return JSONResponse(status_code=exc.status_code, content=exc.to_error_envelope())
 
     @app.exception_handler(RequestValidationError)
-    async def handle_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        logger.warning(
+            "422 ValidationError %s %s -> %s",
+            request.method,
+            request.url.path,
+            exc.errors(),
+        )
         return JSONResponse(
             status_code=422,
             content=jsonable_encoder(
@@ -96,6 +111,22 @@ def create_app() -> FastAPI:
                     }
                 }
             ),
+        )
+
+    @app.exception_handler(Exception)
+    async def handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("500 UnhandledException %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": {
+                    "code": "INTERNAL_SERVER_ERROR",
+                    "message": "서버 내부 오류가 발생했습니다.",
+                    "user_action_hint": "잠시 후 다시 시도해 주세요. 문제가 계속되면 서버 로그를 확인해 주세요.",
+                    "details": [],
+                    "retryable": True,
+                }
+            },
         )
 
     @app.get("/health", tags=["System"])
