@@ -268,10 +268,10 @@ def apply_brand_name_guard(deck: list[SlideDraft], project: Project) -> list[str
     changes: list[str] = []
 
     for slide in deck:
-        slide.title = _fix_str(slide.title, brands, changes)
-        slide.headcopy = _fix_str(slide.headcopy, brands, changes)
+        slide.title = _fix_str(slide.title, brands, changes)[:240]
+        slide.headcopy = _fix_str(slide.headcopy, brands, changes)[:400]
         if slide.footnote:
-            slide.footnote = _fix_str(slide.footnote, brands, changes)
+            slide.footnote = _fix_str(slide.footnote, brands, changes)[:500]
 
         if slide.kpi_cards_json:
             for kpi in slide.kpi_cards_json:

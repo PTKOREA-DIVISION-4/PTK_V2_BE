@@ -207,14 +207,14 @@ def polish_deck_linebreaks(slides: list[SlideDraft]) -> list[SlideDraft]:
     for s in slides:
         if s.slide_type in {"COVER", "INDEX", "SECTION_DIVIDER"}:
             if s.headcopy:
-                s.headcopy = polish_korean_ppt_style(s.headcopy)
+                s.headcopy = polish_korean_ppt_style(s.headcopy)[:400]
             continue
 
         # 1) 헤드카피: 명사 종결 + 1220px(웹 26/23px) 기준 2줄 균형 줄바꿈
         if s.headcopy:
             nom_hc = polish_korean_ppt_style(s.headcopy)
             hc_font = 26.0 if len(nom_hc) <= 44 else 23.0 if len(nom_hc) <= 68 else 20.0
-            s.headcopy = balance_korean_lines(nom_hc, max_width_px=1210.0, font_px=hc_font, max_lines=2)
+            s.headcopy = balance_korean_lines(nom_hc, max_width_px=1210.0, font_px=hc_font, max_lines=2)[:400]
 
         # 2) 핵심 발견 bullets: 본문 전용 패널 vs 하단 3열 스트립 폭에 맞춰 균형 줄바꿈
         if s.bullets_json:

@@ -31,8 +31,8 @@ def extract_handle_from_url(url: str) -> str:
     parsed = urlparse(url)
     parts = [p for p in parsed.path.split("/") if p]
     if not parts:
-        return parsed.netloc
-    return parts[-1].lstrip("@") or parsed.netloc
+        return parsed.netloc[:120]
+    return (parts[-1].lstrip("@") or parsed.netloc)[:120]
 
 
 class CompetitorTargetInput(BaseModel):
@@ -55,25 +55,30 @@ class SnsAccountInput(BaseModel):
     account_url: str = Field(
         ...,
         min_length=8,
-        max_length=512,
+        max_length=2000,
         examples=["https://www.instagram.com/sulwhasoo.official/"],
     )
-    handle: str | None = Field(default=None, max_length=120)
+    handle: str | None = Field(default=None, max_length=240)
 
     @field_validator("account_url")
     @classmethod
     def validate_url(cls, value: str) -> str:
-        parsed = urlparse(value.strip())
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raw = value.strip()
+        parsed = urlparse(raw)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or " " in raw
+            or ("." not in parsed.netloc and parsed.hostname != "localhost")
+        ):
             raise ValueError("올바른 http/https SNS 계정 URL을 입력해 주세요.")
-        return value.strip()
+        return raw
 
     @model_validator(mode="after")
     def populate_defaults(self) -> "SnsAccountInput":
         if self.platform is None:
             self.platform = detect_sns_platform(self.account_url)
-        if not self.handle:
-            self.handle = extract_handle_from_url(self.account_url)
+        self.handle = ((self.handle or "").strip() or extract_handle_from_url(self.account_url))[:120]
         return self
 
 
