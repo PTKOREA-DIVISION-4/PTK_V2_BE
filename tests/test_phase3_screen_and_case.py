@@ -447,3 +447,99 @@ def test_hygiene_evidence_and_slide_style_persistence(tmp_path: Path) -> None:
                             sub_9pt += 1
     assert sub_9pt == 0
 
+
+def test_issue83_charts_units_dates_and_channel_classification(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from app.integrations.apify_client import ApifyClient
+    from app.services.ppt_renderer.chart_builder import (
+        _normalize_unit_series,
+        build_market_size_series_chart,
+        build_positioning_map_chart,
+        build_price_discount_chart,
+        korean_number,
+    )
+    from app.services.press_relevance_service import extract_url_date, press_item_date
+
+    # 1. Apify web URL channel classification (no legacy community_web bucket)
+    assert ApifyClient._detect_channel_from_url("https://myblog.tistory.com/123") == "web_blog"
+    assert ApifyClient._detect_channel_from_url("https://www.youtube.com/watch?v=abc") == "web_youtube"
+    assert ApifyClient._detect_channel_from_url("https://www.mk.co.kr/news/123") == "web_news"
+    assert ApifyClient._detect_channel_from_url("https://kin.naver.com/qna/detail.naver?d1id=1") == "naver_kin"
+    assert ApifyClient._detect_channel_from_url("https://example.org/research/doc") == "web_document"
+
+    # 2. URL date extraction fallback for press dates
+    assert extract_url_date("https://news.example.com/2026/05/19/article") == "2026-05-19"
+    assert extract_url_date("https://news.example.com/view?id=20260519001") == "2026-05-19"
+    fake_item = SimpleNamespace(
+        metadata_json={},
+        content="브랜드 신제품 발표",
+        published_at=None,
+        source_url="https://news.example.com/2026/04/02/release",
+    )
+    assert press_item_date(fake_item) == "2026-04-02"
+
+    # 3. KOSIS unit normalization: 58000 with '십억 원' -> 58조 원 (no double unit)
+    norm_vals, base_unit = _normalize_unit_series([52000.0, 58000.0], "십억 원")
+    assert base_unit == "원"
+    assert korean_number(norm_vals[1]) == "58조"
+    mkt_png = build_market_size_series_chart(
+        items=[
+            {"label": "2024", "value": 52000},
+            {"label": "2025", "value": 58000, "highlight": True},
+        ],
+        unit="십억 원",
+        output_path=tmp_path / "kosis_norm.png",
+    )
+    assert mkt_png is not None and mkt_png.exists()
+
+    # 4. Low-price normalization in _apply_synthesis (< 1만원 -> 원) & chart render with equal list/sale
+    proj = _make_project()
+    deck = build_deterministic_deck(
+        project=proj,
+        facts=[],
+        sources=[],
+        datalab_series=[],
+        sns_posts=[],
+        media_assets=[],
+        split_mode=SummarySplitMode.SPLIT_2,
+    )
+    DeckSynthesizer._apply_synthesis(
+        deck,
+        {
+            "own_products_price": {
+                "headcopy": "소용량 단품 기준 가격 구조",
+                "table": {"headers": ["라인업", "포지션", "정가 → 실판매가"], "rows": [["샘플팩", "엔트리", "2,500원 → 2,500원"]]},
+                "price_discount_items": [
+                    {"label": "샘플팩 1입", "list_price": 0.25, "sale_price": 0.25, "discount_pct": 0},
+                    {"label": "트라이얼", "list_price": 0.35, "sale_price": 0.28, "discount_pct": 20},
+                ],
+                "bullets": [{"claim": "소용량 단품 중심 진입 가격대 유지"}],
+            }
+        },
+        SummarySplitMode.SPLIT_2,
+        proj,
+    )
+    price_slide = next(s for s in deck if s.slide_type == "OWN_PRODUCTS_PRICE")
+    price_asset = next(a for a in price_slide.visual_assets_json if a.get("asset_type") == "PRICE_DISCOUNT_BAR")
+    assert price_asset["metadata"]["unit"] == "원"
+    assert price_asset["metadata"]["items"][0]["list_price"] == 2500
+    price_png = build_price_discount_chart(
+        items=price_asset["metadata"]["items"],
+        unit=price_asset["metadata"]["unit"],
+        output_path=tmp_path / "price_won.png",
+    )
+    assert price_png is not None and price_png.exists()
+
+    # 5. Positioning map with very close points renders cleanly
+    pos_png = build_positioning_map_chart(
+        points=[
+            {"label": "알파브랜드", "sos": 31.2, "growth": 5.4, "is_own": True},
+            {"label": "베타브랜드", "sos": 31.5, "growth": 5.6, "is_own": False},
+            {"label": "감마브랜드", "sos": 18.0, "growth": -2.0, "is_own": False},
+        ],
+        output_path=tmp_path / "pos_map.png",
+    )
+    assert pos_png is not None and pos_png.exists()
+
+

@@ -30,6 +30,29 @@ def korean_number(value: float) -> str:
 
 _KOREAN_FORMATTER = FuncFormatter(lambda v, _pos: korean_number(v))
 
+_UNIT_MULTIPLIERS: tuple[tuple[str, float], ...] = (
+    ("십억", 1e9),
+    ("천만", 1e7),
+    ("백만", 1e6),
+    ("십만", 1e5),
+    ("조", 1e12),
+    ("억", 1e8),
+    ("만", 1e4),
+    ("천", 1e3),
+)
+
+
+def _normalize_unit_series(values: list[float], unit: str) -> tuple[list[float], str]:
+    """'십억 원' 같은 배수 단위가 붙은 시계열을 기본 단위('원') 기준 실수로 환산해 이중 단위('5.8만 십억 원')를 막는다."""
+    u = str(unit or "").strip()
+    if not u:
+        return values, ""
+    for prefix, mult in _UNIT_MULTIPLIERS:
+        if prefix in u:
+            base = u.replace(prefix, "", 1).strip()
+            return [v * mult for v in values], base
+    return values, u
+
 
 def _wrap_label(text: str, width: int = 9) -> str:
     """범주 라벨을 자르지 않고 줄바꿈한다 (한글 기준 width 글자)."""
@@ -275,7 +298,8 @@ def build_horizontal_bar_chart(
         return None
     _configure_korean_font()
     labels = [str(it["label"])[:20] for it in valid]
-    values = [float(it["value"]) for it in valid]
+    raw_values = [float(it["value"]) for it in valid]
+    values, base_unit = _normalize_unit_series(raw_values, unit)
     colors = ["#E9501F" if it.get("highlight") else "#111111" for it in valid]
 
     fig, ax = plt.subplots(figsize=(5.8, 3.0), dpi=200)
@@ -288,8 +312,8 @@ def build_horizontal_bar_chart(
     ax.set_xlim(0, max_v * 1.28)
     ax.xaxis.set_major_formatter(_KOREAN_FORMATTER)
     ax.set_title(_wrap_title(title), fontsize=10, fontweight="bold", color="#111111", pad=8)
-    if unit:
-        ax.set_xlabel(f"단위: {unit}", fontsize=8, color="#4A4A4A")
+    if base_unit:
+        ax.set_xlabel(f"단위: {base_unit}", fontsize=8, color="#4A4A4A")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_color("#E5E5E5")
@@ -298,7 +322,7 @@ def build_horizontal_bar_chart(
 
     for bar, val in zip(bars, values):
         fmt_v = korean_number(val)
-        suffix = f" {unit}" if unit and len(unit) <= 6 else ""
+        suffix = f" {base_unit}" if base_unit and len(base_unit) <= 6 else ""
         ax.text(
             bar.get_width() + (max_v * 0.02),
             bar.get_y() + bar.get_height() / 2,
@@ -464,23 +488,31 @@ def build_price_discount_chart(
     fig_h = max(2.4, 1.2 + len(valid) * 0.46)
     fig, ax = plt.subplots(figsize=(5.8, fig_h), dpi=200)
     y_pos = list(range(len(labels)))
+    all_vals = [v for v in (list_vals + sale_vals) if v > 0]
+    max_v = max(all_vals) if all_vals else 1.0
+    min_v = min(all_vals) if all_vals else 0.0
+
     for y, lp, sp in zip(y_pos, list_vals, sale_vals):
         ax.plot([sp, lp], [y, y], color="#E5E5E5", linewidth=3.2, solid_capstyle="round", zorder=1)
-    ax.scatter(list_vals, y_pos, s=58, color="#8C8C8C", zorder=2, label="공식 정가")
-    ax.scatter(sale_vals, y_pos, s=58, color="#E9501F", zorder=3, label="실판매/할인가")
+    list_sizes = [115 if abs(lp - sp) <= max_v * 0.005 else 58 for lp, sp in zip(list_vals, sale_vals)]
+    sale_sizes = [46 if abs(lp - sp) <= max_v * 0.005 else 58 for lp, sp in zip(list_vals, sale_vals)]
+    ax.scatter(list_vals, y_pos, s=list_sizes, color="#8C8C8C", zorder=2, label="공식 정가")
+    ax.scatter(sale_vals, y_pos, s=sale_sizes, color="#E9501F", zorder=3, label="실판매/할인가")
 
-    max_v = max(list_vals + sale_vals + [1.0])
-    min_v = min(list_vals + sale_vals)
-    ax.set_xlim(max(0.0, min_v * 0.6), max_v * 1.30)
+    ax.set_xlim(max(0.0, min_v * 0.72), max_v * 1.28)
+    ax.xaxis.set_major_formatter(
+        FuncFormatter(lambda v, _p: f"{v:,.0f}" if unit == "원" else f"{v:g}")
+    )
     for idx in range(len(valid)):
         disc = valid[idx].get("discount_pct")
         if not disc and list_vals[idx] > 0 and sale_vals[idx] < list_vals[idx]:
             disc = (1 - sale_vals[idx] / list_vals[idx]) * 100
         disc_str = f"  -{float(disc):.0f}%" if disc else ""
+        val_txt = f"{sale_vals[idx]:,.0f}{unit}" if unit == "원" else f"{sale_vals[idx]:g}{unit}"
         ax.text(
             max(list_vals[idx], sale_vals[idx]) + max_v * 0.03,
             y_pos[idx],
-            f"{sale_vals[idx]:g}{unit}{disc_str}",
+            f"{val_txt}{disc_str}",
             va="center",
             fontsize=8.5,
             fontweight="bold",
@@ -637,17 +669,18 @@ def build_market_size_series_chart(
         return None
     _configure_korean_font()
     labels = [str(it["label"]) for it in valid]
-    vals = [float(it["value"]) for it in valid]
+    raw_vals = [float(it["value"]) for it in valid]
+    vals, base_unit = _normalize_unit_series(raw_vals, unit)
     colors = ["#E9501F" if (it.get("highlight") or i == len(valid) - 1) else "#111111" for i, it in enumerate(valid)]
 
     fig, ax = plt.subplots(figsize=(5.8, 3.0), dpi=200)
     bars = ax.bar(labels, vals, color=colors, width=0.52)
     ax.set_ylim(0, max(vals) * 1.25)
     ax.set_title(_wrap_title(title), fontsize=10, fontweight="bold", color="#111111", pad=8, loc="left")
-    if unit:
-        ax.set_ylabel(f"단위: {unit}", fontsize=8.5, color="#4A4A4A")
+    if base_unit:
+        ax.set_ylabel(f"단위: {base_unit}", fontsize=8.5, color="#4A4A4A")
     for bar, v in zip(bars, vals):
-        fmt_v = korean_number(v)
+        fmt_v = f"{korean_number(v)}{base_unit}" if base_unit and len(base_unit) <= 2 else korean_number(v)
         ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height(), fmt_v, ha="center", va="bottom", fontsize=8.5, fontweight="bold", color="#111111")
     ax.tick_params(axis="x", labelsize=8.5, colors="#111111")
     ax.yaxis.set_major_formatter(_KOREAN_FORMATTER)
@@ -756,6 +789,24 @@ def build_positioning_map_chart(
     ax.axvline(mid_x, color="#E5E5E5", linestyle="--", linewidth=1.1, zorder=1)
     ax.axhline(mid_y, color="#E5E5E5", linestyle="--", linewidth=1.1, zorder=1)
 
+    placed_boxes: list[tuple[float, float]] = []
+    x_span = max(1e-6, max_x)
+    y_span = max(1e-6, max_y - min_y)
+    norm_pts = [(float(pt.get("sos") or 0.0) / x_span, (float(pt.get("growth") or 0.0) - min_y) / y_span) for pt in valid]
+    # (dx_pt, dy_pt, ha, va) candidates ordered from cleanest to furthest offset
+    candidates: tuple[tuple[float, float, str, str], ...] = (
+        (0, 9, "center", "bottom"),
+        (0, -11, "center", "top"),
+        (10, 6, "left", "bottom"),
+        (-10, 6, "right", "bottom"),
+        (10, -8, "left", "top"),
+        (-10, -8, "right", "top"),
+        (0, 18, "center", "bottom"),
+        (0, -20, "center", "top"),
+        (16, 12, "left", "bottom"),
+        (-16, -14, "right", "top"),
+    )
+
     for idx, p in enumerate(valid):
         x = float(p.get("sos") or 0.0)
         y = float(p.get("growth") or 0.0)
@@ -772,16 +823,48 @@ def build_positioning_map_chart(
             zorder=4 if is_own else 3,
             label="자사" if is_own else ("경쟁사" if idx == 1 else None),
         )
-        dy = 7 if idx % 2 == 0 else -12
+        nx, ny = norm_pts[idx]
+        best_cand = candidates[0]
+        best_score = -1.0
+        for dx, dy, ha, va in candidates:
+            # Approximate normalized label center (~420pt wide, ~240pt tall figure)
+            lx = nx + (dx + (18 if ha == "left" else (-18 if ha == "right" else 0))) / 360.0
+            ly = ny + dy / 200.0
+            if lx < 0.05 or lx > 0.95 or ly < 0.06 or ly > 0.94:
+                continue
+            min_dist = min(
+                [
+                    ((lx - px) ** 2 + (ly - py) ** 2) ** 0.5
+                    for j, (px, py) in enumerate(norm_pts)
+                    if j != idx
+                ]
+                + [
+                    ((lx - bx) ** 2 + (ly - by) ** 2) ** 0.5
+                    for bx, by in placed_boxes
+                ]
+                or [1.0]
+            )
+            if min_dist > best_score:
+                best_score = min_dist
+                best_cand = (dx, dy, ha, va)
+        dx, dy, ha, va = best_cand
+        placed_boxes.append(
+            (
+                nx + (dx + (18 if ha == "left" else (-18 if ha == "right" else 0))) / 360.0,
+                ny + dy / 200.0,
+            )
+        )
         ax.annotate(
             f"{lbl} ({x:.1f}%)",
             (x, y),
-            xytext=(0, dy),
+            xytext=(dx, dy),
             textcoords="offset points",
-            ha="center",
+            ha=ha,
+            va=va,
             fontsize=8.0,
             fontweight="bold" if is_own else "normal",
             color="#E9501F" if is_own else "#111111",
+            arrowprops={"arrowstyle": "-", "color": "#C4C4C4", "lw": 0.6} if abs(dx) >= 14 or abs(dy) >= 16 else None,
         )
 
     ax.set_xlim(0, max_x)

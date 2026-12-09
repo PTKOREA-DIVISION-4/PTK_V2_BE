@@ -329,6 +329,8 @@ class ApifyClient(BaseApiClient):
 
     @staticmethod
     def _detect_channel_from_url(url: str) -> str:
+        from app.services.localization import classify_web_url
+
         lower = url.lower()
         if "dcinside" in lower:
             return "dcinside"
@@ -342,4 +344,4 @@ class ApifyClient(BaseApiClient):
             return "naver_blog"
         if "cafe.naver" in lower:
             return "naver_cafe"
-        return "community_web"
+        return classify_web_url(url)
