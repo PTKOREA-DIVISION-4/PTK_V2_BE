@@ -17,6 +17,7 @@ from app.api.routers import (
     exports,
     jobs,
     projects,
+    qa_feedbacks,
     research_plans,
     reviews,
 )
@@ -144,6 +145,7 @@ def create_app() -> FastAPI:
     app.include_router(reviews.router, prefix=prefix)
     app.include_router(exports.router, prefix=prefix)
     app.include_router(jobs.router, prefix=prefix)
+    app.include_router(qa_feedbacks.router, prefix=prefix)
     app.include_router(admin_monitor.router, prefix=prefix)
 
     # Serve locally archived thumbnails & captures for frontend review UI

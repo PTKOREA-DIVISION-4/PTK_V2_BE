@@ -4,6 +4,7 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, PlannerComment, SlideDraft
 from app.models.job import AsyncJob, ExportRecord, JobSubtask
 from app.models.project import CompetitorTarget, KeywordGroup, Project, SnsAccount
+from app.models.qa_feedback import QaFeedback
 from app.models.research_plan import ResearchPlan, ResearchPlanItem
 
 __all__ = [
@@ -25,4 +26,5 @@ __all__ = [
     "JobSubtask",
     "ExportRecord",
     "ApiUsageEvent",
+    "QaFeedback",
 ]
