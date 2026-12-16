@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 QaFeedbackScope = Literal["SLIDE", "STAGE", "OVERALL"]
-QaFeedbackStage = Literal["COLLECT", "REVIEW", "OVERVIEW", "EXPORT"]
+QaFeedbackStage = Literal["HOME", "WIZARD", "COLLECT", "REVIEW", "OVERVIEW", "EXPORT"]
 QaFeedbackCategory = Literal[
     "FACT_ERROR",
     "COPY_TONE",
@@ -37,7 +37,7 @@ class QaFeedbackResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
-    project_id: str
+    project_id: str | None = None
     project_name: str
     scope: QaFeedbackScope
     stage: QaFeedbackStage

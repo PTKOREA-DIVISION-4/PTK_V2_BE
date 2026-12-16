@@ -113,3 +113,26 @@ async def test_qa_feedback_create_list_delete_and_admin_export(
     assert del_res.status_code == 204
     after_list = await async_client.get(f"/api/v1/projects/{project_id}/qa-feedbacks")
     assert len(after_list.json()) == 1
+
+    # Global page feedback (no project_id, e.g. from / or /projects/new)
+    g_res = await async_client.post(
+        "/api/v1/qa-feedbacks",
+        json={
+            "scope": "OVERALL",
+            "stage": "WIZARD",
+            "category": "UX_REQUEST",
+            "content": "새 프로젝트 생성 화면에서 기간 기본값이 최근 6개월이면 좋겠습니다.",
+        },
+    )
+    assert g_res.status_code == 201
+    g_fb = g_res.json()
+    assert g_fb["project_id"] is None
+    assert g_fb["project_name"] == "서비스 전반"
+    assert g_fb["stage"] == "WIZARD"
+
+    g_list = await async_client.get("/api/v1/qa-feedbacks")
+    assert g_list.status_code == 200
+    assert any(item["id"] == g_fb["id"] for item in g_list.json())
+
+    g_del = await async_client.delete(f"/api/v1/qa-feedbacks/{g_fb['id']}")
+    assert g_del.status_code == 204
