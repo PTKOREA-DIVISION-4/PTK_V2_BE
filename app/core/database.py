@@ -95,6 +95,19 @@ def _ensure_url_text_columns(sync_conn: Any) -> None:
             sync_conn.execute(text(f"ALTER TABLE {table_name} MODIFY COLUMN {col_name} {col_ddl}"))
 
 
+def _ensure_qa_feedback_nullable(sync_conn: Any) -> None:
+    """Allow qa_feedbacks.project_id to be NULL on existing MySQL tables for global page feedback."""
+    if sync_conn.dialect.name == "sqlite":
+        return
+    inspector = inspect(sync_conn)
+    if not inspector.has_table("qa_feedbacks"):
+        return
+    col_map = {col["name"]: col for col in inspector.get_columns("qa_feedbacks")}
+    proj_col = col_map.get("project_id")
+    if proj_col and not proj_col.get("nullable", True):
+        sync_conn.execute(text("ALTER TABLE qa_feedbacks MODIFY COLUMN project_id VARCHAR(36) NULL"))
+
+
 async def init_db(target_engine: AsyncEngine | None = None) -> None:
     """Create all ORM tables if they do not exist yet and apply safe additive columns."""
     from app.models import Base  # noqa: F401 - ensures all models are registered
@@ -104,3 +117,4 @@ async def init_db(target_engine: AsyncEngine | None = None) -> None:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_ensure_project_columns)
         await conn.run_sync(_ensure_url_text_columns)
+        await conn.run_sync(_ensure_qa_feedback_nullable)

@@ -84,3 +84,64 @@ async def delete_qa_feedback(
         raise NotFoundError(f"피드백({feedback_id})을 찾을 수 없습니다.")
     await db.delete(row)
     await db.commit()
+
+
+global_router = APIRouter(
+    prefix="/qa-feedbacks",
+    tags=["QA Feedback"],
+    responses={404: {"model": ErrorEnvelope}},
+)
+
+
+@global_router.get("", response_model=list[QaFeedbackResponse], summary="전역(페이지) 피드백 목록 조회")
+async def list_global_qa_feedbacks(
+    db: AsyncSession = Depends(get_db),
+) -> list[QaFeedbackResponse]:
+    stmt = select(QaFeedback).order_by(QaFeedback.created_at.desc()).limit(50)
+    rows = (await db.execute(stmt)).scalars().all()
+    return [QaFeedbackResponse.model_validate(r) for r in rows]
+
+
+@global_router.post(
+    "",
+    response_model=QaFeedbackResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="전역(프로젝트 외부 포함) 피드백 작성",
+)
+async def create_global_qa_feedback(
+    payload: QaFeedbackCreateRequest,
+    db: AsyncSession = Depends(get_db),
+) -> QaFeedbackResponse:
+    row = QaFeedback(
+        project_id=None,
+        project_name="서비스 전반",
+        scope=payload.scope,
+        stage=payload.stage,
+        slide_id=None,
+        slide_order=None,
+        slide_type=None,
+        section_code=None,
+        category=payload.category,
+        content=payload.content.strip(),
+        status="OPEN",
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return QaFeedbackResponse.model_validate(row)
+
+
+@global_router.delete(
+    "/{feedback_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="전역 피드백 삭제",
+)
+async def delete_global_qa_feedback(
+    feedback_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    row = await db.get(QaFeedback, feedback_id)
+    if not row:
+        raise NotFoundError(f"피드백({feedback_id})을 찾을 수 없습니다.")
+    await db.delete(row)
+    await db.commit()

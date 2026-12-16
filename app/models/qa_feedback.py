@@ -9,10 +9,10 @@ from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 class QaFeedback(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "qa_feedbacks"
 
-    project_id: Mapped[str] = mapped_column(
+    project_id: Mapped[str | None] = mapped_column(
         String(36),
-        ForeignKey("projects.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey("projects.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
     project_name: Mapped[str] = mapped_column(String(200), nullable=False)
