@@ -26,6 +26,7 @@ from app.services.brand_name_guard import (
 )
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.deck_sections import (
+    KPI_BASIS_MAX,
     MARKETING_6_AXES,
     drop_mostly_empty_columns,
     score_to_marketing_grade,
@@ -87,7 +88,14 @@ PPT_STYLE_PROMPT_RULES = (
     "13) 시장 이름은 카테고리로: '국내 ○○ 시장', '○○ 시장 점유율', '○○ 카테고리 내'처럼 시장·카테고리를 가리킬 때는 "
     "분석 대상의 '제품 카테고리' 이름을 쓰고(없으면 제품이 속한 일반 카테고리 이름), 자사 제품명을 시장 이름으로 쓰지 않음 "
     "(나쁜 예: '국내 [자사 제품명] 시장', '[자사 제품명] 카테고리 내' -> 좋은 예: '국내 비빔 라면 시장', '비빔 라면 카테고리 내'). "
-    "자사 제품 자체를 말할 때만 제품명을 씀."
+    "자사 제품 자체를 말할 때만 제품명을 씀.\n"
+    "14) 수치는 지표마다 하나로, 기준과 출처를 붙여서: 같은 지표(예: 브랜드 매출, 시장 규모)에 자료마다 다른 수치가 있으면 "
+    "공식 통계, 기업 공시 > 주요 언론의 최신 보도 > 기타 순으로 공신력 있는 수치 하나만 KPI, 헤드카피, 표에 씀. "
+    "범위(단일 브랜드/여러 제품 합산/카테고리 전체)나 기간(연간/분기/성수기 몇 개월)이 다른 수치는 같은 지표로 섞거나 비교하지 않음. "
+    "고르지 않은 다른 수치는 footnote 에 '참고: [범위, 기간] 기준 [수치] ([출처])' 형태로만 남김. "
+    "KPI 카드는 label 에 범위가 드러나게 쓰고(예: '[브랜드명] 단일 브랜드 매출'), basis 에 '범위, 기간, 출처'를 48자 이내로 씀 "
+    "(예: '단일 브랜드, 2025 연간, ○○일보'). source_name 에는 언론사, 기관 이름을, source_url 에는 그 수치가 실제로 나온 자료의 URL 을 "
+    "위에 제공된 url, citations, citation_entries 중에서 그대로 복사해 넣음. 어느 자료의 수치인지 확실하지 않으면 source_url 은 null 로 두고 절대 지어내지 않음."
 )
 
 SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
@@ -278,12 +286,16 @@ def _sanitize_kpis(raw_kpis: Any, fallback: list[dict[str, Any]]) -> list[dict[s
             continue
         if val in {"확인 못 함", "미확인", "-"}:
             continue
+        raw_url = str(item.get("source_url") or "").strip()
         out.append(
             {
                 "label": label,
                 "value": val,
                 "delta": clean_slide_text(item.get("delta"))[:32] or None,
-                "basis": clean_slide_text(item.get("basis"))[:32] or None,
+                "basis": clean_slide_text(item.get("basis"))[:KPI_BASIS_MAX] or None,
+                "source_name": clean_slide_text(item.get("source_name"))[:24] or None,
+                # 수집 근거와 대조는 attach_verified_source_urls 가 한다 (목록에 없으면 None)
+                "source_url": raw_url if raw_url.startswith(("http://", "https://")) else None,
             }
         )
     return out
@@ -509,7 +521,7 @@ class DeckSynthesizer:
                 slide.id = str(uuid.uuid4())
 
         recompute_index_slide(deck)
-        attach_verified_source_urls(deck, sources, sns_posts)
+        attach_verified_source_urls(deck, sources, sns_posts, facts)
         if on_blueprint_ready is not None:
             await on_blueprint_ready([sanitize_slide_draft(clone_slide_draft(s)) for s in deck])
 
@@ -588,7 +600,7 @@ class DeckSynthesizer:
                     self._apply_synthesis(deck, res, split_mode, project)
                     apply_brand_name_guard(deck, project)
                     recompute_index_slide(deck)
-                    attach_verified_source_urls(deck, sources, sns_posts)
+                    attach_verified_source_urls(deck, sources, sns_posts, facts)
                 snapshot = [sanitize_slide_draft(clone_slide_draft(s)) for s in deck]
 
             if on_batch_complete is not None:
@@ -1035,7 +1047,8 @@ class DeckSynthesizer:
                 "url": s.source_url,
                 "citations": cits,
             }
-            if is_trend_sec:
+            # 수치마다 근거 기사를 고를 수 있게 인용 URL 에 제목을 붙여 준다 (KPI source_url 선택용)
+            if is_trend_sec or cit_titles:
                 entry["citation_entries"] = [
                     {"url": str(u), "title": clean_slide_text(str(cit_titles.get(u) or ""))[:90]}
                     for u in cits
@@ -1201,13 +1214,14 @@ class DeckSynthesizer:
         prompt = (
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 자사·경쟁 리서치]\n{json.dumps(own_reports, ensure_ascii=False)}\n\n"
+            f"[관련 언론 보도 — 수치 교차 확인용]\n{json.dumps(ctx.get('news_items', [])[:8], ensure_ascii=False)}\n\n"
             f"[데이터랩]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
             f"[거시 수요 vs 자사 디커플링 신호]\n{json.dumps(ctx.get('macro_own_decoupling', {}), ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 3개 자사 핵심 슬라이드 블록 JSON을 작성해줘.\n"
             "각 블록은 서로 다른 관점의 bullets 3개({claim, evidence_quote, source_name, source_url}) 포함.\n"
             "반환 JSON 키:\n"
-            "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개; 수집 건수·팩트 개수 같은 내부 집계는 금지), bullets(3개 — 실적·브랜드 포지셔닝·주력 제품 관점), footnote}\n"
+            "- own_profile: {headcopy, kpi_cards(실제 정량 수치가 있을 때만 최대 3개; 수집 건수·팩트 개수 같은 내부 집계는 금지. 각 카드 {label:지표명(범위 포함), value:수치+단위, delta:증감, basis:'범위, 기간, 출처', source_name, source_url} — 규칙 14), bullets(3개 — 실적·브랜드 포지셔닝·주력 제품 관점), footnote}\n"
             "- own_new_products: {headcopy, table:{headers:['라인업·신제품 (규격/용도)','핵심 스펙·차별점(USP)','타깃 고객·포지션','출시 시기·가격대'], "
             "rows(핵심 스펙이 확인된 제품만 2~4행; 스펙 칸은 출처로 확인된 서로 다른 스펙 2~3개를 ' / '로 구분해 각 18자 이내 명사형으로 작성(예: '자체 소재 락스킨 / 2.9kg 경량 / 평생 보증'); "
             "출시 시기·가격대는 확인된 경우만, 아니면 '-'; 스펙이 '-' 또는 미확인인 제품은 행에서 아예 제외)}, bullets(3개), footnote}\n"
@@ -1267,6 +1281,7 @@ class DeckSynthesizer:
         prompt = (
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']} | 주요 경쟁사: {', '.join(ctx['competitors']) or '없음'}\n\n"
             f"[Perplexity 시장·유통·플레이어 리서치]\n{json.dumps(mkt_reports, ensure_ascii=False)}\n\n"
+            f"[관련 언론 보도 — 수치 교차 확인용]\n{json.dumps(ctx.get('news_items', [])[:8], ensure_ascii=False)}\n\n"
             f"[통계청 KOSIS 공식 통계 — 보조 근거]\n{json.dumps(ctx.get('kosis_stats', []), ensure_ascii=False)}\n\n"
             f"[데이터랩 요약]\n{json.dumps(ctx['datalab'], ensure_ascii=False)}\n\n"
             f"[거시 수요 vs 자사 디커플링 분석]\n{json.dumps(ctx.get('macro_own_decoupling', {}), ensure_ascii=False)}\n\n"
@@ -1277,7 +1292,7 @@ class DeckSynthesizer:
             "basis·footnote 에 '통계청 KOSIS, 표 이름, 기간'을 적는다. KOSIS 분류는 제품보다 넓다(예: 캐리어 → 온라인쇼핑 '가방' 거래액)는 점을 "
             "라벨에 드러내 제품 시장 규모로 단정하지 않는다. 근거가 없는 수치는 '-'.\n"
             "반환 JSON 키:\n"
-            "- market_overview: {headcopy, kpi_cards(실제 시장 규모·성장률 수치가 있을 때만 최대 3개, 없으면 []. 각 카드 {label:지표명, value:수치+단위, delta:성장률, basis:'기관·기준연도'}), "
+            "- market_overview: {headcopy, kpi_cards(실제 시장 규모·성장률 수치가 있을 때만 최대 3개, 없으면 []. 각 카드 {label:지표명(범위 포함), value:수치+단위, delta:성장률, basis:'범위, 기간, 출처', source_name, source_url} — 규칙 14), "
             "table:{headers:['구분/기관','시장 수치','성장률·기준'], rows}, "
             "chart_items:[{label:'YYYY', value(숫자만), highlight(bool)}](같은 기관·같은 지표·같은 단위의 연도별 시계열이 2개 이상일 때만. 글로벌/국내·금액/성장률처럼 성격이 다른 수치를 섞을 거면 반드시 []), chart_unit, chart_title, bullets(3개), footnote}\n"
             "- market_demand_trend: {headcopy, reading_guide(상대지수·디커플링 판별 기준 1줄), bullets(3개 — 계절성·피크 원인·디커플링 해석), footnote}\n"
