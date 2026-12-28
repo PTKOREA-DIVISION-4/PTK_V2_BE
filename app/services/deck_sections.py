@@ -22,6 +22,7 @@ from app.services.localization import (
 )
 from app.services.plain_language import apply_plain_language, strip_middle_dots
 from app.services.press_metrics_service import PressMetricsService
+from app.services.project_labels import market_label
 from app.services.sns_ranking_service import SnsRankingService
 from app.services.text_cleanup import SNS_BLANK_GLYPH_RE, clean_sns_text
 
@@ -1341,7 +1342,7 @@ def build_market_section_slides(
             section_code=SectionCode.MARKET.value,
             order=order,
             part_title="PART 2 · 2. 시장 분석 (규모·수요·주요 업체)",
-            subtitle=f"{project.industry_category} 내 {project.product_name} 시장의 외형 규모·검색 수요 추이·유통 변화·플레이어 구도 정리",
+            subtitle=f"{project.industry_category} 내 {market_label(project)} 시장의 외형 규모·검색 수요 추이·유통 변화·플레이어 구도 정리",
             slide_topics=[
                 "2-1~2-2: 글로벌·국내 시장 규모 및 시즌별 검색 수요 변동 흐름",
                 "2-3~2-4: 유통 채널 전환 신호·규제 체크 및 국내 플레이어 포지션",
@@ -1350,7 +1351,7 @@ def build_market_section_slides(
                 {"label": "시장 확보 팩트", "value": f"{len(market_facts)}건", "delta": project.industry_category[:18], "basis": "산업 리서치"},
                 {"label": "비교 검색 시리즈", "value": f"{len(search_dl)}종", "delta": "주간 시계열", "basis": "네이버 데이터랩"},
             ],
-            footnote=f"PART 2 범위: {project.industry_category} 거시 환경 및 카테고리 신호",
+            footnote=f"PART 2 범위: {project.industry_category} 내 {market_label(project)} 거시 환경 및 카테고리 신호",
         )
     )
     order += 1
@@ -1363,7 +1364,7 @@ def build_market_section_slides(
             slide_order=order,
             slide_type="MARKET_OVERVIEW",
             title="2-1. 시장 분석 — 글로벌·국내 시장 규모 및 거시 성장 지표",
-            headcopy=f"{project.industry_category}({project.product_name}) 시장의 외형 성장과 실수요 간 괴리 및 핵심 성장 동인 진단",
+            headcopy=f"{market_label(project)} 시장의 외형 성장과 실수요 간 괴리 및 핵심 성장 동인 진단",
             kpi_cards_json=[],
             table_json={
                 "headers": ["시장 지표/기관", "규모/수치", "비고/기준연도"],
@@ -1372,7 +1373,7 @@ def build_market_section_slides(
             # 시장 규모는 단위·기준이 다른 수치가 섞이기 쉬워 막대 차트를 기본으로 두지 않는다.
             # LLM 이 같은 단위의 연도별 시계열을 줄 때만 _apply_synthesis 에서 MARKET_SIZE_SERIES 를 붙인다.
             visual_assets_json=[],
-            bullets_json=facts_to_bullets(market_facts, fallback_claim=f"{project.industry_category} 시장 규모 및 성장률"),
+            bullets_json=facts_to_bullets(market_facts, fallback_claim=f"{market_label(project)} 시장 규모 및 성장률"),
             footnote="출처: Perplexity 거시 리서치 인용 보고서 및 통계 자료",
         )
     )
@@ -1406,7 +1407,7 @@ def build_market_section_slides(
                 [
                     {
                         "asset_type": "DATALAB_TREND_CHART",
-                        "title": f"{project.product_name} 카테고리 주간 검색 관심도 흐름",
+                        "title": f"{market_label(project)} 카테고리 주간 검색 관심도 흐름",
                         "caption": dl_note,
                         "metadata": {"decoupling": decoupling, "peaks": dl_peaks},
                     }
@@ -1427,7 +1428,7 @@ def build_market_section_slides(
             slide_order=order,
             slide_type="MARKET_SIGNALS",
             title="2-3. 시장 분석 — 카테고리 신호·유통 변화 및 규제 환경",
-            headcopy=f"{project.product_name} 카테고리 내 객단가·온라인 전환 신호 및 표시·광고/품질 규제 체크포인트",
+            headcopy=f"{market_label(project)} 카테고리 내 객단가·온라인 전환 신호 및 표시·광고/품질 규제 체크포인트",
             table_json={
                 "headers": ["카테고리 신호/이슈", "구체적 시장 변화 및 수치", "시사점"],
                 "rows": [["유통·가격 신호", "-", "-"]],
@@ -1453,7 +1454,7 @@ def build_market_section_slides(
             slide_order=order,
             slide_type="MARKET_PLAYERS",
             title="2-4. 시장 분석 — 국내 플레이어 지형 및 포지션 구분",
-            headcopy=f"국내 {project.product_name} 시장 내 {project.brand_name}와 주요 경쟁 플레이어의 포지션·유통 구조화",
+            headcopy=f"국내 {market_label(project)} 시장 내 {project.brand_name}와 주요 경쟁 플레이어의 포지션·유통 구조화",
             table_json={
                 "headers": ["구분", "브랜드", "핵심 포지션 근거", "주력 채널"],
                 "rows": player_rows[:6],
@@ -2006,7 +2007,7 @@ def build_consumer_section_slides(
             slide_order=order,
             slide_type="CONSUMER_TARGET",
             title="4-1. 소비자 분석 — 사용 장면별 제약 및 기능의 얻는 것과 잃는 것",
-            headcopy=f"{project.product_name} 실사용 장면별 물리·규정 제약 조건과 기능 선택의 얻는 것과 잃는 것 정리",
+            headcopy=f"{market_label(project)} 실사용 장면별 물리·규정 제약 조건과 기능 선택의 얻는 것과 잃는 것 정리",
             # 장면별 득·실 카드는 LLM 이 실제 근거로 채운 경우에만 그린다 (고정 일반론 금지).
             table_json=None,
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="사용 상황별 제약 조건 및 기능의 얻는 것과 잃는 것 차이"),
@@ -2292,7 +2293,7 @@ def build_trend_benchmark_section_slides(
         s for s in sources
         if s.section_code == SectionCode.TREND_BENCHMARK.value
     ]
-    target_label = (getattr(project, "target_audience", None) or "").strip() or f"{project.product_name} 핵심 주요 고객"
+    target_label = (getattr(project, "target_audience", None) or "").strip() or f"{market_label(project)} 핵심 주요 고객"
     trend_images = _extract_source_images(trend_sources, limit=3)
 
     slides.append(
@@ -2528,7 +2529,7 @@ def build_section5_slides(
     if split_mode == SummarySplitMode.SPLIT_4:
         summary_specs = [
             ("6-1. 현황 요약 (1/4) — 자사 브랜드·제품 핵심 진단", SectionCode.OWN.value, f"{project.brand_name} {project.product_name} 자사 자산 요약"),
-            ("6-2. 현황 요약 (2/4) — 시장·유통·규제 환경 요약", SectionCode.MARKET.value, f"{project.industry_category} 시장 변화 요약"),
+            ("6-2. 현황 요약 (2/4) — 시장·유통·규제 환경 요약", SectionCode.MARKET.value, f"{market_label(project)} 시장 변화 요약"),
             ("6-3. 현황 요약 (3/4) — 경쟁 구도 및 활동 6분류 요약", SectionCode.COMPETITOR.value, "경쟁사 SoS·마케팅 비교 요약"),
             ("6-4. 현황 요약 (4/4) — 소비자 인식 및 트렌드 핵심 요약", SectionCode.CONSUMER.value, "실사용자 KBF·불만 및 트렌드 요약"),
         ]

@@ -33,6 +33,7 @@ from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.kosis_stats_service import KOSIS_PROVIDER, collect_kosis_items
 from app.services.localization import refine_channel
 from app.services.press_relevance_service import extract_url_date, normalize_press_date, split_snippet_date
+from app.services.project_labels import market_label
 from app.services.research_query_planner import build_perplexity_queries
 from app.services.sns_ranking_service import SnsRankingService
 
@@ -563,7 +564,7 @@ class CollectionOrchestrator:
                             "ownerType": "COMPETITOR",
                             "keywords": [
                                 comp.brand_name,
-                                f"{comp.brand_name} {project.product_name}",
+                                f"{comp.brand_name} {market_label(project)}",
                                 f"{comp.brand_name} {comp.product_name}",
                             ],
                         }

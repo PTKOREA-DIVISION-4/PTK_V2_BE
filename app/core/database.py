@@ -65,6 +65,7 @@ def _ensure_project_columns(sync_conn: Any) -> None:
         ("target_audience", "VARCHAR(160) NULL"),
         ("benchmark_brands", "JSON NULL" if dialect != "sqlite" else "TEXT NULL"),
         ("brief_note", "TEXT NULL"),
+        ("product_category", "VARCHAR(80) NULL"),
     ]
     for col_name, col_ddl in additions:
         if col_name not in existing:

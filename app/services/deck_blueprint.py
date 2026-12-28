@@ -4,6 +4,7 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import Project
 from app.schemas.common import SectionCode, SummarySplitMode
+from app.services.project_labels import market_label
 from app.services.deck_sections import (
     _fmt_kr_num,
     attach_verified_source_urls,
@@ -192,7 +193,7 @@ def build_deterministic_deck(
                 "headers": ["핵심 영역", "주요 현황 및 인사이트"],
                 "rows": [
                     ["1. 자사", _sec_one_liner(SectionCode.OWN.value, f"{project.brand_name} {project.product_name} 검색·SNS 반응 현황")],
-                    ["2. 시장", _sec_one_liner(SectionCode.MARKET.value, f"{project.industry_category} 수요 흐름 및 유통 환경 변화")],
+                    ["2. 시장", _sec_one_liner(SectionCode.MARKET.value, f"{market_label(project)} 수요 흐름 및 유통 환경 변화")],
                     ["3. 경쟁", _sec_one_liner(SectionCode.COMPETITOR.value, f"주요 경쟁사({comp_names[:24]}) 대비 차별점 비교")],
                     ["4. 소비자", _sec_one_liner(SectionCode.CONSUMER.value, "실사용자 핵심 구매 기준(KBF) 및 자사 반응 원인 파악")],
                     ["5. 트렌드 동향", _sec_one_liner(SectionCode.TREND_BENCHMARK.value, "유사 타겟·카테고리 타 브랜드 성공 사례 및 적용 방향")],

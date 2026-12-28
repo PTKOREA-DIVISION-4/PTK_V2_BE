@@ -35,6 +35,7 @@ from app.services.localization import channel_label, refine_channel
 from app.services.press_relevance_service import filter_relevant_press
 from app.services.product_showcase_service import ProductShowcaseService
 from app.services.slide_pagination import paginate_and_reindex, paginate_deck
+from app.services.project_labels import market_label
 from app.services.deck_linebreak_polisher import polish_deck_linebreaks
 from app.services.deck_synthesizer import (
     SYNTHESIS_BATCH_SPECS,
@@ -574,7 +575,7 @@ class LlmStructuringService:
             return sources, {}
 
         prompt = (
-            f"분석 타겟: 브랜드='{project.brand_name}', 단일 제품='{project.product_name}', 산업군='{project.industry_category}'\n"
+            f"분석 타겟: 브랜드='{project.brand_name}', 단일 제품='{project.product_name}', 제품 카테고리='{market_label(project)}', 산업군='{project.industry_category}'\n"
             "아래 수집 자료 목록을 검수해서 JSON으로 분류해줘.\n"
             "규칙:\n"
             "1. is_relevant: 타겟 브랜드/제품/경쟁제품/해당 산업 시장과 실질적으로 관련 있는 자료만 true.\n"

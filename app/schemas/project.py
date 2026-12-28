@@ -119,6 +119,12 @@ class ProjectCreateRequest(BaseModel):
         description="단일 주력 제품 또는 히어로 라인명",
         examples=["알파에센스 6세대"],
     )
+    product_category: str | None = Field(
+        default=None,
+        max_length=80,
+        description="제품 카테고리 (예: 비빔 라면, 선크림, 무선 이어폰). 장표의 '국내 ○○ 시장'·리서치 질의에 쓰인다. 미입력 시 제품명으로 대체",
+        examples=["에센스"],
+    )
     industry_category: str = Field(
         ...,
         min_length=1,
@@ -173,6 +179,7 @@ class ProjectCreateRequest(BaseModel):
 
 class ProjectUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=200)
+    product_category: str | None = Field(default=None, max_length=80)
     industry_category: str | None = None
     analysis_track: AnalysisTrack | None = None
     period_start: date | None = None
@@ -191,6 +198,7 @@ class ProjectResponse(BaseModel):
     name: str
     brand_name: str
     product_name: str
+    product_category: str | None = None
     industry_category: str
     analysis_track: AnalysisTrack
     period_start: date
@@ -220,6 +228,7 @@ class ProjectSummaryResponse(BaseModel):
 class KeywordRecommendRequest(BaseModel):
     brand_name: str = Field(..., min_length=1, examples=["알파브랜드"])
     product_name: str = Field(..., min_length=1, examples=["알파에센스 6세대"])
+    product_category: str | None = Field(default=None, max_length=80, examples=["에센스"])
     industry_category: str = Field(..., min_length=1, examples=["뷰티/화장품"])
     competitor_brands: list[str] = Field(default_factory=list, examples=[["베타브랜드", "감마브랜드"]])
 

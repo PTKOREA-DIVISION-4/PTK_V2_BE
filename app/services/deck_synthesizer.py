@@ -33,6 +33,7 @@ from app.services.deck_sections import (
 from app.services.localization import channel_label, refine_channel
 from app.services.press_metrics_service import PressMetricsService
 from app.services.press_relevance_service import is_rule_off_topic, press_item_date
+from app.services.project_labels import market_label
 from app.services.product_showcase_service import PRODUCT_SHOWCASE_ASSET, ProductShowcaseService
 from app.services.sns_ranking_service import SnsRankingService
 from app.services.deck_blueprint import (
@@ -50,6 +51,13 @@ from app.services.deck_linebreak_polisher import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _target_label(project: Project) -> str:
+    """프롬프트의 '분석 대상' 문구. 제품 카테고리가 입력돼 있으면 함께 넘겨 시장 이름에 쓰게 한다 (규칙 13)."""
+    category = " ".join((getattr(project, "product_category", None) or "").split())
+    scope = f"제품 카테고리: {category}, 산업군: {project.industry_category}" if category else project.industry_category
+    return f"{project.brand_name} / {project.product_name} ({scope})"
 
 PPT_STYLE_PROMPT_RULES = (
     "[작성 규칙 — PTKOREA 실무 보고서 기준]\n"
@@ -75,7 +83,11 @@ PPT_STYLE_PROMPT_RULES = (
     "근거가 없는 항목은 표 셀 '-' 로 두거나 그 문장을 아예 빼고, 브랜드와 무관한 자료(행사 이름에만 브랜드가 붙은 기사, 다른 회사 기사)는 언급하지 않음. "
     "내부 채널 키(naver_blog, community_web 등)는 쓰지 않고 한글 이름(네이버 블로그, 웹 문서 등)으로 씀.\n"
     "12) 가운뎃점(·) 절대 금지: 제목, 헤드카피, 본문, 표, 각주 어디에도 가운뎃점('·', 'ㆍ')을 절대 쓰지 않음. "
-    "단어 나열은 쉼표(', ')나 공백, '및'으로 자연스럽게 작성 (예: '캠페인, 이벤트, SNS' / '긍정 및 부정 반응')."
+    "단어 나열은 쉼표(', ')나 공백, '및'으로 자연스럽게 작성 (예: '캠페인, 이벤트, SNS' / '긍정 및 부정 반응').\n"
+    "13) 시장 이름은 카테고리로: '국내 ○○ 시장', '○○ 시장 점유율', '○○ 카테고리 내'처럼 시장·카테고리를 가리킬 때는 "
+    "분석 대상의 '제품 카테고리' 이름을 쓰고(없으면 제품이 속한 일반 카테고리 이름), 자사 제품명을 시장 이름으로 쓰지 않음 "
+    "(나쁜 예: '국내 [자사 제품명] 시장', '[자사 제품명] 카테고리 내' -> 좋은 예: '국내 비빔 라면 시장', '비빔 라면 카테고리 내'). "
+    "자사 제품 자체를 말할 때만 제품명을 씀."
 )
 
 SYNTHESIS_BATCH_SPECS: list[tuple[str, str]] = [
@@ -1154,7 +1166,7 @@ class DeckSynthesizer:
         )
 
         return {
-            "target": f"{project.brand_name} / {project.product_name} ({project.industry_category})",
+            "target": _target_label(project),
             "period": f"{project.period_start}~{project.period_end}",
             "competitors": [f"{c.brand_name} {c.product_name}".strip() for c in project.competitors],
             "perplexity_reports": perplexity_reports,
@@ -1422,7 +1434,7 @@ class DeckSynthesizer:
             r for r in ctx["perplexity_reports"]
             if r["section"] in {"4_CONSUMER", "2_MARKET"}
         ]
-        target_aud = (getattr(project, "target_audience", None) or "").strip() or f"{project.product_name} 핵심 타겟"
+        target_aud = (getattr(project, "target_audience", None) or "").strip() or f"{market_label(project)} 핵심 타겟"
         bench_list = ", ".join(getattr(project, "benchmark_brands", None) or []) or "유사 카테고리 선도 브랜드"
         excluded_brands = ", ".join(
             [project.brand_name, *[c.brand_name for c in project.competitors]]

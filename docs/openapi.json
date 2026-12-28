@@ -2159,6 +2159,305 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/qa-feedbacks": {
+      "get": {
+        "tags": [
+          "QA Feedback"
+        ],
+        "summary": "프로젝트 피드백 목록 조회",
+        "operationId": "list_project_qa_feedbacks_api_v1_projects__project_id__qa_feedbacks_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QaFeedbackResponse"
+                  },
+                  "title": "Response List Project Qa Feedbacks Api V1 Projects  Project Id  Qa Feedbacks Get"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "QA Feedback"
+        ],
+        "summary": "프로젝트/슬라이드 피드백 작성",
+        "operationId": "create_qa_feedback_api_v1_projects__project_id__qa_feedbacks_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaFeedbackCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaFeedbackResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/qa-feedbacks/{feedback_id}": {
+      "delete": {
+        "tags": [
+          "QA Feedback"
+        ],
+        "summary": "피드백 삭제",
+        "operationId": "delete_qa_feedback_api_v1_projects__project_id__qa_feedbacks__feedback_id__delete",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "feedback_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Feedback Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/qa-feedbacks": {
+      "get": {
+        "tags": [
+          "QA Feedback"
+        ],
+        "summary": "전역(페이지) 피드백 목록 조회",
+        "operationId": "list_global_qa_feedbacks_api_v1_qa_feedbacks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QaFeedbackResponse"
+                  },
+                  "type": "array",
+                  "title": "Response List Global Qa Feedbacks Api V1 Qa Feedbacks Get"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "QA Feedback"
+        ],
+        "summary": "전역(프로젝트 외부 포함) 피드백 작성",
+        "operationId": "create_global_qa_feedback_api_v1_qa_feedbacks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaFeedbackCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaFeedbackResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/qa-feedbacks/{feedback_id}": {
+      "delete": {
+        "tags": [
+          "QA Feedback"
+        ],
+        "summary": "전역 피드백 삭제",
+        "operationId": "delete_global_qa_feedback_api_v1_qa_feedbacks__feedback_id__delete",
+        "parameters": [
+          {
+            "name": "feedback_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Feedback Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/monitor/overview": {
       "get": {
         "tags": [
@@ -2265,6 +2564,407 @@
                   "additionalProperties": true,
                   "title": "Response Get Connectivity Api V1 Admin Monitor Connectivity Get"
                 }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/monitor/logs": {
+      "get": {
+        "tags": [
+          "Admin. Monitoring"
+        ],
+        "summary": "영구 볼륨 파일 로그(api.log) 최근 줄 조회",
+        "operationId": "get_recent_logs_api_v1_admin_monitor_logs_get",
+        "parameters": [
+          {
+            "name": "lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Lines"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "X-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Recent Logs Api V1 Admin Monitor Logs Get"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/monitor/qa-feedbacks": {
+      "get": {
+        "tags": [
+          "Admin. Monitoring"
+        ],
+        "summary": "전체 프로젝트 PoC 피드백 취합 조회",
+        "operationId": "list_all_qa_feedbacks_api_v1_admin_monitor_qa_feedbacks_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "OPEN",
+                    "REVIEWED",
+                    "RESOLVED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "FACT_ERROR",
+                    "COPY_TONE",
+                    "LAYOUT_CHART",
+                    "DATA_MISSING",
+                    "UX_REQUEST",
+                    "OTHER"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QaFeedbackResponse"
+                  },
+                  "title": "Response List All Qa Feedbacks Api V1 Admin Monitor Qa Feedbacks Get"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/monitor/qa-feedbacks/{feedback_id}": {
+      "patch": {
+        "tags": [
+          "Admin. Monitoring"
+        ],
+        "summary": "피드백 처리 상태 변경",
+        "operationId": "update_qa_feedback_status_api_v1_admin_monitor_qa_feedbacks__feedback_id__patch",
+        "parameters": [
+          {
+            "name": "feedback_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Feedback Id"
+            }
+          },
+          {
+            "name": "X-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaFeedbackStatusUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaFeedbackResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/monitor/qa-feedbacks/export.csv": {
+      "get": {
+        "tags": [
+          "Admin. Monitoring"
+        ],
+        "summary": "PoC 피드백 CSV 다운로드",
+        "operationId": "export_qa_feedbacks_csv_api_v1_admin_monitor_qa_feedbacks_export_csv_get",
+        "parameters": [
+          {
+            "name": "X-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Admin-Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -3315,6 +4015,21 @@
               "알파에센스 6세대"
             ]
           },
+          "product_category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Category",
+            "examples": [
+              "에센스"
+            ]
+          },
           "industry_category": {
             "type": "string",
             "minLength": 1,
@@ -3646,6 +4361,22 @@
               "알파에센스 6세대"
             ]
           },
+          "product_category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Category",
+            "description": "제품 카테고리 (예: 비빔 라면, 선크림, 무선 이어폰). 장표의 '국내 ○○ 시장'·리서치 질의에 쓰인다. 미입력 시 제품명으로 대체",
+            "examples": [
+              "에센스"
+            ]
+          },
           "industry_category": {
             "type": "string",
             "maxLength": 80,
@@ -3733,7 +4464,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 2000
+                "maxLength": 10000
               },
               {
                 "type": "null"
@@ -3794,6 +4525,17 @@
           "product_name": {
             "type": "string",
             "title": "Product Name"
+          },
+          "product_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Category"
           },
           "industry_category": {
             "type": "string",
@@ -3957,6 +4699,18 @@
             ],
             "title": "Name"
           },
+          "product_category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Category"
+          },
           "industry_category": {
             "anyOf": [
               {
@@ -4044,7 +4798,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 2000
+                "maxLength": 10000
               },
               {
                 "type": "null"
@@ -4098,6 +4852,259 @@
         },
         "type": "object",
         "title": "ProjectUpdateRequest"
+      },
+      "QaFeedbackCreateRequest": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "SLIDE",
+              "STAGE",
+              "OVERALL"
+            ],
+            "title": "Scope",
+            "default": "SLIDE"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "HOME",
+              "WIZARD",
+              "COLLECT",
+              "REVIEW",
+              "OVERVIEW",
+              "EXPORT"
+            ],
+            "title": "Stage",
+            "default": "REVIEW"
+          },
+          "slide_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slide Id"
+          },
+          "slide_order": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slide Order"
+          },
+          "slide_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slide Type"
+          },
+          "section_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Code"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "FACT_ERROR",
+              "COPY_TONE",
+              "LAYOUT_CHART",
+              "DATA_MISSING",
+              "UX_REQUEST",
+              "OTHER"
+            ],
+            "title": "Category",
+            "default": "OTHER"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 2,
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "QaFeedbackCreateRequest"
+      },
+      "QaFeedbackResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "SLIDE",
+              "STAGE",
+              "OVERALL"
+            ],
+            "title": "Scope"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "HOME",
+              "WIZARD",
+              "COLLECT",
+              "REVIEW",
+              "OVERVIEW",
+              "EXPORT"
+            ],
+            "title": "Stage"
+          },
+          "slide_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slide Id"
+          },
+          "slide_order": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slide Order"
+          },
+          "slide_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slide Type"
+          },
+          "section_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Code"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "FACT_ERROR",
+              "COPY_TONE",
+              "LAYOUT_CHART",
+              "DATA_MISSING",
+              "UX_REQUEST",
+              "OTHER"
+            ],
+            "title": "Category"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "REVIEWED",
+              "RESOLVED"
+            ],
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "project_name",
+          "scope",
+          "stage",
+          "category",
+          "content",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "QaFeedbackResponse"
+      },
+      "QaFeedbackStatusUpdateRequest": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "OPEN",
+              "REVIEWED",
+              "RESOLVED"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "QaFeedbackStatusUpdateRequest"
       },
       "QcCheckItem": {
         "properties": {
@@ -4886,7 +5893,7 @@
           },
           "account_url": {
             "type": "string",
-            "maxLength": 512,
+            "maxLength": 2000,
             "minLength": 8,
             "title": "Account Url",
             "examples": [
@@ -4897,7 +5904,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 120
+                "maxLength": 240
               },
               {
                 "type": "null"

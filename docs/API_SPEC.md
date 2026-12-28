@@ -80,11 +80,12 @@
 {
   "brand_name": "알파브랜드",
   "product_name": "알파에센스 6세대",
+  "product_category": "에센스",
   "industry_category": "뷰티/화장품",
   "competitor_brands": ["베타브랜드", "감마브랜드"]
 }
 ```
-- **Response (`200 OK`)**: `recommended_groups` (OWN / COMPETITOR / INDUSTRY 3종), `suggested_naver_shopping_category_id` (`"50000002"`), `suggested_analysis_track` (`"REVIEW_CENTRIC"`).
+- **Response (`200 OK`)**: `recommended_groups` (OWN / COMPETITOR / INDUSTRY 3종 — OWN 은 `브랜드 + 제품`, COMPETITOR·INDUSTRY 는 `product_category` 축. 카테고리가 없으면 제품 일반어), `suggested_naver_shopping_category_id` (`"50000002"`), `suggested_analysis_track` (`"REVIEW_CENTRIC"`).
 
 #### 2) 새 프로젝트 생성
 - `POST /api/v1/projects`
@@ -94,6 +95,7 @@
   "name": "2026 하반기 알파브랜드 알파에센스 팩트북",
   "brand_name": "알파브랜드",
   "product_name": "알파에센스 6세대",
+  "product_category": "에센스",
   "industry_category": "뷰티/화장품",
   "period_start": "2026-06-01",
   "period_end": "2026-11-25",
@@ -290,6 +292,7 @@
   - `target_audience?: string` — 핵심 타겟 연령대·고객층
   - `benchmark_brands?: string[]` — 트렌드 동향 분석 참고 브랜드 목록 (최대 6개, 미입력 시 자동 선정)
   - `brief_note?: string` — 기획자 사전 요청사항
+  - `product_category?: string` (최대 80자) — 제품 카테고리 (예: `비빔 라면`). 산업군(`industry_category`)과 제품명 사이 단계로, 장표의 `국내 ○○ 시장`·`○○ 카테고리` 문구, 시장·소비자 리서치 질의, 경쟁사·시장 키워드 그룹에 쓰인다. 비어 있으면(이전 프로젝트 포함) 제품명으로 대체. `PATCH` 에 빈 문자열을 보내면 값을 지운다. `POST /projects/recommend-keywords` 요청에도 같은 필드를 받는다.
 - **근거 문서 이미지 노출** (`GET /sources`, `GET /sources/{source_id}`):
   - `SourceItemSummary.thumbnail_path?: string` — 크롤링·로컬 아카이빙된 대표 이미지 경로(`/media/{project_id}/{filename}` 변환용)
   - `SourceItemDetail.media_assets: MediaAssetResponse[]` — `DOCUMENT_IMAGE` / `SNS_THUMBNAIL` 목록
