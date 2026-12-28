@@ -842,7 +842,10 @@ class SlideBuilder:
 
     @staticmethod
     def _kpi_sub_text(kpi: dict[str, Any]) -> str:
-        sub_parts = [str(kpi.get("delta") or ""), str(kpi.get("basis") or "")]
+        basis = str(kpi.get("basis") or "")
+        if not basis and str(kpi.get("source_url") or "").startswith(("http://", "https://")):
+            basis = str(kpi.get("source_name") or "") or _format_url_label(str(kpi["source_url"]))
+        sub_parts = [str(kpi.get("delta") or ""), basis]
         return ", ".join(s for s in sub_parts if s)
 
     @classmethod
@@ -897,7 +900,6 @@ class SlideBuilder:
             if sub:
                 p3 = tf.add_paragraph()
                 p3.space_before = Pt(2)
-                p3.text = sub
                 p3.font.name = FONT_FAMILY
                 p3.font.size = Pt(11)
                 delta_str = str(kpi.get("delta") or "").strip()
@@ -907,6 +909,21 @@ class SlideBuilder:
                     p3.font.color.rgb = COLOR_NEGATIVE
                 else:
                     p3.font.color.rgb = COLOR_INK_MUTED
+                basis_str = str(kpi.get("basis") or "").strip()
+                url = str(kpi.get("source_url") or "").strip()
+                if url.startswith(("http://", "https://")):
+                    # 출처(basis)를 원문 링크로: 증감은 일반 글자, 출처 부분만 밑줄 링크
+                    if delta_str:
+                        p3.text = f"{delta_str}, " if basis_str else delta_str
+                    _add_hyperlink_run(
+                        p3,
+                        label=basis_str or str(kpi.get("source_name") or "") or _format_url_label(url),
+                        url=url,
+                        size=Pt(11),
+                        bold=False,
+                    )
+                else:
+                    p3.text = sub
 
     def _draw_visual_and_table_body(
         self,

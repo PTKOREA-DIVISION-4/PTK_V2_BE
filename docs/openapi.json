@@ -4132,7 +4132,37 @@
             ],
             "title": "Basis",
             "examples": [
-              "네이버 데이터랩 구간 합산"
+              "샘플 제품 A 단일 브랜드, 2025 연간, ○○일보"
+            ]
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name",
+            "description": "수치 출처 이름 (언론사·기관)",
+            "examples": [
+              "○○일보"
+            ]
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "수치 원문 링크. 실제 수집한 근거 URL 과 일치할 때만 채워지고, 아니면 null",
+            "examples": [
+              "https://news.example.com/article/1"
             ]
           }
         },

@@ -23,7 +23,13 @@ class KpiCard(BaseModel):
     label: str = Field(..., examples=["경쟁군 내 검색 점유율"])
     value: str = Field(..., examples=["42.8%"])
     delta: str | None = Field(default=None, examples=["전기 대비 +6.4%p"])
-    basis: str | None = Field(default=None, examples=["네이버 데이터랩 구간 합산"])
+    basis: str | None = Field(default=None, examples=["샘플 제품 A 단일 브랜드, 2025 연간, ○○일보"])
+    source_name: str | None = Field(default=None, examples=["○○일보"], description="수치 출처 이름 (언론사·기관)")
+    source_url: str | None = Field(
+        default=None,
+        examples=["https://news.example.com/article/1"],
+        description="수치 원문 링크. 실제 수집한 근거 URL 과 일치할 때만 채워지고, 아니면 null",
+    )
 
 
 class SlideBullet(BaseModel):

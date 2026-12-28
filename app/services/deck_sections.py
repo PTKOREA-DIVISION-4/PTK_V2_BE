@@ -540,7 +540,7 @@ def sanitize_slide_draft(slide: SlideDraft) -> SlideDraft:
                     "label": _clean_and_localize(k.get("label"), convert_endings=False)[:28],
                     "value": val,
                     "delta": normalize_percentage_precision(localize_system_tokens(clean_slide_text(k.get("delta"))))[:34] or None,
-                    "basis": localize_system_tokens(clean_slide_text(k.get("basis")))[:34] or None,
+                    "basis": localize_system_tokens(clean_slide_text(k.get("basis")))[:KPI_BASIS_MAX] or None,
                 }
             )
         slide.kpi_cards_json = filtered_kpis
@@ -655,16 +655,71 @@ def recompute_index_slide(deck: list[SlideDraft]) -> None:
     index_slide.bullets_json = []
 
 
+# KPI 카드 아래 '범위, 기간, 출처' 설명 최대 길이 (합성·정리 단계 공통)
+KPI_BASIS_MAX = 48
+
+# 링크를 붙이지 않는 출처 (내부 집계·검색 지표라 원문 URL 이 없다)
+_NON_LINK_SOURCE_TOKENS = (
+    "데이터랩",
+    "datalab",
+    "조사 설계",
+    "조사 계획",
+    "qc",
+    "팩트북",
+    "입력값",
+    "확인 못 함",
+    "결과 없음",
+    "pressmetrics",
+)
+
+
+def normalize_source_url(url: Any) -> str:
+    """수집 URL 과 대조하기 위한 비교 키. 스킴·www·끝 슬래시·#조각·utm 파라미터 차이는 같은 문서로 본다."""
+    raw = str(url or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        return ""
+    parsed = urlparse(raw)
+    host = parsed.netloc.lower().removeprefix("www.")
+    if not host:
+        return ""
+    query = "&".join(
+        q for q in parsed.query.split("&") if q and not q.lower().startswith("utm_")
+    )
+    key = f"{host}{parsed.path.rstrip('/')}"
+    return f"{key}?{query}" if query else key
+
+
+def _is_non_link_source(name: Any) -> bool:
+    low = str(name or "").lower()
+    return any(tok in low for tok in _NON_LINK_SOURCE_TOKENS)
+
+
 def attach_verified_source_urls(
     slides: list[SlideDraft],
     sources: list[RawSourceItem],
     sns_posts: list[SnsTopPost],
+    facts: list[FactItem] | None = None,
 ) -> None:
-    """Attach un-truncated verified http(s) source URLs onto synthesized bullets without broken short strings."""
-    fact_url_by_id: dict[str, str] = {}
-    url_by_channel_sec: dict[tuple[str, str], str] = {}
-    urls_by_section: dict[str, list[str]] = {}
-    all_valid_urls: list[str] = []
+    """bullet·KPI 출처 링크를 실제 수집한 URL(원문·인용·SNS·팩트)과 일치할 때만 남긴다.
+
+    정확한 출처를 모르면 링크를 비운다. 같은 섹션의 다른 링크를 돌려 붙이거나
+    여러 후보 중 하나를 임의로 고르지 않는다 (눌렀을 때 무관한 문서가 열리는 것 방지).
+    """
+    known: dict[str, str] = {}
+
+    def _remember(u: Any) -> str:
+        key = normalize_source_url(u)
+        if key:
+            known.setdefault(key, str(u).strip())
+        return key
+
+    # (섹션, 채널) → 그 채널의 서로 다른 URL. 하나뿐일 때만 출처명으로 매칭한다
+    urls_by_channel_sec: dict[tuple[str, str], list[str]] = {}
+
+    def _add_channel_url(sec: str, ch: str, u: str) -> None:
+        lst = urls_by_channel_sec.setdefault((sec, ch), [])
+        if u not in lst:
+            lst.append(u)
 
     for src in sources:
         candidates: list[str] = []
@@ -677,90 +732,64 @@ def attach_verified_source_urls(
                 if c_str.startswith("http"):
                     candidates.append(c_str)
         for u in candidates:
-            url_by_channel_sec.setdefault((src.section_code, src.channel.lower()), u)
-            sec_list = urls_by_section.setdefault(src.section_code, [])
-            if u not in sec_list:
-                sec_list.append(u)
-            if u not in all_valid_urls:
-                all_valid_urls.append(u)
+            if _remember(u):
+                _add_channel_url(src.section_code, src.channel.lower(), u)
 
     for post in sns_posts:
         if post.post_url and post.post_url.startswith("http"):
             u = post.post_url.strip()
-            sec = SectionCode.OWN.value if post.owner_type == "OWN" else SectionCode.COMPETITOR.value
-            url_by_channel_sec.setdefault((sec, post.platform.lower()), u)
-            sec_list = urls_by_section.setdefault(sec, [])
-            if u not in sec_list:
-                sec_list.append(u)
+            if _remember(u):
+                sec = SectionCode.OWN.value if post.owner_type == "OWN" else SectionCode.COMPETITOR.value
+                _add_channel_url(sec, post.platform.lower(), u)
 
-    for s in slides:
-        for b in s.bullets_json or []:
-            fid = b.get("fact_id")
-            if fid and b.get("source_url") and str(b.get("source_url")).startswith("http"):
-                fact_url_by_id[str(fid)] = str(b["source_url"]).strip()
+    fact_url_by_id: dict[str, str] = {}
+    for f in facts or []:
+        if f.source_url and _remember(f.source_url):
+            fact_url_by_id[str(f.id)] = str(f.source_url).strip()
 
-    non_link_tokens = (
-        "데이터랩",
-        "datalab",
-        "조사 설계",
-        "조사 계획",
-        "qc",
-        "팩트북",
-        "입력값",
-        "확인 못 함",
-        "결과 없음",
-        "pressmetrics",
-    )
-    research_urls_by_section: dict[str, list[str]] = {}
-    for src in sources:
-        if src.channel in {"perplexity_research", "news_press"}:
-            candidates = []
-            if src.source_url and src.source_url.startswith("http"):
-                candidates.append(src.source_url.strip())
-            meta = src.metadata_json or {}
-            if isinstance(meta, dict):
-                for cit in meta.get("citations") or []:
-                    c_str = str(cit).strip()
-                    if c_str.startswith("http"):
-                        candidates.append(c_str)
-            for u in candidates:
-                r_list = research_urls_by_section.setdefault(src.section_code, [])
-                if u not in r_list:
-                    r_list.append(u)
+    def _verified(u: Any) -> str | None:
+        key = normalize_source_url(u)
+        return known.get(key) if key else None
 
     for s in slides:
         if s.slide_type in {"COVER", "INDEX", "SECTION_DIVIDER", "DATA_GAP"}:
             continue
-        r_pool = research_urls_by_section.get(s.section_code) or []
-        new_bullets: list[dict[str, Any]] = []
-        for idx, b in enumerate(s.bullets_json or []):
-            nb = dict(b)
-            src_name = str(nb.get("source_name") or "").lower()
-            is_non_link_source = any(tok in src_name for tok in non_link_tokens)
-            existing_url = str(nb.get("source_url") or "").strip()
-            if existing_url.startswith("http") and not is_non_link_source:
+        if s.bullets_json:
+            new_bullets: list[dict[str, Any]] = []
+            for b in s.bullets_json:
+                nb = dict(b)
+                src_name = str(nb.get("source_name") or "").lower()
+                if _is_non_link_source(src_name):
+                    nb["source_url"] = None
+                    new_bullets.append(nb)
+                    continue
+                url = _verified(nb.get("source_url"))
+                fid = nb.get("fact_id")
+                if not url and fid and str(fid) in fact_url_by_id:
+                    url = fact_url_by_id[str(fid)]
+                if not url and src_name:
+                    for (sec, ch), lst in urls_by_channel_sec.items():
+                        if sec == s.section_code and len(lst) == 1 and (ch in src_name or src_name in ch):
+                            url = lst[0]
+                            break
+                nb["source_url"] = url
                 new_bullets.append(nb)
-                continue
-            if is_non_link_source:
-                nb["source_url"] = None
-                new_bullets.append(nb)
-                continue
-            fid = nb.get("fact_id")
-            if fid and str(fid) in fact_url_by_id:
-                nb["source_url"] = fact_url_by_id[str(fid)]
-                new_bullets.append(nb)
-                continue
-            matched_url: str | None = None
-            for (sec, ch), u in url_by_channel_sec.items():
-                if sec == s.section_code and src_name and (ch in src_name or src_name in ch):
-                    matched_url = u
-                    break
-            if not matched_url and r_pool and any(k in src_name for k in ("perplexity", "리서치", "보도", "뉴스", "기사")):
-                matched_url = r_pool[idx % len(r_pool)]
-            nb["source_url"] = matched_url
-            new_bullets.append(nb)
-        if new_bullets:
             s.bullets_json = new_bullets
+        if s.kpi_cards_json:
+            new_kpis: list[dict[str, Any]] = []
+            for k in s.kpi_cards_json:
+                if not isinstance(k, dict):
+                    new_kpis.append(k)
+                    continue
+                nk = dict(k)
+                if nk.get("source_url"):
+                    nk["source_url"] = (
+                        None
+                        if _is_non_link_source(nk.get("source_name")) or _is_non_link_source(nk.get("basis"))
+                        else _verified(nk.get("source_url"))
+                    )
+                new_kpis.append(nk)
+            s.kpi_cards_json = new_kpis
 
 
 def _sns_cards_for_posts(

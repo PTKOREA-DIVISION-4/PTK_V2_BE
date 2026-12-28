@@ -290,5 +290,5 @@ def build_deterministic_deck(
     slides.extend(sec5)
 
     recompute_index_slide(slides)
-    attach_verified_source_urls(slides, sources, sns_posts)
+    attach_verified_source_urls(slides, sources, sns_posts, facts)
     return [sanitize_slide_draft(s) for s in slides]

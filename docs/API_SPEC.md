@@ -224,9 +224,13 @@
 #### 1) 0~5장 장표 초안 생성 & 조회
 - `POST /api/v1/projects/{project_id}/slides/generate` (`{ "summary_split_mode": "SPLIT_2", "use_approved_only": true }`)
 - `GET /api/v1/projects/{project_id}/slides`
+  - `kpi_cards[]` (`KpiCard`): `label`, `value`, `delta`, `basis`(범위, 기간, 출처 — 최대 48자), `source_name`(언론사·기관), `source_url`(수치 원문 링크).
+    - `source_url` 은 실제 수집한 근거 URL(원문·인용·SNS·팩트)과 일치할 때만 채워지고, 아니면 `null` 이다. PPTX 에서는 `basis` 가 이 링크로 걸린다.
+  - `bullets[].source_url` 도 같은 기준으로 검증된다. 정확한 출처를 모르면 `null` (같은 섹션의 다른 링크를 대신 붙이지 않는다).
 
 #### 2) 슬라이드 수동 편집
 - `PATCH /api/v1/projects/{project_id}/slides/{slide_id}` (`headcopy`, `bullets`, `table`, `as_is_to_be`, `review_status` 등 부분 수정)
+  - `kpi_cards` 를 보낼 때는 받은 `source_name` · `source_url` 을 그대로 함께 보내야 링크가 유지된다 (빠지면 `null` 로 저장).
 
 #### 3) 기획자 코멘트 AI 윤문 (Diff 프리뷰) & 최종 결정
 - `POST /api/v1/projects/{project_id}/slides/{slide_id}/apply-comment`
