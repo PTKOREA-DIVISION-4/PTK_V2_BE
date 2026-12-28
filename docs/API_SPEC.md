@@ -227,6 +227,14 @@
   - `kpi_cards[]` (`KpiCard`): `label`, `value`, `delta`, `basis`(범위, 기간, 출처 — 최대 48자), `source_name`(언론사·기관), `source_url`(수치 원문 링크).
     - `source_url` 은 실제 수집한 근거 URL(원문·인용·SNS·팩트)과 일치할 때만 채워지고, 아니면 `null` 이다. PPTX 에서는 `basis` 가 이 링크로 걸린다.
   - `bullets[].source_url` 도 같은 기준으로 검증된다. 정확한 출처를 모르면 `null` (같은 섹션의 다른 링크를 대신 붙이지 않는다).
+  - `evidence_map[]` (`EvidenceGroup`, 장표 요소별 근거 지도 — 지금은 소비자 섹션 `4_CONSUMER` 장표만 채워지고 나머지는 `[]`):
+    - `element`: `CHART`(차트) · `TABLE`(표) · `BULLETS`(핵심 발견). 장표에 실제로 있는 요소만 내려온다 (AI 가 표를 안 채운 장표는 표 근거가 없다).
+    - `label`(예: `브랜드별 감성 비율 차트`), `data_type`: `QUANT`(정량: 게시글 건수 집계) · `QUAL`(정성: 원문 인용·AI 요약), `method`(산출 방법 한 줄)
+    - `ai_written`: AI 가 참고 자료를 보고 쓴 요소면 `true`
+    - `source_ids`: 이 요소에 직접 쓰인(집계·인용된) 수집 원문 ID (`/sources` 의 `id`)
+    - `reference_source_ids`: AI 작성 때 참고로 준 원문 ID (`ai_written=true` 일 때만 채워짐, 직접 인용과 구분)
+    - 각주(`footnote`)도 이 지도로 요소별로 나눠 쓴다. 예: `출처: [차트: 수치 집계] 소비자 게시글 42건, 브랜드별 감성 분류 | [표: AI 요약] 리서치 3건, 게시글 12건 참고 | [핵심 발견: 원문 인용] 게시글 2건`
+    - 소비자 섹션의 VOC 건수·감성 집계에는 소비자 게시글만 쓴다 (리서치 원문 제외).
 
 #### 2) 슬라이드 수동 편집
 - `PATCH /api/v1/projects/{project_id}/slides/{slide_id}` (`headcopy`, `bullets`, `table`, `as_is_to_be`, `review_status` 등 부분 수정)

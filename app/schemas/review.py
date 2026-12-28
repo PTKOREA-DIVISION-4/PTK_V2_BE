@@ -61,6 +61,20 @@ class AsIsToBeContent(BaseModel):
     linked_fact_ids: list[str] = Field(default_factory=list)
 
 
+class EvidenceGroup(BaseModel):
+    """장표 요소 하나가 어떤 데이터로 만들어졌는지 (#132)."""
+
+    element: str = Field(..., examples=["CHART"], description="CHART(차트) · TABLE(표) · BULLETS(핵심 발견)")
+    label: str = Field(..., examples=["브랜드별 감성 비율 차트"])
+    data_type: str = Field(..., examples=["QUANT"], description="QUANT(정량: 건수 집계) · QUAL(정성: 원문 인용·AI 요약)")
+    method: str = Field(..., examples=["커뮤니티, 블로그 소비자 게시글을 브랜드별 긍정, 중립, 부정으로 분류해 건수 집계"])
+    ai_written: bool = Field(default=False, description="AI 가 참고 자료를 보고 작성한 요소인지")
+    source_ids: list[str] = Field(default_factory=list, description="이 요소에 직접 쓰인(집계·인용된) 수집 원문 ID")
+    reference_source_ids: list[str] = Field(
+        default_factory=list, description="AI 작성 때 참고로 준 수집 원문 ID (직접 인용과 구분)"
+    )
+
+
 class SlideDraftResponse(BaseModel):
     id: str
     project_id: str
@@ -75,6 +89,9 @@ class SlideDraftResponse(BaseModel):
     visual_assets: list[SlideVisualAsset] = Field(default_factory=list)
     as_is_to_be: AsIsToBeContent | None = None
     footnote: str | None = None
+    evidence_map: list[EvidenceGroup] = Field(
+        default_factory=list, description="장표 요소별 근거 지도. 지금은 소비자 섹션 장표만 채워진다"
+    )
     review_status: SlideReviewStatus
     latest_comment_status: str | None = None
     updated_at: datetime

@@ -63,6 +63,8 @@ class SlideDraft(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     as_is_to_be_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     footnote: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # 장표 요소별 근거 지도 (#132): [{element, label, data_type, method, source_ids, reference_source_ids, ...}]
+    evidence_map_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     review_status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="NEEDS_REVIEW"
     )

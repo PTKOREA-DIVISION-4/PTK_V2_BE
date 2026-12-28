@@ -34,6 +34,13 @@ from app.services.deck_sections import (
 from app.services.localization import channel_label, refine_channel
 from app.services.press_metrics_service import PressMetricsService
 from app.services.press_relevance_service import is_rule_off_topic, press_item_date
+from app.services.evidence_map import (
+    AI_SUMMARY_METHOD,
+    ELEMENT_BULLETS,
+    ELEMENT_TABLE,
+    mark_ai_written,
+    refresh_evidence_map,
+)
 from app.services.project_labels import market_label
 from app.services.product_showcase_service import PRODUCT_SHOWCASE_ASSET, ProductShowcaseService
 from app.services.sns_ranking_service import SnsRankingService
@@ -127,6 +134,7 @@ def clone_slide_draft(slide: SlideDraft) -> SlideDraft:
         visual_assets_json=copy.deepcopy(slide.visual_assets_json or []),
         as_is_to_be_json=copy.deepcopy(slide.as_is_to_be_json),
         footnote=slide.footnote,
+        evidence_map_json=copy.deepcopy(slide.evidence_map_json),
         review_status=slide.review_status,
     )
 
@@ -522,6 +530,7 @@ class DeckSynthesizer:
 
         recompute_index_slide(deck)
         attach_verified_source_urls(deck, sources, sns_posts, facts)
+        refresh_evidence_map(deck, sources, facts)
         if on_blueprint_ready is not None:
             await on_blueprint_ready([sanitize_slide_draft(clone_slide_draft(s)) for s in deck])
 
@@ -601,6 +610,7 @@ class DeckSynthesizer:
                     apply_brand_name_guard(deck, project)
                     recompute_index_slide(deck)
                     attach_verified_source_urls(deck, sources, sns_posts, facts)
+                    refresh_evidence_map(deck, sources, facts)
                 snapshot = [sanitize_slide_draft(clone_slide_draft(s)) for s in deck]
 
             if on_batch_complete is not None:
@@ -1731,7 +1741,10 @@ class DeckSynthesizer:
                 if "kpi_cards" in block and slide.slide_type not in (sns_slides | press_slides):
                     slide.kpi_cards_json = _sanitize_kpis(block.get("kpi_cards"), list(slide.kpi_cards_json or []))
                 if "table" in block and slide.slide_type not in press_slides:
+                    prev_table = slide.table_json
                     slide.table_json = _sanitize_table(block.get("table"), slide.table_json)
+                    if slide.table_json is not prev_table:
+                        mark_ai_written(slide, ELEMENT_TABLE, method=AI_SUMMARY_METHOD)
                     if slide.slide_type == "OWN_NEW_PRODUCTS" and isinstance(slide.table_json, dict):
                         raw_rows = list(slide.table_json.get("rows") or [])
                         hollow_markers = {"", "-", "확인 못 함", "미확인", "n/a", "none", "null"}
@@ -1744,7 +1757,10 @@ class DeckSynthesizer:
                         if valid_rows:
                             slide.table_json = {**slide.table_json, "rows": valid_rows[:4]}
                 if "bullets" in block:
-                    slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
+                    prev_bullets = list(slide.bullets_json or [])
+                    slide.bullets_json = _sanitize_bullets(block.get("bullets"), prev_bullets)
+                    if slide.bullets_json is not prev_bullets:
+                        mark_ai_written(slide, ELEMENT_BULLETS, method=AI_SUMMARY_METHOD)
                 if slide.slide_type in {"OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "OWN_CREATOR_COLLABS"} and "cards" in block:
                     DeckSynthesizer._apply_sns_card_summaries(slide, block.get("cards"))
                 fn = clean_slide_text(block.get("footnote"))

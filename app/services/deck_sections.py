@@ -22,6 +22,17 @@ from app.services.localization import (
 )
 from app.services.plain_language import apply_plain_language, strip_middle_dots
 from app.services.press_metrics_service import PressMetricsService
+from app.services.evidence_map import (
+    AI_SUMMARY_METHOD,
+    DATA_QUAL,
+    DATA_QUANT,
+    ELEMENT_BULLETS,
+    ELEMENT_CHART,
+    ELEMENT_TABLE,
+    consumer_ai_reference_sources,
+    evidence_group,
+    is_voc_source,
+)
 from app.services.project_labels import market_label
 from app.services.sns_ranking_service import SnsRankingService
 from app.services.text_cleanup import SNS_BLANK_GLYPH_RE, clean_sns_text
@@ -1998,7 +2009,30 @@ def build_consumer_section_slides(
     slides: list[SlideDraft] = []
     order = start_order
     consumer_facts = facts_by_sec.get(SectionCode.CONSUMER.value, [])
-    consumer_sources = [s for s in sources if s.section_code == SectionCode.CONSUMER.value]
+    all_consumer_sources = [s for s in sources if s.section_code == SectionCode.CONSUMER.value]
+    # 감성·건수 집계는 소비자 게시글(VOC)만. 리서치 보고서가 '중립 발화'로 섞이지 않게 뺀다 (#132)
+    consumer_sources = [s for s in all_consumer_sources if is_voc_source(s)]
+    ai_refs = consumer_ai_reference_sources(sources, consumer_facts)
+
+    def _bullets_group() -> dict[str, Any]:
+        return evidence_group(
+            element=ELEMENT_BULLETS,
+            label="핵심 발견",
+            data_type=DATA_QUAL,
+            method="문장마다 출처로 표시된 원문 인용",
+            ai_reference_sources=ai_refs,
+        )
+
+    def _ai_table_group(label: str) -> dict[str, Any]:
+        return evidence_group(
+            element=ELEMENT_TABLE,
+            label=label,
+            data_type=DATA_QUAL,
+            method=AI_SUMMARY_METHOD,
+            ai_written=True,
+            reference_sources=ai_refs,
+        )
+
     pos_cnt = sum(1 for s in consumer_sources if s.sentiment == "POSITIVE")
     neg_strict = sum(1 for s in consumer_sources if s.sentiment == "NEGATIVE")
     mixed_cnt = sum(1 for s in consumer_sources if s.sentiment == "MIXED")
@@ -2041,6 +2075,7 @@ def build_consumer_section_slides(
             table_json=None,
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="사용 상황별 제약 조건 및 기능의 얻는 것과 잃는 것 차이"),
             footnote="출처: Perplexity 소비자 타깃 리서치 및 커뮤니티 소비자 게시글",
+            evidence_map_json=[_ai_table_group("사용 장면 표"), _bullets_group()],
         )
     )
     order += 1
@@ -2075,6 +2110,17 @@ def build_consumer_section_slides(
             ],
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="채널별 VOC 집중 주제 및 감성 분포 해석"),
             footnote="출처: 네이버 블로그·카페·더쿠·디시인사이드·에펨코리아·클리앙 소비자 게시글",
+            evidence_map_json=[
+                evidence_group(
+                    element=ELEMENT_CHART,
+                    label="감성 및 채널 분포 차트",
+                    data_type=DATA_QUANT,
+                    method="커뮤니티, 블로그 소비자 게시글을 긍정, 중립, 부정과 채널별로 분류해 건수 집계",
+                    method_short="감성 및 채널별 분류",
+                    sources=consumer_sources,
+                ),
+                _bullets_group(),
+            ],
         )
     )
     order += 1
@@ -2155,6 +2201,17 @@ def build_consumer_section_slides(
             ),
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="실사용 후기 내 반복 등장 키워드 및 원문 신뢰 요인"),
             footnote="출처: 커뮤니티·블로그·카페 소비자 게시글 원문",
+            evidence_map_json=[
+                evidence_group(
+                    element=ELEMENT_TABLE,
+                    label="실발화 원문 표",
+                    data_type=DATA_QUAL,
+                    method="긍정, 부정 소비자 게시글 원문 인용",
+                    sources=[*pos_quotes, *neg_quotes],
+                    ai_reference_sources=ai_refs,
+                ),
+                _bullets_group(),
+            ],
         )
     )
     order += 1
@@ -2232,6 +2289,17 @@ def build_consumer_section_slides(
                 fallback_claim=f"{project.brand_name} 긍정 자산 강화 및 부정·이탈 원인 해소 포인트",
             ),
             footnote=f"출처: {project.brand_name} 소비자 반응 심층 리서치 및 블로그·카페·커뮤니티 후기",
+            evidence_map_json=[
+                evidence_group(
+                    element=ELEMENT_TABLE,
+                    label="반응 원인 표",
+                    data_type=DATA_QUAL,
+                    method="자사 언급 소비자 게시글 원문 인용",
+                    sources=[*own_pos_srcs, *own_neg_srcs],
+                    ai_reference_sources=ai_refs,
+                ),
+                _bullets_group(),
+            ],
         )
     )
     order += 1
@@ -2240,8 +2308,11 @@ def build_consumer_section_slides(
     compare_brands = [project.brand_name, *[c.brand_name for c in project.competitors[:4]]]
     comp_brand_rows = []
     brand_sentiment_rows: list[dict[str, Any]] = []
+    brand_chart_sources: list[RawSourceItem] = []
+    brand_quote_sources: list[RawSourceItem] = []
     for b_idx, b in enumerate(compare_brands):
         b_srcs = _filter_brand_sources(consumer_sources, b)
+        brand_chart_sources.extend(s for s in b_srcs if s not in brand_chart_sources)
         b_pos = sum(1 for s in b_srcs if s.sentiment == "POSITIVE")
         b_neg = sum(1 for s in b_srcs if s.sentiment in {"NEGATIVE", "MIXED"})
         b_neu = max(0, len(b_srcs) - b_pos - b_neg)
@@ -2258,6 +2329,7 @@ def build_consumer_section_slides(
         )
         pos_sample = next((s for s in b_srcs if s.sentiment == "POSITIVE"), None)
         neg_sample = next((s for s in b_srcs if s.sentiment in {"NEGATIVE", "MIXED"}), None)
+        brand_quote_sources.extend(s for s in (pos_sample, neg_sample) if s is not None)
         comp_brand_rows.append(
             [
                 b,
@@ -2296,6 +2368,25 @@ def build_consumer_section_slides(
             ),
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="브랜드 간 소비자 지각 이미지 및 선택 분기 요인"),
             footnote="출처: 커뮤니티·블로그 브랜드별 발화 비교 및 소비자 인식 리서치",
+            evidence_map_json=[
+                evidence_group(
+                    element=ELEMENT_CHART,
+                    label="브랜드별 감성 비율 차트",
+                    data_type=DATA_QUANT,
+                    method="브랜드를 언급한 커뮤니티, 블로그 소비자 게시글을 긍정, 중립, 부정으로 분류해 건수 집계",
+                    method_short="브랜드별 감성 분류",
+                    sources=brand_chart_sources,
+                ),
+                evidence_group(
+                    element=ELEMENT_TABLE,
+                    label="인식 키워드 표",
+                    data_type=DATA_QUAL,
+                    method="브랜드별 긍정, 부정 소비자 게시글 원문 발췌",
+                    sources=brand_quote_sources,
+                    ai_reference_sources=ai_refs,
+                ),
+                _bullets_group(),
+            ],
         )
     )
     order += 1
