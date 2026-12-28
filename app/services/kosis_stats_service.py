@@ -17,6 +17,7 @@ from app.models.base import utcnow_naive
 from app.models.collection import RawSourceItem
 from app.models.project import Project
 from app.schemas.common import SectionCode
+from app.services.project_labels import market_label
 
 logger = logging.getLogger(__name__)
 
@@ -83,9 +84,10 @@ def _clean_product(project: Project) -> str:
 
 
 def base_search_keywords(project: Project) -> list[str]:
-    """Claude 없이도 쓸 수 있는 기본 검색어: 제품명, 산업군(구분자 분리)."""
+    """Claude 없이도 쓸 수 있는 기본 검색어: 제품 카테고리, 제품명, 산업군(구분자 분리)."""
     words: list[str] = []
-    for raw in [_clean_product(project), project.industry_category or ""]:
+    category = getattr(project, "product_category", None) or ""
+    for raw in [category, _clean_product(project), project.industry_category or ""]:
         for part in re.split(r"[/,·|]", raw):
             part = part.strip()
             if len(part) >= 2 and part not in words:
@@ -242,7 +244,7 @@ def _table_digest(t: TableMeta) -> dict[str, Any]:
 
 def keyword_prompt(project: Project) -> str:
     return (
-        f"제품: {_clean_product(project)} / 산업군: {project.industry_category} / 브랜드: {project.brand_name}\n"
+        f"제품: {_clean_product(project)} / 제품 카테고리: {market_label(project)} / 산업군: {project.industry_category} / 브랜드: {project.brand_name}\n"
         "통계청 KOSIS 통합검색에 넣을 검색어를 골라줘. KOSIS 통계는 브랜드·제품명이 아니라 "
         "'가방', '여행', '온라인쇼핑', '소매판매'처럼 통계 분류 이름으로 잡혀 있다. "
         "이 제품의 시장 규모·판매·수요를 보여 줄 통계 분류 이름 위주로 최대 4개.\n"
@@ -252,7 +254,7 @@ def keyword_prompt(project: Project) -> str:
 
 def series_prompt(project: Project, tables: list[TableMeta]) -> str:
     return (
-        f"제품: {_clean_product(project)} / 산업군: {project.industry_category}\n"
+        f"제품: {_clean_product(project)} / 제품 카테고리: {market_label(project)} / 산업군: {project.industry_category}\n"
         "아래 통계청 KOSIS 통계표 중에서 이 제품의 국내 시장 환경(거래액·판매액·생산·수입·소비 지출 등)을 "
         f"보여 주는 줄을 최대 {MAX_SERIES}개 골라줘.\n"
         "규칙: 제품이 속한 가장 가까운 분류(예: 캐리어 → 가방)를 고르고, 제품과 관계없는 분류는 '계/합계'를 고른다. "

@@ -107,6 +107,7 @@ class ProjectService:
             name=payload.name.strip(),
             brand_name=payload.brand_name.strip(),
             product_name=payload.product_name.strip(),
+            product_category=(payload.product_category or "").strip() or None,
             industry_category=payload.industry_category.strip(),
             analysis_track=track.value,
             period_start=payload.period_start,
@@ -198,6 +199,8 @@ class ProjectService:
         project = await self.get_project(project_id)
         if payload.name is not None:
             project.name = payload.name.strip()
+        if payload.product_category is not None:
+            project.product_category = payload.product_category.strip() or None
         if payload.industry_category is not None:
             project.industry_category = payload.industry_category.strip()
             if payload.analysis_track is None:
@@ -329,11 +332,12 @@ class ProjectService:
 
     @staticmethod
     def recommend_keywords(payload: KeywordRecommendRequest) -> KeywordRecommendResponse:
-        """제품(카테고리)명을 축으로 추천 키워드를 만든다.
+        """제품·카테고리명을 축으로 추천 키워드를 만든다.
 
         업종 라벨('패션/어패럴')은 너무 넓고 '/' 때문에 실제 검색어가 아니므로 키워드에 쓰지 않는다.
-        자사·경쟁사 그룹은 '브랜드 + 제품'으로 묶어 데이터랩 비교가 같은 제품끼리 되게 하고,
-        제품 일반어('캐리어')는 시장 그룹에만 둬 자사 추이가 카테고리 검색량에 섞이지 않게 한다.
+        자사 그룹은 '브랜드 + 제품', 경쟁사 그룹은 '경쟁 브랜드 + 카테고리'로 묶어 데이터랩 비교가 같은 카테고리끼리 되게 하고,
+        카테고리 일반어('비빔 라면')는 시장 그룹에만 둬 자사 추이가 카테고리 검색량에 섞이지 않게 한다.
+        카테고리(product_category)가 없으면 제품 일반어('캐리어')를 카테고리로 쓴다.
         """
         track = resolve_analysis_track(payload.industry_category)
         cat_id = guess_shopping_category_id(payload.industry_category)
@@ -342,6 +346,8 @@ class ProjectService:
         # '알파브랜드 캐리어'처럼 제품명에 브랜드가 들어 있으면 제품 일반어만 남긴다
         if brand and product.startswith(brand) and product != brand:
             product = product[len(brand):].strip()
+        # 시장·경쟁사 비교 축: 카테고리('비빔 라면')가 있으면 그것, 없으면 제품 일반어
+        market = " ".join((payload.product_category or "").split()) or product
 
         def tag(*parts: str) -> str:
             return "#" + "".join(re.sub(r"[\s/·,#]+", "", p) for p in parts)
@@ -359,15 +365,15 @@ class ProjectService:
         comp_brands = uniq([" ".join(c.split()) for c in payload.competitor_brands])
         comp_group = KeywordGroupInput(
             group_type=KeywordGroupType.COMPETITOR,
-            label=f"경쟁사 {product} 키워드",
-            keywords=uniq([kw for c in comp_brands for kw in (c, f"{c} {product}")]),
-            hashtags=uniq([t for c in comp_brands for t in (tag(c), tag(c, product))]),
+            label=f"경쟁사 {market} 키워드",
+            keywords=uniq([kw for c in comp_brands for kw in (c, f"{c} {market}")]),
+            hashtags=uniq([t for c in comp_brands for t in (tag(c), tag(c, market))]),
         )
         ind_group = KeywordGroupInput(
             group_type=KeywordGroupType.INDUSTRY,
-            label=f"{product} 시장 키워드",
-            keywords=uniq([product, f"{product} 추천", f"{product} 브랜드", f"{product} 순위", f"{product} 후기"]),
-            hashtags=uniq([tag(product), tag(product, "추천")]),
+            label=f"{market} 시장 키워드",
+            keywords=uniq([market, f"{market} 추천", f"{market} 브랜드", f"{market} 순위", f"{market} 후기"]),
+            hashtags=uniq([tag(market), tag(market, "추천")]),
         )
         return KeywordRecommendResponse(
             recommended_groups=[own_group, comp_group, ind_group],
@@ -382,6 +388,7 @@ class ProjectService:
             KeywordRecommendRequest(
                 brand_name=payload.brand_name,
                 product_name=payload.product_name,
+                product_category=payload.product_category,
                 industry_category=payload.industry_category,
                 competitor_brands=comp_brands,
             )
@@ -396,6 +403,7 @@ class ProjectService:
                 "name": project.name,
                 "brand_name": project.brand_name,
                 "product_name": project.product_name,
+                "product_category": project.product_category,
                 "industry_category": project.industry_category,
                 "analysis_track": project.analysis_track,
                 "period_start": project.period_start,

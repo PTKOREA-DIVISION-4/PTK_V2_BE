@@ -28,6 +28,7 @@ from app.models.collection import RawSourceItem
 from app.models.factbook import SlideDraft
 from app.models.project import Project
 from app.services.deck_sections import is_missing_value
+from app.services.project_labels import market_label
 from app.services.text_cleanup import sanitize_source_url
 
 logger = logging.getLogger(__name__)
@@ -209,7 +210,7 @@ def build_prompt(project: Project, slide: SlideDraft, gaps: list[Gap], *, retry:
     )
     return (
         f"한국 시장 팩트북 장표 '{slide.title}'의 빈 칸을 웹 검색으로 채우려고 한다.\n{intro}"
-        f"자사: {project.brand_name} {project.product_name} / 경쟁사: {competitors} / 업종: {project.industry_category} / 기간: {period}\n"
+        f"자사: {project.brand_name} {project.product_name} / 경쟁사: {competitors} / 제품 카테고리: {market_label(project)} / 업종: {project.industry_category} / 기간: {period}\n"
         "빈 칸 목록:\n" + "\n".join(_gap_line(g, retry=retry) for g in gaps) + "\n"
         "규칙:\n"
         "1) 검색으로 찾은 문서에 직접 적힌 내용만 쓴다. 추측·일반론·다른 브랜드 이야기 금지.\n"

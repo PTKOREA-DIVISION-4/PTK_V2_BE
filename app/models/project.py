@@ -23,6 +23,8 @@ class Project(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     brand_name: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     product_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    # 제품 카테고리(예: '비빔 라면'). 시장·카테고리 문구에 쓴다. 이전 프로젝트는 NULL → 제품명으로 대체
+    product_category: Mapped[str | None] = mapped_column(String(80), nullable=True)
     industry_category: Mapped[str] = mapped_column(String(80), nullable=False)
     analysis_track: Mapped[str] = mapped_column(
         String(32), nullable=False, default="REVIEW_CENTRIC"
