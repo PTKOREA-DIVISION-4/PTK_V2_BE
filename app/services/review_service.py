@@ -28,6 +28,7 @@ from app.schemas.review import (
     CommentDecisionRequest,
     CommentDiffPayload,
     CommentDiffResponse,
+    EvidenceGroup,
     KpiCard,
     SectionBulkApproveResponse,
     SlideBullet,
@@ -36,6 +37,7 @@ from app.schemas.review import (
     SlideTable,
     SlideVisualAsset,
 )
+from app.services.evidence_map import present_groups
 from app.services.llm_structuring_service import LlmStructuringService
 
 
@@ -318,6 +320,10 @@ class ReviewService:
                 else None
             ),
             footnote=replace_legacy_auto_footnote(plain["footnote"]),
+            evidence_map=[
+                EvidenceGroup.model_validate(g)
+                for g in present_groups(slide)
+            ],
             review_status=SlideReviewStatus(slide.review_status),
             latest_comment_status=latest_comment,
             updated_at=slide.updated_at,

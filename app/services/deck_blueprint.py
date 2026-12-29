@@ -4,6 +4,7 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import Project
 from app.schemas.common import SectionCode, SummarySplitMode
+from app.services.evidence_map import refresh_evidence_map
 from app.services.project_labels import market_label
 from app.services.deck_sections import (
     _fmt_kr_num,
@@ -291,4 +292,5 @@ def build_deterministic_deck(
 
     recompute_index_slide(slides)
     attach_verified_source_urls(slides, sources, sns_posts, facts)
+    refresh_evidence_map(slides, sources, facts)
     return [sanitize_slide_draft(s) for s in slides]

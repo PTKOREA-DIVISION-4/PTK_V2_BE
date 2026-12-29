@@ -327,6 +327,7 @@ def paginate_slide(slide: SlideDraft) -> list[SlideDraft]:
                     visual_assets_json=_continuation_assets(original_assets, start, len(chunk)),
                     as_is_to_be_json=None,
                     footnote=slide.footnote,
+                    evidence_map_json=copy.deepcopy(slide.evidence_map_json),
                     review_status=slide.review_status,
                 )
             )

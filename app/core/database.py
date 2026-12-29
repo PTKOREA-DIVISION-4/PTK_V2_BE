@@ -72,6 +72,21 @@ def _ensure_project_columns(sync_conn: Any) -> None:
             sync_conn.execute(text(f"ALTER TABLE projects ADD COLUMN {col_name} {col_ddl}"))
 
 
+def _ensure_slide_draft_columns(sync_conn: Any) -> None:
+    """Idempotently add newer optional columns to existing slide_drafts tables (MySQL & SQLite)."""
+    inspector = inspect(sync_conn)
+    if not inspector.has_table("slide_drafts"):
+        return
+    existing = {col["name"] for col in inspector.get_columns("slide_drafts")}
+    dialect = sync_conn.dialect.name
+    additions = [
+        ("evidence_map_json", "JSON NULL" if dialect != "sqlite" else "TEXT NULL"),
+    ]
+    for col_name, col_ddl in additions:
+        if col_name not in existing:
+            sync_conn.execute(text(f"ALTER TABLE slide_drafts ADD COLUMN {col_name} {col_ddl}"))
+
+
 def _ensure_url_text_columns(sync_conn: Any) -> None:
     """Idempotently widen legacy VARCHAR(1024) URL columns to TEXT on MySQL so long tracking URLs never fail with 1406."""
     if sync_conn.dialect.name == "sqlite":
@@ -117,5 +132,6 @@ async def init_db(target_engine: AsyncEngine | None = None) -> None:
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_ensure_project_columns)
+        await conn.run_sync(_ensure_slide_draft_columns)
         await conn.run_sync(_ensure_url_text_columns)
         await conn.run_sync(_ensure_qa_feedback_nullable)
