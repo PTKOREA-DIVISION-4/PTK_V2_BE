@@ -62,6 +62,17 @@ def _parse_x_time(value: Any) -> datetime | None:
         return None
 
 
+def _first_image(post: dict[str, Any]) -> str:
+    """Facebook 사진 게시물: image (문자열) 또는 images[0]."""
+    image = post.get("image")
+    if isinstance(image, str) and image:
+        return image
+    images = post.get("images")
+    if isinstance(images, list) and images and isinstance(images[0], str):
+        return images[0]
+    return ""
+
+
 def _first_candidate_url(value: Any) -> str:
     """image_versions2 {"candidates": [{"url"}]} · TikTok cover {"url_list": [...]} 에서 첫 이미지 URL."""
     if not isinstance(value, dict):
@@ -383,6 +394,10 @@ class ScrapeCreatorsClient(BaseApiClient):
                 continue
             legacy = tw.get("legacy") if isinstance(tw.get("legacy"), dict) else tw
             text = str(legacy.get("full_text") or legacy.get("text") or "")
+            if not text and not legacy.get("created_at"):
+                continue  # 삭제·비공개 트윗은 id 만 온다
+            if legacy.get("retweeted_status_result") or text.startswith("RT @"):
+                continue  # 리트윗은 다른 계정 콘텐츠라 공식 계정 TOP 에서 뺀다 (좋아요도 0 으로 온다)
             tweet_id = str(tw.get("rest_id") or legacy.get("id_str") or "")
             post_url = str(tw.get("url") or "") or (
                 f"https://x.com/{handle}/status/{tweet_id}" if tweet_id else ""
@@ -432,7 +447,7 @@ class ScrapeCreatorsClient(BaseApiClient):
                     # 공개 목록은 반응 합계만 준다 (좋아요·하트 등 전체)
                     "likes": _to_int(post.get("reactionCount")),
                     "comments": _to_int(post.get("commentCount")),
-                    "thumbnail_url": str(video.get("thumbnailUrl") or ""),
+                    "thumbnail_url": str(video.get("thumbnailUrl") or _first_image(post)),
                     "is_creator_collab": bool(post.get("is_paid_partnership")),
                     "hashtags": _HASHTAG_RE.findall(text)[:8],
                 }

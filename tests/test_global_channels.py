@@ -51,6 +51,18 @@ X_TWEETS = {
             },
             "url": "https://x.com/samplecos/status/1002",
         },
+        # 실제 응답에서 확인한 형태: 삭제된 트윗(id 만), 리트윗(좋아요 0)
+        {"rest_id": "1003", "views": {"state": "Enabled"}, "url": "https://x.com/samplecos/status/1003"},
+        {
+            "rest_id": "1004",
+            "views": {"count": "900", "state": "EnabledWithCount"},
+            "legacy": {
+                "full_text": "RT @partner_brand: Collab teaser",
+                "created_at": "Tue Oct 06 10:00:00 +0000 2026",
+                "favorite_count": 0,
+                "retweeted_status_result": {"result": {}},
+            },
+        },
     ]
 }
 
@@ -80,6 +92,7 @@ FB_PAGE_2 = {
             "commentCount": 8,
             "videoViewCount": None,
             "publishTime": 1791364800,
+            "image": "https://cdn.example.com/fb-photo.jpg",
         }
     ],
     "cursor": None,
@@ -127,7 +140,7 @@ async def test_x_profile_and_tweets_are_normalized(monkeypatch: pytest.MonkeyPat
     )
     assert [c[0] for c in calls] == ["/v1/twitter/profile", "/v1/twitter/user-tweets"]
     assert res["followers"] == 52000
-    first, second = res["posts"]
+    first, second = res["posts"]  # 삭제된 트윗·리트윗은 빠진다
     assert first["post_url"] == "https://x.com/samplecos/status/1001"  # url 이 없으면 id 로 만든다
     assert first["published_at"] == datetime(2026, 10, 6, 9, 30)
     assert (first["views"], first["likes"], first["comments"]) == (480000, 3200, 140)
@@ -160,6 +173,7 @@ async def test_facebook_pages_through_cursor_and_normalizes(monkeypatch: pytest.
     assert reel["published_at"] is not None and reel["published_at"].date() == date(2026, 10, 6)
     assert reel["thumbnail_url"] == "https://cdn.example.com/fb-thumb.jpg"
     assert photo["views"] == 0 and photo["post_url"].endswith("/posts/222")
+    assert photo["thumbnail_url"] == "https://cdn.example.com/fb-photo.jpg"
 
 
 @pytest.mark.asyncio
