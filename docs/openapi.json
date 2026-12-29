@@ -1105,7 +1105,7 @@
         "tags": [
           "Step 2. Data Collection & Bulk Review"
         ],
-        "summary": "자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장 게시물 목록 조회",
+        "summary": "자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장·키워드 발굴 게시물 목록 조회",
         "operationId": "get_sns_top5_api_v1_projects__project_id__sns_top5_get",
         "parameters": [
           {
@@ -6308,6 +6308,14 @@
             },
             "type": "array",
             "title": "Creator Collabs"
+          },
+          "keyword_posts": {
+            "items": {
+              "$ref": "#/components/schemas/SnsTopPostResponse"
+            },
+            "type": "array",
+            "title": "Keyword Posts",
+            "description": "키워드·해시태그 검색으로 찾은 공식 계정 밖 인기·급성장 게시물 (owner_type INDUSTRY, brand_label = 걸린 검색어)"
           },
           "breakout_posts": {
             "items": {

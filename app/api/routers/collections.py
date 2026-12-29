@@ -209,7 +209,7 @@ async def get_datalab_overview(
     "/sns-top5",
     response_model=SnsTopPostsOverviewResponse,
     responses={404: {"model": ErrorEnvelope}},
-    summary="자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장 게시물 목록 조회",
+    summary="자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장·키워드 발굴 게시물 목록 조회",
 )
 async def get_sns_top5(
     project_id: str,
@@ -226,6 +226,7 @@ async def get_sns_top5(
     comp: list[SnsTopPostResponse] = []
     collab: list[SnsTopPostResponse] = []
     breakout: list[SnsTopPostResponse] = []
+    keyword: list[SnsTopPostResponse] = []
 
     for p in posts:
         m = assets.get(p.media_asset_id) if p.media_asset_id else None
@@ -271,6 +272,8 @@ async def get_sns_top5(
         )
         if p.rank_kind == "BREAKOUT":
             breakout.append(dto)
+        elif p.rank_kind == "KEYWORD":
+            keyword.append(dto)
         elif p.owner_type == "OWN" and (p.is_creator_collab or p.brand_label == f"{project.brand_name} 협업"):
             collab.append(dto)
         elif p.owner_type == "OWN":
@@ -286,6 +289,7 @@ async def get_sns_top5(
         competitor_top_posts=comp,
         creator_collabs=collab,
         breakout_posts=breakout,
+        keyword_posts=keyword,
     )
 
 

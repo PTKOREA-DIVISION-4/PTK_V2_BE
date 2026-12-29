@@ -180,6 +180,10 @@ class SnsTopPostsOverviewResponse(BaseModel):
     own_top_posts: list[SnsTopPostResponse] = Field(default_factory=list)
     competitor_top_posts: list[SnsTopPostResponse] = Field(default_factory=list)
     creator_collabs: list[SnsTopPostResponse] = Field(default_factory=list)
+    keyword_posts: list[SnsTopPostResponse] = Field(
+        default_factory=list,
+        description="키워드·해시태그 검색으로 찾은 공식 계정 밖 인기·급성장 게시물 (owner_type INDUSTRY, brand_label = 걸린 검색어)",
+    )
     breakout_posts: list[SnsTopPostResponse] = Field(
         default_factory=list,
         description="계정 평소 대비 반응 2배 이상 급성장 게시물 (자사·경쟁사, 계정당 최대 3건, TOP 5 와 겹칠 수 있음)",

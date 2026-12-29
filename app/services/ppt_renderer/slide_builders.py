@@ -481,6 +481,7 @@ class SlideBuilder:
             "COMPETITOR_SNS_TOP5",
             "OWN_SNS_BREAKOUT",
             "COMPETITOR_SNS_BREAKOUT",
+            "KEYWORD_SNS_TRENDS",
         }
         is_sns_top5 = (draft.slide_type in sns_types and bool(visual_assets)) or (
             draft.slide_type == "OWN_CREATOR_COLLABS"

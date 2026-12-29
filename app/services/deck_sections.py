@@ -1006,6 +1006,105 @@ def build_breakout_slide(
     )
 
 
+KEYWORD_TREND_FOOTNOTE = (
+    "기준: 틱톡·유튜브 키워드·해시태그 검색 중 검색어 포함·기간 내 게시물, 하루 평균 조회 순(최근 증가 2배 이상 우선)"
+)
+
+
+def format_keyword_caption(p: SnsTopPost) -> str:
+    """키워드 발굴 카드 지표 — 하루 평균 조회, 최근 증가(의미 있을 때), 누적 조회."""
+    parts: list[str] = []
+    recent = _recent_delta_text(p)
+    if recent:
+        parts.append(f"최근 증가 {p.recent_growth_ratio:.1f}배")
+        parts.append(recent)
+    elif p.views_per_day:
+        parts.append(f"일평균 {_breakout_basis_word(p)} {_fmt_kr_num(p.views_per_day)}")
+    parts.append(f"조회 {_fmt_kr_num(p.views)}" if p.views > 0 else f"좋아요 {_fmt_kr_num(p.likes)}")
+    return "\u2003".join(parts)
+
+
+def build_keyword_trend_slide(
+    *,
+    project: Project,
+    order: int,
+    posts: list[SnsTopPost],
+    asset_by_id: dict[str, MediaAsset],
+) -> SlideDraft | None:
+    """키워드·해시태그로 찾은 공식 계정 밖 인기·급성장 콘텐츠 장표 (최대 5개)."""
+    ranked = sorted(posts, key=lambda p: p.rank_order)[:5]
+    if not ranked:
+        return None
+    cards = _sns_cards_for_posts(ranked, asset_by_id)
+    for idx, (card, p) in enumerate(zip(cards, ranked), start=1):
+        author = (p.key_takeaway or "").split(" | ")[0] if (p.key_takeaway or "").startswith("@") else ""
+        card["title"] = f"{idx} | {p.brand_label}" + (f" · {author}" if author else "")
+        card["caption"] = format_keyword_caption(p)
+        if "공식 게시물" in str(card.get("annotation_text") or ""):
+            # 본문이 비었거나 해시태그뿐이라 요약 대체 문구가 '공식 게시물' 로 나온 경우 — 공식 계정 밖 콘텐츠다
+            plat_ko = {"tiktok": "틱톡", "youtube": "유튜브", "instagram": "인스타그램"}.get((p.platform or "").lower(), p.platform or "SNS")
+            card["annotation_text"] = f"{author or p.brand_label} {plat_ko} 게시물 (본문 미기재)"
+            card["metadata"]["content_summary"] = card["annotation_text"]
+        if (p.likes or 0) + (p.comments or 0) == 0 and (p.views or 0) > 0:
+            # 유튜브 검색 결과는 반응 수를 주지 않는다 — '반응률 0%·광고 부스팅' 으로 읽히지 않게 조회 기준 문구로 바꾼다
+            card["metadata"]["why_trending"] = f"반응 수 미제공, 게시 후 하루 평균 조회 {_fmt_kr_num(p.views_per_day or 0)} 기준 확산"
+        card["metadata"].update(
+            {
+                "brand_label": f"{p.brand_label} · {author}" if author else p.brand_label,
+                "rank_kind": "KEYWORD",
+                "matched_term": p.brand_label,
+                "author": author.lstrip("@"),
+                "views_per_day": p.views_per_day,
+                "shares": p.shares,
+                "growth_basis": _breakout_basis(p),
+                "recent_delta": p.recent_delta,
+                "recent_growth_pct": p.recent_growth_pct,
+                "recent_growth_ratio": p.recent_growth_ratio,
+            }
+        )
+    terms: list[str] = []
+    for p in ranked:
+        if p.brand_label not in terms:
+            terms.append(p.brand_label)
+    plat_counts: dict[str, int] = {}
+    for p in ranked:
+        plat_counts[p.platform.upper()] = plat_counts.get(p.platform.upper(), 0) + 1
+    lead = ranked[0]
+    lead_plat = SNS_PLATFORM_KO.get(lead.platform.upper(), lead.platform)
+    headcopy = (
+        f"'{lead.brand_label}' {lead_plat} 콘텐츠가 하루 평균 {_breakout_basis_word(lead)} "
+        f"{_fmt_kr_num(lead.views_per_day or 0)}로 가장 빠르게 확산"
+    )
+    if any(_recent_delta_text(p) for p in ranked):
+        headcopy = f"'{lead.brand_label}' {lead_plat} 콘텐츠 {format_keyword_caption(lead).split(chr(0x2003))[0]} — 최근 급증 콘텐츠 발굴"
+    bullets: list[dict[str, Any]] = []
+    for idx, p in enumerate(ranked[:3], start=1):
+        plat_ko = SNS_PLATFORM_KO.get(p.platform.upper(), p.platform)
+        bullets.append(
+            {
+                "claim": f"{idx}위 ('{p.brand_label}' {plat_ko}, {format_keyword_caption(p).replace(chr(0x2003), ' · ')}): "
+                f"{smart_truncate(clean_sns_text(p.caption), 56)}",
+                "evidence_quote": None,
+                "source_name": f"{p.platform} 키워드 검색",
+                "source_url": p.post_url,
+                "fact_id": None,
+            }
+        )
+    plat_summary = " · ".join(f"{SNS_PLATFORM_KO.get(k, k)} {v}건" for k, v in plat_counts.items())
+    return SlideDraft(
+        project_id=project.id,
+        section_code=SectionCode.TREND_BENCHMARK.value,
+        slide_order=order,
+        slide_type="KEYWORD_SNS_TRENDS",
+        title="5-1. 트렌드 동향 분석 — 키워드·해시태그 인기·급성장 콘텐츠 (공식 계정 밖)",
+        headcopy=headcopy,
+        kpi_cards_json=[],
+        bullets_json=bullets,
+        visual_assets_json=cards,
+        footnote=f"{KEYWORD_TREND_FOOTNOTE} · 검색어: {', '.join(terms[:4])} · {plat_summary}",
+    )
+
+
 def _sns_bullets_for_posts(
     posts: list[SnsTopPost], empty_claim: str, platform_label: str
 ) -> list[dict[str, Any]]:
@@ -2632,6 +2731,8 @@ def build_trend_benchmark_section_slides(
     start_order: int,
     own_sns: list[SnsTopPost] | None = None,
     comp_sns: list[SnsTopPost] | None = None,
+    keyword_sns: list[SnsTopPost] | None = None,
+    asset_by_id: dict[str, MediaAsset] | None = None,
 ) -> tuple[list[SlideDraft], int]:
     """Build Part 5 (Trend & Benchmark Analysis): divider + social trend + cross-brand benchmark overview & cases."""
     slides: list[SlideDraft] = []
@@ -2645,7 +2746,10 @@ def build_trend_benchmark_section_slides(
         if s.section_code == SectionCode.TREND_BENCHMARK.value
     ]
     target_label = (getattr(project, "target_audience", None) or "").strip() or f"{market_label(project)} 핵심 주요 고객"
-    trend_images = _extract_source_images(trend_sources, limit=3)
+    # 키워드 발굴 SNS 게시물 썸네일은 전용 장표에만 쓴다 (사례 이미지로 섞지 않음)
+    trend_images = _extract_source_images(
+        [s for s in trend_sources if not str(s.channel or "").endswith("_keyword")], limit=3
+    )
 
     slides.append(
         make_section_divider(
@@ -2705,6 +2809,14 @@ def build_trend_benchmark_section_slides(
         )
     )
     order += 1
+
+    # 5-1. 키워드·해시태그 인기·급성장 콘텐츠 — 공식 계정 밖 일반 콘텐츠 (수집된 경우만)
+    keyword_slide = build_keyword_trend_slide(
+        project=project, order=order, posts=keyword_sns or [], asset_by_id=asset_by_id or {}
+    )
+    if keyword_slide is not None:
+        slides.append(keyword_slide)
+        order += 1
 
     # 5-2. 유사 타겟·유사 카테고리 타 브랜드 마케팅 성공 사례 맵
     bench_evidence = [

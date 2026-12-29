@@ -62,7 +62,8 @@ def build_deterministic_deck(
     # 급성장(BREAKOUT) 게시물은 전용 장표에만 쓴다 — 기존 TOP 5·협업·인사이트 장표는 누적 TOP 만 본다
     all_sns_posts = sns_posts
     breakout_sns = [p for p in all_sns_posts if getattr(p, "rank_kind", None) == "BREAKOUT"]
-    sns_posts = [p for p in all_sns_posts if getattr(p, "rank_kind", None) != "BREAKOUT"]
+    keyword_sns = [p for p in all_sns_posts if getattr(p, "rank_kind", None) == "KEYWORD"]
+    sns_posts = [p for p in all_sns_posts if getattr(p, "rank_kind", None) in (None, "TOP")]
     own_breakout = [p for p in breakout_sns if p.owner_type == "OWN" and p.brand_label != collab_label]
     comp_breakout = [p for p in breakout_sns if p.owner_type == "COMPETITOR" and p.brand_label != collab_label]
     own_sns = [
@@ -283,6 +284,8 @@ def build_deterministic_deck(
         start_order=order,
         own_sns=own_sns,
         comp_sns=comp_sns,
+        keyword_sns=keyword_sns,
+        asset_by_id=asset_by_id,
     )
     slides.extend(trend_slides)
 

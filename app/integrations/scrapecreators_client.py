@@ -351,6 +351,81 @@ class ScrapeCreatorsClient(BaseApiClient):
             if isinstance(item, dict)
         ]
 
+    async def search_tiktok_keyword(
+        self,
+        *,
+        query: str,
+        date_posted: str | None = None,
+        sort_by: str = "most-liked",
+        pages: int = 2,
+        force_refresh: bool = False,
+    ) -> tuple[list[dict[str, Any]], datetime]:
+        """틱톡 키워드 검색 (쪽당 약 30건, 1크레딧). date_posted: yesterday|this-week|this-month|last-3-months|last-6-months."""
+        base: dict[str, Any] = {"query": query, "sort_by": sort_by}
+        if date_posted:
+            base["date_posted"] = date_posted
+        raw, fetched_at = await self._fetch_post_pages(
+            platform="TIKTOK",
+            path="/v1/tiktok/search/keyword",
+            base_params=base,
+            list_key="search_item_list",
+            cursor_param="cursor",
+            next_cursor=lambda pg: pg.get("cursor") if str(pg.get("has_more") or "0") not in {"0", "False", "false"} else None,
+            max_pages=pages,
+            since=None,
+            headers=self._headers(),
+            force_refresh=force_refresh,
+        )
+        items = [
+            (i.get("aweme_info") if isinstance(i.get("aweme_info"), dict) else i)
+            for i in raw.get("search_item_list") or []
+            if isinstance(i, dict)
+        ]
+        return [self._normalize_post("TIKTOK", i) for i in items], fetched_at
+
+    async def search_tiktok_hashtag(
+        self,
+        *,
+        hashtag: str,
+        pages: int = 2,
+        force_refresh: bool = False,
+    ) -> tuple[list[dict[str, Any]], datetime]:
+        """틱톡 해시태그 검색 (쪽당 약 20건, 1크레딧). 날짜 필터가 없어 기간은 받은 뒤 거른다."""
+        raw, fetched_at = await self._fetch_post_pages(
+            platform="TIKTOK",
+            path="/v1/tiktok/search/hashtag",
+            base_params={"hashtag": hashtag.lstrip("#")},
+            list_key="aweme_list",
+            cursor_param="cursor",
+            next_cursor=lambda pg: pg.get("cursor") if str(pg.get("has_more") or "0") not in {"0", "False", "false"} else None,
+            max_pages=pages,
+            since=None,
+            headers=self._headers(),
+            force_refresh=force_refresh,
+        )
+        return [self._normalize_post("TIKTOK", i) for i in raw.get("aweme_list") or [] if isinstance(i, dict)], fetched_at
+
+    async def search_youtube_videos(
+        self,
+        *,
+        query: str,
+        upload_date: str | None = None,
+        sort_by: str = "popular",
+        force_refresh: bool = False,
+    ) -> tuple[list[dict[str, Any]], datetime]:
+        """유튜브 검색 1쪽 (영상 약 16건, 1크레딧). upload_date: today|this_week|this_month|this_year.
+
+        쇼츠 결과는 게시 시각이 없어 조사 기간을 확인할 수 없으므로 영상만 쓴다.
+        """
+        params: dict[str, Any] = {"query": query, "sortBy": sort_by}
+        if upload_date:
+            params["uploadDate"] = upload_date
+        raw = await self.request_json(
+            "GET", "/v1/youtube/search", headers=self._headers(), params=params, force_refresh=force_refresh
+        )
+        posts = [self._normalize_post("YOUTUBE", v) for v in raw.get("videos") or [] if isinstance(v, dict)]
+        return posts, self._data_time("/v1/youtube/search", params)
+
     async def search_reddit_posts(
         self,
         *,
@@ -663,6 +738,18 @@ class ScrapeCreatorsClient(BaseApiClient):
             or (isinstance(coauthors, list) and len(coauthors) > 0)
         )
         hashtags = re.findall(r"#([0-9A-Za-z가-힣_]{2,24})", str(caption))
+        # 게시자 — 키워드 검색 결과처럼 공식 계정이 아닌 게시물에서 누가 올렸는지 보여 준다
+        author_node = node.get("author") if isinstance(node.get("author"), dict) else {}
+        channel_node = node.get("channel") if isinstance(node.get("channel"), dict) else {}
+        owner_node = node.get("owner") if isinstance(node.get("owner"), dict) else {}
+        author = str(
+            author_node.get("unique_id")
+            or channel_node.get("handle")
+            or channel_node.get("title")
+            or owner_node.get("username")
+            or ""
+        )
+        author_followers = _to_int(author_node.get("follower_count"))
 
         return {
             "platform": platform,
@@ -676,4 +763,6 @@ class ScrapeCreatorsClient(BaseApiClient):
             "thumbnail_url": str(thumb),
             "is_creator_collab": is_collab,
             "hashtags": hashtags[:8],
+            "author": author,
+            "author_followers": author_followers,
         }
