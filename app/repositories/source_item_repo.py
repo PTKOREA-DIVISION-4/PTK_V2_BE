@@ -155,11 +155,15 @@ class SourceItemRepository:
         )
         return list((await self.session.execute(stmt)).scalars().all())
 
-    async def list_sns_top_posts(self, project_id: str) -> list[SnsTopPost]:
-        stmt = (
-            select(SnsTopPost)
-            .where(SnsTopPost.project_id == project_id)
-            .order_by(SnsTopPost.owner_type, SnsTopPost.brand_label, SnsTopPost.rank_order)
+    async def list_sns_top_posts(
+        self, project_id: str, *, include_breakout: bool = False
+    ) -> list[SnsTopPost]:
+        """누적 TOP 5(+협업) 게시물. include_breakout=True 면 급성장(BREAKOUT) 게시물도 함께 준다."""
+        stmt = select(SnsTopPost).where(SnsTopPost.project_id == project_id)
+        if not include_breakout:
+            stmt = stmt.where(SnsTopPost.rank_kind != "BREAKOUT")
+        stmt = stmt.order_by(
+            SnsTopPost.rank_kind.desc(), SnsTopPost.owner_type, SnsTopPost.brand_label, SnsTopPost.rank_order
         )
         return list((await self.session.execute(stmt)).scalars().all())
 

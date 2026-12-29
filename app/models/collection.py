@@ -117,6 +117,15 @@ class SnsTopPost(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     comments: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     engagement_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     rank_order: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # 공유 수 — TikTok·Facebook 공유, X 리트윗+인용 (인스타그램·유튜브는 미제공 → 0)
+    shares: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # 급성장 지표: 게시 후 하루 평균 조회(조회 미제공 채널은 반응 수), 계정 기간 내 중앙값 대비 배수
+    views_per_day: Mapped[float | None] = mapped_column(Float, nullable=True)
+    breakout_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # 위 두 지표의 기준: views(조회수) | reactions(좋아요+댓글+공유) — 계정 단위로 정해진다
+    growth_basis: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # TOP = 누적 반응 TOP 5, BREAKOUT = 계정 평소 대비 급성장 게시물 (같은 게시물이 둘 다일 수 있음)
+    rank_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="TOP", server_default="TOP")
     is_creator_collab: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     media_asset_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("media_assets.id", ondelete="SET NULL"), nullable=True

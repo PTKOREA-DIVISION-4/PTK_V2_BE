@@ -59,7 +59,7 @@ MARKETING_6_AXES: tuple[tuple[str, list[str]], ...] = (
 
 # 인스타그램·유튜브 외에 자사 TOP 5 장표를 따로 만드는 플랫폼 (게시물이 있을 때만)
 GLOBAL_OWN_SNS_PLATFORMS = ("TIKTOK", "X", "FACEBOOK")
-SNS_PLATFORM_KO = {"TIKTOK": "틱톡", "X": "X", "FACEBOOK": "페이스북"}
+SNS_PLATFORM_KO = {"INSTAGRAM": "인스타그램", "YOUTUBE": "유튜브", "TIKTOK": "틱톡", "X": "X", "FACEBOOK": "페이스북"}
 
 
 def voc_quote_text(src: RawSourceItem) -> str:
@@ -870,6 +870,108 @@ def _sns_cards_for_posts(
     return cards
 
 
+BREAKOUT_FOOTNOTE = (
+    "기준: 설정 기간 내 계정별 게시물 중앙값 대비 반응 2배 이상 게시물을 배수 순 정렬 "
+    "(조회수 미제공 채널은 좋아요·댓글·공유 합). 일평균 = 수집 시점까지 게시 후 경과일 기준 (ScrapeCreators)"
+)
+
+
+def _breakout_basis(p: SnsTopPost) -> str:
+    """지표 기준 — 수집 때 계정 단위로 정한 값, 없으면 조회수 유무로 추정."""
+    return p.growth_basis or ("views" if p.views > 0 else "reactions")
+
+
+def _breakout_basis_word(p: SnsTopPost) -> str:
+    return "조회" if _breakout_basis(p) == "views" else "반응"
+
+
+def format_breakout_caption(p: SnsTopPost) -> str:
+    """급성장 카드 지표 한 줄 — 평소 대비 배수와 하루 평균."""
+    parts: list[str] = []
+    if p.breakout_ratio:
+        parts.append(f"평소 대비 {p.breakout_ratio:.1f}배")
+    if p.views_per_day:
+        parts.append(f"일평균 {_breakout_basis_word(p)} {_fmt_kr_num(p.views_per_day)}")
+    if p.shares:
+        parts.append(f"공유 {_fmt_kr_num(p.shares)}")
+    return "\u2003".join(parts) or format_post_metrics_caption(p)
+
+
+def build_breakout_slide(
+    *,
+    project: Project,
+    section_code: str,
+    order: int,
+    slide_type: str,
+    title: str,
+    scope_label: str,
+    breakout_posts: list[SnsTopPost],
+    top_posts: list[SnsTopPost],
+    asset_by_id: dict[str, MediaAsset],
+) -> SlideDraft | None:
+    """계정 평소 대비 반응이 급증한 게시물 장표 — 누적 TOP 5 에 없던 게시물을 따로 표시한다."""
+    posts = sorted(
+        (p for p in breakout_posts if p.breakout_ratio),
+        key=lambda p: (float(p.breakout_ratio or 0), float(p.views_per_day or 0)),
+        reverse=True,
+    )[:5]
+    if not posts:
+        return None
+    top_urls = {p.post_url for p in top_posts}
+    cards = _sns_cards_for_posts(posts, asset_by_id)
+    for idx, (card, p) in enumerate(zip(cards, posts), start=1):
+        outside_top = p.post_url not in top_urls
+        card["title"] = f"급성장 {idx} | {p.brand_label}"
+        card["caption"] = format_breakout_caption(p)
+        card["metadata"].update(
+            {
+                "rank_kind": "BREAKOUT",
+                "breakout_ratio": p.breakout_ratio,
+                "views_per_day": p.views_per_day,
+                "shares": p.shares,
+                "growth_basis": _breakout_basis(p),
+                "outside_cumulative_top": outside_top,
+            }
+        )
+    outside_cnt = sum(1 for p in posts if p.post_url not in top_urls)
+    lead = posts[0]
+    headcopy = (
+        f"{scope_label} 최대 급성장: {lead.brand_label} {SNS_PLATFORM_KO.get(lead.platform.upper(), lead.platform)} "
+        f"게시물 평소 대비 {lead.breakout_ratio:.1f}배 ({_breakout_basis_word(lead)} 기준)"
+    )
+    if outside_cnt:
+        headcopy += f" — 누적 TOP 5 밖 급성장 {outside_cnt}건"
+    bullets: list[dict[str, Any]] = []
+    for idx, p in enumerate(posts[:3], start=1):
+        plat_ko = SNS_PLATFORM_KO.get(p.platform.upper(), p.platform)
+        tags = [f"평소 대비 {p.breakout_ratio:.1f}배"]
+        if p.views_per_day:
+            tags.append(f"일평균 {_breakout_basis_word(p)} {_fmt_kr_num(p.views_per_day)}")
+        if p.post_url not in top_urls:
+            tags.append("누적 TOP 5 밖")
+        bullets.append(
+            {
+                "claim": f"급성장 {idx} ({p.brand_label} {plat_ko}, {' · '.join(tags)}): {smart_truncate(clean_sns_text(p.caption), 56)}",
+                "evidence_quote": None,
+                "source_name": f"{p.brand_label} {p.platform}",
+                "source_url": p.post_url,
+                "fact_id": None,
+            }
+        )
+    return SlideDraft(
+        project_id=project.id,
+        section_code=section_code,
+        slide_order=order,
+        slide_type=slide_type,
+        title=title,
+        headcopy=headcopy,
+        kpi_cards_json=[],
+        bullets_json=bullets,
+        visual_assets_json=cards,
+        footnote=BREAKOUT_FOOTNOTE,
+    )
+
+
 def _sns_bullets_for_posts(
     posts: list[SnsTopPost], empty_claim: str, platform_label: str
 ) -> list[dict[str, Any]]:
@@ -1005,6 +1107,7 @@ def build_own_section_slides(
     profile_sources: list[RawSourceItem],
     asset_by_id: dict[str, MediaAsset],
     start_order: int,
+    own_breakout: list[SnsTopPost] | None = None,
 ) -> tuple[list[SlideDraft], int]:
     """Build Part 1 (Own Analysis): divider + 8 detailed slides."""
     slides: list[SlideDraft] = []
@@ -1319,6 +1422,22 @@ def build_own_section_slides(
         )
         order += 1
 
+    # 1-6. 급성장 콘텐츠 — 누적 반응이 아니라 계정 평소 대비 반응이 급증한 게시물 (있을 때만)
+    own_breakout_slide = build_breakout_slide(
+        project=project,
+        section_code=SectionCode.OWN.value,
+        order=order,
+        slide_type="OWN_SNS_BREAKOUT",
+        title="1-6. 자사 분석 — 공식 SNS 기간 내 급성장 콘텐츠 (평소 대비 반응 급증)",
+        scope_label="자사",
+        breakout_posts=own_breakout or [],
+        top_posts=own_sns,
+        asset_by_id=asset_by_id,
+    )
+    if own_breakout_slide is not None:
+        slides.append(own_breakout_slide)
+        order += 1
+
     # 1-7. 크리에이터 협업 & 캠페인 — 표 대신 TOP 5와 같은 썸네일 카드, 1번 카드 강조
     collab_cards = _sns_cards_for_posts(collab_sns, asset_by_id, transcript_by_url=transcript_by_url)
     for c_idx, card in enumerate(collab_cards):
@@ -1583,6 +1702,7 @@ def build_competitor_section_slides(
     asset_by_id: dict[str, MediaAsset],
     dl_note: str,
     start_order: int,
+    comp_breakout: list[SnsTopPost] | None = None,
 ) -> tuple[list[SlideDraft], int]:
     """Build Part 3 (Competitor Analysis): divider + matrix + price + 1:1 details + SNS + Press + 6-axis heatmap + tactics."""
     slides: list[SlideDraft] = []
@@ -1796,6 +1916,22 @@ def build_competitor_section_slides(
                 footnote="출처: 경쟁사 공식 SNS 기간 내 인기 게시물 TOP 5",
             )
         )
+        order += 1
+
+    # 3-4. 경쟁사 급성장 콘텐츠 — 경쟁사 계정별 평소 대비 반응 급증 게시물 (있을 때만)
+    comp_breakout_slide = build_breakout_slide(
+        project=project,
+        section_code=SectionCode.COMPETITOR.value,
+        order=order,
+        slide_type="COMPETITOR_SNS_BREAKOUT",
+        title="3-4. 경쟁사 분석 — 경쟁사 공식 SNS 기간 내 급성장 콘텐츠 (평소 대비 반응 급증)",
+        scope_label="경쟁사",
+        breakout_posts=comp_breakout or [],
+        top_posts=comp_sns,
+        asset_by_id=asset_by_id,
+    )
+    if comp_breakout_slide is not None:
+        slides.append(comp_breakout_slide)
         order += 1
 
     # 3-5. 자사 vs 경쟁사 언론 보도량 비교

@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import date, datetime
+from statistics import median
 import re
 from typing import Any
+
+from app.models.base import utcnow_naive
 
 
 COLLAB_MARKERS = ("#광고", "#협찬", "#유료광고", "#제공", "#체험단", "#ad", "#sponsored")
@@ -30,6 +33,11 @@ BEHAVIOR_FORMAT_TOKENS = (
     "왓츠인마이",
 )
 HASHTAG_RE = re.compile(r"#([0-9A-Za-z가-힣_]{2,24})")
+
+# 급성장 판정: 계정 기간 내 게시물이 이만큼은 있어야 '평소' 를 말할 수 있다
+BREAKOUT_MIN_SAMPLE = 5
+# 계정 중앙값 대비 이 배수 이상이면 급성장 게시물로 본다
+BREAKOUT_MIN_RATIO = 2.0
 
 
 def _post_field(post: Any, key: str, default: Any = None) -> Any:
@@ -64,6 +72,104 @@ class SnsRankingService:
     def detect_creator_collab(caption: str, brand_keywords: list[str] | None = None) -> bool:
         lower = (caption or "").lower()
         return any(marker in lower for marker in COLLAB_MARKERS)
+
+    @staticmethod
+    def _parse_published(pub: Any) -> datetime | None:
+        if isinstance(pub, str):
+            try:
+                return datetime.fromisoformat(pub.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                return None
+        return pub if isinstance(pub, datetime) else None
+
+    @staticmethod
+    def growth_metric(post: dict[str, Any], *, use_views: bool) -> int:
+        """급성장 비교에 쓰는 수치 — 조회수를 주는 계정은 조회수, 아니면 좋아요+댓글+공유."""
+        if use_views:
+            return int(post.get("views") or 0)
+        return int(post.get("likes") or 0) + int(post.get("comments") or 0) + int(post.get("shares") or 0)
+
+    @classmethod
+    def annotate_growth_metrics(
+        cls,
+        posts: list[dict[str, Any]],
+        *,
+        now: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """같은 계정의 기간 내 게시물 묶음에 급성장 지표를 붙인다 (추가 API 호출 없음).
+
+        - views_per_day: 게시 후 경과일(최소 1일) 대비 하루 평균 조회(조회 미제공 계정은 반응 수)
+        - breakout_ratio: 계정 기간 내 게시물 중앙값 대비 배수 (표본이 BREAKOUT_MIN_SAMPLE 미만이면 None)
+        - engagement_rate_pct: (좋아요+댓글+공유) ÷ 조회수 × 100 (조회수 없으면 None)
+        """
+        ref = now or utcnow_naive()
+        # 절반 이상이 조회수를 주면 조회수로 비교한다 (인스타그램 사진·X 일부는 조회수가 비어 온다)
+        with_views = sum(1 for p in posts if int(p.get("views") or 0) > 0)
+        use_views = bool(posts) and with_views * 2 >= len(posts)
+        metrics = [cls.growth_metric(p, use_views=use_views) for p in posts]
+        positive = [m for m in metrics if m > 0]
+        baseline = median(positive) if len(positive) >= BREAKOUT_MIN_SAMPLE else None
+        out: list[dict[str, Any]] = []
+        for post, metric in zip(posts, metrics):
+            pub = cls._parse_published(post.get("published_at"))
+            age_days = max(1.0, (ref - pub).total_seconds() / 86400.0) if pub else None
+            views = int(post.get("views") or 0)
+            reactions = int(post.get("likes") or 0) + int(post.get("comments") or 0) + int(post.get("shares") or 0)
+            out.append(
+                {
+                    **post,
+                    "shares": int(post.get("shares") or 0),
+                    "growth_basis": "views" if use_views else "reactions",
+                    "views_per_day": round(metric / age_days, 1) if age_days else None,
+                    "breakout_ratio": round(metric / baseline, 2) if baseline else None,
+                    "engagement_rate_pct": round(reactions / views * 100.0, 2) if views > 0 else None,
+                }
+            )
+        return out
+
+    @classmethod
+    def rank_breakout_posts(
+        cls,
+        *,
+        posts: list[dict[str, Any]],
+        period_start: date,
+        period_end: date,
+        limit: int = 3,
+        now: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """계정 평소(기간 내 중앙값) 대비 BREAKOUT_MIN_RATIO 배 이상 반응을 얻은 게시물을 배수 순으로 고른다."""
+        in_range: list[dict[str, Any]] = []
+        for post in posts:
+            pub = cls._parse_published(post.get("published_at"))
+            if not cls.is_within_period(pub, period_start, period_end):
+                continue
+            in_range.append({**post, "published_at": pub})
+        annotated = cls.annotate_growth_metrics(in_range, now=now)
+        picked = [p for p in annotated if (p.get("breakout_ratio") or 0) >= BREAKOUT_MIN_RATIO]
+        picked.sort(key=lambda p: (p["breakout_ratio"], p.get("views_per_day") or 0), reverse=True)
+        out: list[dict[str, Any]] = []
+        for idx, item in enumerate(picked[:limit], start=1):
+            platform = str(item.get("platform") or "INSTAGRAM").upper()
+            views = int(item.get("views") or 0)
+            likes = int(item.get("likes") or 0)
+            comments = int(item.get("comments") or 0)
+            out.append(
+                {
+                    **item,
+                    "platform": platform,
+                    "views": views,
+                    "likes": likes,
+                    "comments": comments,
+                    "engagement_score": round(
+                        cls.compute_engagement_score(platform=platform, views=views, likes=likes, comments=comments), 2
+                    ),
+                    "is_creator_collab": bool(
+                        item.get("is_creator_collab") or cls.detect_creator_collab(str(item.get("caption") or ""))
+                    ),
+                    "rank_order": idx,
+                }
+            )
+        return out
 
     @classmethod
     def rank_top_posts(
@@ -110,6 +216,8 @@ class SnsRankingService:
             }
             in_range.append(enriched)
 
+        # 정렬 기준(누적 반응 지수)은 그대로 두고, 급성장 지표만 함께 붙인다
+        in_range = cls.annotate_growth_metrics(in_range)
         in_range.sort(key=lambda p: p["engagement_score"], reverse=True)
         top_n = in_range[:limit]
         for idx, item in enumerate(top_n, start=1):

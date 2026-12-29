@@ -331,7 +331,13 @@ def apply_brand_name_guard(deck: list[SlideDraft], project: Project) -> list[str
         if (c.brand_name or "").strip() and c.brand_name.strip().lower() != project.brand_name.strip().lower()
     }
     if comp_brands_lower:
-        own_sns_slide_types = {"OWN_CREATOR_COLLABS", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "OWN_SNS_TOP5"}
+        own_sns_slide_types = {
+            "OWN_CREATOR_COLLABS",
+            "OWN_INSTAGRAM_TOP5",
+            "OWN_YOUTUBE_TOP5",
+            "OWN_SNS_TOP5",
+            "OWN_SNS_BREAKOUT",
+        }
         for slide in deck:
             if slide.slide_type not in own_sns_slide_types or not slide.visual_assets_json:
                 continue

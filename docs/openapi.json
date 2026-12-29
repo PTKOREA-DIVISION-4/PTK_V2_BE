@@ -1105,7 +1105,7 @@
         "tags": [
           "Step 2. Data Collection & Bulk Review"
         ],
-        "summary": "자사·경쟁사 기간 내 인기 게시물 TOP 5 및 크리에이터 협업 목록 조회",
+        "summary": "자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장 게시물 목록 조회",
         "operationId": "get_sns_top5_api_v1_projects__project_id__sns_top5_get",
         "parameters": [
           {
@@ -6156,6 +6156,54 @@
               }
             ],
             "title": "Key Takeaway"
+          },
+          "shares": {
+            "type": "integer",
+            "title": "Shares",
+            "description": "공유 수 (TikTok·Facebook 공유, X 리트윗+인용 / 인스타그램·유튜브 미제공 0)",
+            "default": 0
+          },
+          "views_per_day": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Views Per Day",
+            "description": "게시 후 경과일 대비 하루 평균 조회 (조회 미제공 계정은 좋아요+댓글+공유)"
+          },
+          "breakout_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breakout Ratio",
+            "description": "같은 계정 기간 내 게시물 중앙값 대비 배수 (기간 내 게시물 5건 미만이면 null)"
+          },
+          "growth_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Growth Basis",
+            "description": "views_per_day·breakout_ratio 의 기준: views(조회수) | reactions(좋아요+댓글+공유)"
+          },
+          "rank_kind": {
+            "type": "string",
+            "title": "Rank Kind",
+            "description": "TOP = 누적 반응 TOP 5, BREAKOUT = 계정 평소 대비 급성장 게시물",
+            "default": "TOP"
           }
         },
         "type": "object",
@@ -6212,6 +6260,14 @@
             },
             "type": "array",
             "title": "Creator Collabs"
+          },
+          "breakout_posts": {
+            "items": {
+              "$ref": "#/components/schemas/SnsTopPostResponse"
+            },
+            "type": "array",
+            "title": "Breakout Posts",
+            "description": "계정 평소 대비 반응 2배 이상 급성장 게시물 (자사·경쟁사, 계정당 최대 3건, TOP 5 와 겹칠 수 있음)"
           }
         },
         "type": "object",

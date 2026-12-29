@@ -421,6 +421,8 @@ class ScrapeCreatorsClient(BaseApiClient):
                     "views": views,
                     "likes": _to_int(legacy.get("favorite_count")),
                     "comments": _to_int(legacy.get("reply_count")),
+                    # X 의 공유 = 리트윗 + 인용
+                    "shares": _to_int(legacy.get("retweet_count")) + _to_int(legacy.get("quote_count")),
                     "thumbnail_url": thumb,
                     "is_creator_collab": False,
                     "hashtags": _HASHTAG_RE.findall(text)[:8],
@@ -447,6 +449,7 @@ class ScrapeCreatorsClient(BaseApiClient):
                     # 공개 목록은 반응 합계만 준다 (좋아요·하트 등 전체)
                     "likes": _to_int(post.get("reactionCount")),
                     "comments": _to_int(post.get("commentCount")),
+                    "shares": _to_int(post.get("share_count") or post.get("shareCount")),
                     "thumbnail_url": str(video.get("thumbnailUrl") or _first_image(post)),
                     "is_creator_collab": bool(post.get("is_paid_partnership")),
                     "hashtags": _HASHTAG_RE.findall(text)[:8],
@@ -538,6 +541,12 @@ class ScrapeCreatorsClient(BaseApiClient):
             or stats.get("comment_count")
             or 0
         )
+        shares = (
+            node.get("share_count")
+            or node.get("shareCount")
+            or stats.get("share_count")
+            or 0
+        )
         raw_thumb = (
             node.get("thumbnail_url")
             or node.get("display_url")
@@ -583,6 +592,7 @@ class ScrapeCreatorsClient(BaseApiClient):
             "views": int(views or 0),
             "likes": int(likes or 0),
             "comments": int(comments or 0),
+            "shares": _to_int(shares),
             "thumbnail_url": str(thumb),
             "is_creator_collab": is_collab,
             "hashtags": hashtags[:8],

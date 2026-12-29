@@ -152,6 +152,17 @@ class SnsTopPostResponse(BaseModel):
     is_creator_collab: bool
     media_asset: MediaAssetResponse | None = None
     key_takeaway: str | None = None
+    shares: int = Field(default=0, description="공유 수 (TikTok·Facebook 공유, X 리트윗+인용 / 인스타그램·유튜브 미제공 0)")
+    views_per_day: float | None = Field(
+        default=None, description="게시 후 경과일 대비 하루 평균 조회 (조회 미제공 계정은 좋아요+댓글+공유)"
+    )
+    breakout_ratio: float | None = Field(
+        default=None, description="같은 계정 기간 내 게시물 중앙값 대비 배수 (기간 내 게시물 5건 미만이면 null)"
+    )
+    growth_basis: str | None = Field(
+        default=None, description="views_per_day·breakout_ratio 의 기준: views(조회수) | reactions(좋아요+댓글+공유)"
+    )
+    rank_kind: str = Field(default="TOP", description="TOP = 누적 반응 TOP 5, BREAKOUT = 계정 평소 대비 급성장 게시물")
 
 
 class SnsTopPostsOverviewResponse(BaseModel):
@@ -161,3 +172,7 @@ class SnsTopPostsOverviewResponse(BaseModel):
     own_top_posts: list[SnsTopPostResponse] = Field(default_factory=list)
     competitor_top_posts: list[SnsTopPostResponse] = Field(default_factory=list)
     creator_collabs: list[SnsTopPostResponse] = Field(default_factory=list)
+    breakout_posts: list[SnsTopPostResponse] = Field(
+        default_factory=list,
+        description="계정 평소 대비 반응 2배 이상 급성장 게시물 (자사·경쟁사, 계정당 최대 3건, TOP 5 와 겹칠 수 있음)",
+    )
