@@ -29,6 +29,21 @@ def _parse_relative_time_text(text: str) -> datetime | None:
     return (datetime.now(timezone.utc) - timedelta(days=days)).replace(tzinfo=None)
 
 
+def _first_candidate_url(value: Any) -> str:
+    """image_versions2 {"candidates": [{"url"}]} · TikTok cover {"url_list": [...]} 에서 첫 이미지 URL."""
+    if not isinstance(value, dict):
+        return ""
+    candidates = value.get("candidates")
+    if isinstance(candidates, list):
+        for c in candidates:
+            if isinstance(c, dict) and c.get("url"):
+                return str(c["url"])
+    url_list = value.get("url_list")
+    if isinstance(url_list, list) and url_list:
+        return str(url_list[0])
+    return ""
+
+
 class ScrapeCreatorsClient(BaseApiClient):
     """ScrapeCreators API client for official SNS metrics, period TOP 5 posts, and creator collabs."""
 
@@ -73,7 +88,7 @@ class ScrapeCreatorsClient(BaseApiClient):
             )
             posts = await self.request_json(
                 "GET",
-                "/v1/instagram/user/posts",
+                "/v2/instagram/user/posts",
                 headers=headers,
                 params={"handle": handle},
                 force_refresh=force_refresh,
@@ -105,9 +120,9 @@ class ScrapeCreatorsClient(BaseApiClient):
             )
             videos = await self.request_json(
                 "GET",
-                "/v1/tiktok/profile/videos",
+                "/v3/tiktok/profile/videos",
                 headers=headers,
-                params={"handle": handle},
+                params={"handle": handle, "sort_by": "latest"},
                 force_refresh=force_refresh,
             )
             return self._normalize_payload("TIKTOK", profile, videos)
@@ -136,7 +151,19 @@ class ScrapeCreatorsClient(BaseApiClient):
                 params={"query": keyword, "keyword": keyword},
                 force_refresh=force_refresh,
             )
-            items = raw.get("items") or raw.get("data") or raw.get("videos") or []
+            items = (
+                raw.get("search_item_list")
+                or raw.get("items")
+                or raw.get("data")
+                or raw.get("videos")
+                or []
+            )
+            # 예전 응답은 검색 결과를 aweme_info 로 한 번 더 감싸기도 한다
+            items = [
+                (item.get("aweme_info") if isinstance(item.get("aweme_info"), dict) else item)
+                for item in items
+                if isinstance(item, dict)
+            ]
             return [
                 self._normalize_post("TIKTOK", item)
                 for item in items
@@ -198,6 +225,8 @@ class ScrapeCreatorsClient(BaseApiClient):
             or profile_data.get("followers")
             or profile_data.get("subscriberCount")
             or (profile_data.get("edge_followed_by") or {}).get("count")
+            # TikTok /v1/tiktok/profile: {"user": {...}, "stats": {"followerCount": ...}}
+            or (profile.get("stats") or {}).get("followerCount")
             or 0
         )
         raw_items = (
@@ -205,6 +234,8 @@ class ScrapeCreatorsClient(BaseApiClient):
             + list(posts_raw.get("posts") or [])
             + list(posts_raw.get("videos") or [])
             + list(posts_raw.get("shorts") or [])
+            # TikTok /v3/tiktok/profile/videos
+            + list(posts_raw.get("aweme_list") or [])
             + (
                 list(posts_raw.get("data") or [])
                 if isinstance(posts_raw.get("data"), list)
@@ -225,6 +256,8 @@ class ScrapeCreatorsClient(BaseApiClient):
     @staticmethod
     def _normalize_post(platform: str, item: dict[str, Any]) -> dict[str, Any]:
         node = item.get("node") if isinstance(item.get("node"), dict) else item
+        # TikTok v3 · 검색 결과는 수치를 statistics 안에 중첩해서 준다
+        stats = node.get("statistics") if isinstance(node.get("statistics"), dict) else {}
 
         ts_raw = (
             node.get("published_at")
@@ -232,6 +265,7 @@ class ScrapeCreatorsClient(BaseApiClient):
             or node.get("taken_at_timestamp")
             or node.get("publishedTime")
             or node.get("createTime")
+            or node.get("create_time")
             or node.get("created_at")
         )
         published_at: datetime | None = None
@@ -282,6 +316,7 @@ class ScrapeCreatorsClient(BaseApiClient):
             or node.get("views")
             or node.get("viewCountInt")
             or node.get("playCount")
+            or stats.get("play_count")
             or 0
         )
         likes = (
@@ -290,6 +325,7 @@ class ScrapeCreatorsClient(BaseApiClient):
             or node.get("likes")
             or node.get("diggCount")
             or (node.get("edge_media_preview_like") or {}).get("count")
+            or stats.get("digg_count")
             or 0
         )
         comments = (
@@ -298,6 +334,7 @@ class ScrapeCreatorsClient(BaseApiClient):
             or node.get("comments")
             or (node.get("edge_media_to_parent_comment") or {}).get("count")
             or (node.get("edge_media_preview_comment") or {}).get("count")
+            or stats.get("comment_count")
             or 0
         )
         raw_thumb = (
@@ -307,10 +344,13 @@ class ScrapeCreatorsClient(BaseApiClient):
             or node.get("thumbnail")
             or node.get("thumbnails")
             or node.get("cover")
+            or node.get("display_uri")
+            or _first_candidate_url(node.get("image_versions2"))
+            or _first_candidate_url((node.get("video") or {}).get("cover") if isinstance(node.get("video"), dict) else None)
             or ""
         )
         if isinstance(raw_thumb, dict):
-            thumb = raw_thumb.get("url") or ""
+            thumb = raw_thumb.get("url") or _first_candidate_url(raw_thumb) or ""
         elif isinstance(raw_thumb, list) and raw_thumb:
             first_t = raw_thumb[-1]
             thumb = first_t.get("url", "") if isinstance(first_t, dict) else str(first_t)
