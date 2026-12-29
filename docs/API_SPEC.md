@@ -169,8 +169,8 @@
   - Response (`202 Accepted`): `JobStatusResponse` (`id: job_id`, `subtasks` 6개: `perplexity_research`, `naver_datalab`, `sns_official_top5`, `creator_collab`, `community_voc`, `media_archiving`).
 - `POST /api/v1/projects/{project_id}/collections/retry`
   - Body: `{ "subtask_keys": ["community_voc"], "force_refresh": true }`
-  - `community_voc` 는 국내 커뮤니티·블로그·카페(Apify)와 함께 해외 커뮤니티 Reddit 검색(ScrapeCreators)도 수집한다. Reddit 자료는 `provider: "SCRAPECREATORS"`, `channel: "reddit"`, `section_code: "4_CONSUMER"` 로 저장되며, 제목·본문에 자사·경쟁사 브랜드 이름이 나오는 글만 남긴다. `metadata_json` 에 `brand_name`, `subreddit`, `score`(추천수), `num_comments` 가 들어간다.
-  - `sns_official_top5` 의 X·Facebook 공식 계정 자료는 `channel: "x" | "facebook"` (계정 규모는 `"x_profile" | "facebook_profile"`) 로 저장된다. Facebook 은 공개 목록이 반응 합계만 주므로 `likes` 에 반응 합계가 들어간다.
+  - `community_voc` 는 국내 커뮤니티·블로그·카페(Apify)와 함께 해외 커뮤니티 Reddit 검색(ScrapeCreators)도 수집한다. Reddit 자료는 `provider: "SCRAPECREATORS"`, `channel: "reddit"`, `section_code: "4_CONSUMER"` 로 저장되며, 제목·본문에 자사·경쟁사 브랜드 이름이 나오는 글만 남긴다. `metadata_json` 에 `brand_name`, `subreddit`, `score`(추천수), `num_comments` 가 들어간다. 인용문이 외국어이면 수집 단계에서 한국어로 번역해 `metadata_json.ko_quote` 에 저장한다 (원문 `evidence_quote` 는 그대로). 소비자 장표는 번역이 있으면 `(번역) …` 으로 인용한다.
+  - `sns_official_top5` 의 X·Facebook 공식 계정 자료는 `channel: "x" | "facebook"` (계정 규모는 `"x_profile" | "facebook_profile"`) 로 저장된다. Facebook 은 공개 목록이 반응 합계만 주므로 `likes` 에 반응 합계가 들어간다. 자사 틱톡·X·페이스북 게시물이 있으면 장표 생성 시 플랫폼별 `slide_type: "OWN_SNS_TOP5"` 장표(유튜브 TOP 5 다음)가 추가되며, 카드 `metadata.platform` 으로 플랫폼을 구분한다.
 
 #### 2) 작업 진행률 폴링 / SSE 스트리밍 / 취소
 - `GET /api/v1/jobs/{job_id}` (2초 간격 폴링 권장)

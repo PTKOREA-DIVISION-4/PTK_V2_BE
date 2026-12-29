@@ -358,3 +358,40 @@ async def test_reddit_collection_replaces_only_reddit_and_survives_failures(
     async with test_session_factory() as session:
         urls = [r.source_url for r in (await session.execute(select(RawSourceItem))).scalars().all()]
     assert urls == ["https://www.reddit.com/r/new/comments/2/"]
+
+
+@pytest.mark.asyncio
+async def test_reddit_collection_saves_korean_translation(
+    test_session_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.integrations.anthropic_client import AnthropicClient
+    from app.services.translation_service import KO_QUOTE_KEY
+
+    proj = _project()
+    async with test_session_factory() as session:
+        session.add(proj)
+        await session.commit()
+    monkeypatch.setenv("SCRAPECREATORS_API_KEY", "dummy-key")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+
+    async def ok(self, *, query, timeframe="year", force_refresh=False):
+        text = f"{BRAND} serum is way too sticky for oily skin"
+        return [{"title": text, "content": text, "source_url": "https://www.reddit.com/r/s/comments/7/"}]
+
+    async def fake_complete_json(self, **kw):
+        return {"translations": [{"i": 0, "ko": "지성 피부엔 너무 끈적여요"}]}
+
+    monkeypatch.setattr(ScrapeCreatorsClient, "search_reddit_posts", ok)
+    monkeypatch.setattr(AnthropicClient, "is_configured", lambda self: True)
+    monkeypatch.setattr(AnthropicClient, "complete_json", fake_complete_json)
+    orch = CollectionOrchestrator(test_session_factory, job_manager=None)  # type: ignore[arg-type]
+    ctx = _FakeCtx()
+    await orch._collect_reddit_voc(ctx, proj, [BRAND, COMP], False)
+
+    async with test_session_factory() as session:
+        row = (await session.execute(select(RawSourceItem))).scalars().one()
+    assert row.metadata_json[KO_QUOTE_KEY] == "지성 피부엔 너무 끈적여요"
+    assert row.evidence_quote and "sticky" in row.evidence_quote
+    assert any("한국어 번역" in log for log in ctx.logs)

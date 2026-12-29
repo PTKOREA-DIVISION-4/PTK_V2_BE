@@ -544,6 +544,8 @@ class DeckSynthesizer:
 
         rendered_comp_sns_slides: list[dict[str, Any]] = []
         rendered_own_sns_slides: dict[str, list[dict[str, Any]]] = {}
+        # 자사 틱톡·X·페이스북 TOP 5 는 같은 유형(OWN_SNS_TOP5) 장표가 플랫폼별로 여러 장일 수 있어 순서대로 담는다
+        rendered_own_global_sns_slides: list[dict[str, Any]] = []
         known_brands = canonical_brand_list(project)
         sns_meta_by_url = {
             str(s.source_url or "").strip(): (s.metadata_json if isinstance(s.metadata_json, dict) else {})
@@ -551,7 +553,7 @@ class DeckSynthesizer:
             if str(s.source_url or "").strip()
         }
         for s in deck:
-            if s.slide_type not in {"COMPETITOR_SNS_TOP5", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "OWN_CREATOR_COLLABS"}:
+            if s.slide_type not in {"COMPETITOR_SNS_TOP5", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "OWN_SNS_TOP5", "OWN_CREATOR_COLLABS"}:
                 continue
             r_brands = extract_rendered_sns_brands(s, known_brands)
             cards = [
@@ -576,10 +578,14 @@ class DeckSynthesizer:
                 rendered_comp_sns_slides.append(
                     {"slide_id": s.id, "brands": r_brands, "cards": cards}
                 )
+            elif s.slide_type == "OWN_SNS_TOP5":
+                platform = next((c["platform"] for c in cards if c.get("platform")), "")
+                rendered_own_global_sns_slides.append({"slide_id": s.id, "platform": platform, "cards": cards})
             else:
                 rendered_own_sns_slides[s.slide_type] = cards
         ctx["rendered_comp_sns_slides"] = rendered_comp_sns_slides
         ctx["rendered_own_sns_slides"] = rendered_own_sns_slides
+        ctx["rendered_own_global_sns_slides"] = rendered_own_global_sns_slides
 
         merge_lock = asyncio.Lock()
         stage1_runners = [
@@ -1253,6 +1259,16 @@ class DeckSynthesizer:
         own_reports = [r for r in ctx["perplexity_reports"] if r["section"] == "1_OWN"]
         own_posts = [p for p in ctx["sns_posts"] if p["owner"] == "OWN"]
         rendered_own = ctx.get("rendered_own_sns_slides") or {}
+        rendered_global = ctx.get("rendered_own_global_sns_slides") or []
+        global_prompt = (
+            (
+                f"\n\n[실제 렌더링되는 자사 틱톡·X·페이스북 TOP 5 슬라이드 목록 (순서 고정)]\n{json.dumps(rendered_global, ensure_ascii=False)}\n"
+                "own_global_sns_slides는 위 목록과 동일한 길이·순서의 배열로 작성. 해외 게시물 캡션이 외국어여도 content_summary·why_trending·bullets는 한국어로 작성.\n"
+                "- own_global_sns_slides: [{platform, headcopy, cards:[{rank, content_summary, why_trending}], bullets(3개 — 해당 플랫폼 흥행 원인·포맷 패턴·적용 전략), footnote}]"
+            )
+            if rendered_global
+            else ""
+        )
         prompt = (
             f"분석 대상: {ctx['target']} | 기간: {ctx['period']}\n\n"
             f"[자사 리서치]\n{json.dumps(own_reports, ensure_ascii=False)}\n\n"
@@ -1273,6 +1289,7 @@ class DeckSynthesizer:
             "- own_youtube_top5: {headcopy, cards:[{rank, content_summary, why_trending}], bullets(3개 — 고조회·반응률 진단·포맷 패턴·적용 전략), footnote}\n"
             "- own_creator_collabs: {headcopy, cards:[{rank, content_summary, why_trending}], bullets(3개 — 고성과 협업 포맷·반응 원인·자사 적용 전략), footnote}\n"
             "- own_press_analysis: {headcopy(보도 핵심 주제·메시지 1줄), reading_guide(월별 보도 추이 차트 읽는 법 1줄), bullets(3개 — 주요 보도 주제·핵심 메시지·논조와 브랜드 의미), footnote}"
+            f"{global_prompt}"
         )
         return await self.claude.complete_json(
             system_prompt=(
@@ -1579,6 +1596,10 @@ class DeckSynthesizer:
             res.get("competitor_sns_slides") if isinstance(res.get("competitor_sns_slides"), list) else []
         )
         comp_sns_idx = 0
+        own_global_sns_res = (
+            res.get("own_global_sns_slides") if isinstance(res.get("own_global_sns_slides"), list) else []
+        )
+        own_global_sns_idx = 0
         brand_mkt_details_res = (
             res.get("brand_marketing_details") if isinstance(res.get("brand_marketing_details"), list) else []
         )
@@ -1608,6 +1629,29 @@ class DeckSynthesizer:
                         slide.headcopy = hc[:180]
                     if "bullets" in block:
                         slide.bullets_json = _sanitize_bullets(block.get("bullets"), list(slide.bullets_json or []))
+                    if "cards" in block:
+                        DeckSynthesizer._apply_sns_card_summaries(slide, block.get("cards"))
+                    fn = clean_slide_text(block.get("footnote"))
+                    if fn and not slide.footnote:
+                        slide.footnote = fn[:480]
+                continue
+
+            if slide.slide_type == "OWN_SNS_TOP5":
+                block = (
+                    own_global_sns_res[own_global_sns_idx]
+                    if own_global_sns_idx < len(own_global_sns_res) and isinstance(own_global_sns_res[own_global_sns_idx], dict)
+                    else None
+                )
+                own_global_sns_idx += 1
+                if isinstance(block, dict):
+                    hc = polish_korean_ppt_style(block.get("headcopy"))
+                    if hc:
+                        slide.headcopy = hc[:180]
+                    if "bullets" in block:
+                        prev_bullets = list(slide.bullets_json or [])
+                        slide.bullets_json = _sanitize_bullets(block.get("bullets"), prev_bullets)
+                        if slide.bullets_json is not prev_bullets:
+                            mark_ai_written(slide, ELEMENT_BULLETS, method=AI_SUMMARY_METHOD)
                     if "cards" in block:
                         DeckSynthesizer._apply_sns_card_summaries(slide, block.get("cards"))
                     fn = clean_slide_text(block.get("footnote"))
