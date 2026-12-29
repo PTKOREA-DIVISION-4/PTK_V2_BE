@@ -172,7 +172,9 @@
   - `community_voc` 는 국내 커뮤니티·블로그·카페(Apify)와 함께 해외 커뮤니티 Reddit 검색(ScrapeCreators)도 수집한다. Reddit 자료는 `provider: "SCRAPECREATORS"`, `channel: "reddit"`, `section_code: "4_CONSUMER"` 로 저장되며, 제목·본문에 자사·경쟁사 브랜드 이름이 나오는 글만 남긴다. `metadata_json` 에 `brand_name`, `subreddit`, `score`(추천수), `num_comments` 가 들어간다. 인용문이 외국어이면 수집 단계에서 한국어로 번역해 `metadata_json.ko_quote` 에 저장한다 (원문 `evidence_quote` 는 그대로). 소비자 장표는 번역이 있으면 `(번역) …` 으로 인용한다.
   - `sns_official_top5` 의 X·Facebook 공식 계정 자료는 `channel: "x" | "facebook"` (계정 규모는 `"x_profile" | "facebook_profile"`) 로 저장된다. Facebook 은 공개 목록이 반응 합계만 주므로 `likes` 에 반응 합계가 들어간다. 자사 틱톡·X·페이스북 게시물이 있으면 장표 생성 시 플랫폼별 `slide_type: "OWN_SNS_TOP5"` 장표(유튜브 TOP 5 다음)가 추가되며, 카드 `metadata.platform` 으로 플랫폼을 구분한다.
   - `sns_official_top5` 는 공유 수(TikTok·Facebook 공유, X 리트윗+인용 / 인스타그램·유튜브는 미제공 0)와 급성장 지표를 함께 저장한다 (추가 API 호출 없음). 계정마다 기간 내 게시물 중앙값 대비 반응 2배 이상인 게시물을 최대 3건 골라 `rank_kind: "BREAKOUT"` 으로 따로 저장한다 (기간 내 게시물 5건 미만 계정은 판정 안 함). 누적 TOP 5 에 없는 급성장 게시물은 원문 자료로도 남는다 (`metadata_json.is_breakout: true`). 원문 `metadata_json` 에 `shares`, `views_per_day`, `breakout_ratio`, `engagement_rate_pct`, `growth_basis`(`views`|`reactions`) 가 들어간다.
-  - 급성장 게시물이 있으면 장표 생성 시 `slide_type: "OWN_SNS_BREAKOUT"`(자사, 1-7 협업 장표 앞) · `"COMPETITOR_SNS_BREAKOUT"`(경쟁사, 3-4 SNS TOP 5 다음) 장표가 추가된다. 카드는 `SNS_TOP5_CARD` 이며 `metadata` 에 `rank_kind: "BREAKOUT"`, `breakout_ratio`, `views_per_day`, `shares`, `growth_basis`, `outside_cumulative_top`(누적 TOP 5 밖 여부) 이 들어간다.
+  - 인스타그램(최대 4쪽)·틱톡(최대 5쪽)·유튜브(최대 2쪽)는 게시물 목록을 여러 쪽 받아 계정당 약 50건까지 수집한다 (쪽당 1크레딧). 쪽 대부분이 조사 기간 시작일보다 오래되면 거기서 멈춘다. 페이스북(4쪽)·X(1회)는 그대로다.
+  - 수집할 때마다 기간 내 게시물 수치(조회·좋아요·댓글·공유)를 `sns_post_snapshots` 에 쌓는다 (재수집해도 지우지 않음). 수치 시각 `captured_at` 은 캐시 응답이면 캐시 저장 시각이며, 같은 시각 기록은 다시 남기지 않는다. 다음 수집 때 6시간 이상 앞선 가장 최근 스냅샷과 비교해 `recent_delta`(증가량), `recent_growth_pct`(증가율), `recent_interval_hours`(간격), `recent_growth_ratio`(하루 평균 증가량의 계정 중앙값 대비 배수)를 계산한다. 급성장(BREAKOUT) 판정은 누적 배수(`breakout_ratio`)와 최근 증가 배수 중 큰 값이 2배 이상인 게시물이다.
+  - 급성장 게시물이 있으면 장표 생성 시 `slide_type: "OWN_SNS_BREAKOUT"`(자사, 1-7 협업 장표 앞) · `"COMPETITOR_SNS_BREAKOUT"`(경쟁사, 3-4 SNS TOP 5 다음) 장표가 추가된다. 카드는 `SNS_TOP5_CARD` 이며 `metadata` 에 `rank_kind: "BREAKOUT"`, `breakout_ratio`, `views_per_day`, `shares`, `growth_basis`, `outside_cumulative_top`(누적 TOP 5 밖 여부), `recent_delta`·`recent_growth_pct`·`recent_interval_hours`·`recent_growth_ratio`, `breakout_reason`(`CUMULATIVE`|`RECENT` — 어느 배수가 컸는지) 이 들어간다.
 
 #### 2) 작업 진행률 폴링 / SSE 스트리밍 / 취소
 - `GET /api/v1/jobs/{job_id}` (2초 간격 폴링 권장)
@@ -220,7 +222,7 @@
 #### 6) 정량 데이터랩 & SNS TOP 5 전용 뷰 조회
 - `GET /api/v1/projects/{project_id}/datalab`: 검색어 트렌드·쇼핑 인사이트 시계열, **검색 점유율(`share_of_search_pct`)**, 증감률, 피크 시점, **`methodology_note`**.
 - `GET /api/v1/projects/{project_id}/sns-top5`: 기간 필터링된 `own_top_posts`, `competitor_top_posts`, `creator_collabs`, `breakout_posts`(급성장 게시물, 자사·경쟁사 — TOP 5 와 같은 게시물이 겹칠 수 있음) 및 로컬 아카이빙된 `media_asset` 정보.
-  - 게시물마다 `shares`(공유 수), `views_per_day`(게시 후 하루 평균 조회 — 조회 미제공 계정은 좋아요+댓글+공유), `breakout_ratio`(계정 기간 내 중앙값 대비 배수, 표본 부족 시 `null`), `growth_basis`(앞 두 지표의 기준 `views`|`reactions`), `rank_kind`(`TOP`|`BREAKOUT`) 가 추가됐다. 기존 필드는 그대로다.
+  - 게시물마다 `shares`(공유 수), `views_per_day`(게시 후 하루 평균 조회 — 조회 미제공 계정은 좋아요+댓글+공유), `breakout_ratio`(계정 기간 내 중앙값 대비 배수, 표본 부족 시 `null`), `growth_basis`(앞 두 지표의 기준 `views`|`reactions`), `recent_delta`·`recent_growth_pct`·`recent_interval_hours`·`recent_growth_ratio`(직전 수집 대비 — 직전 수집이 없으면 `null`), `rank_kind`(`TOP`|`BREAKOUT`) 가 추가됐다. 기존 필드는 그대로다.
 
 ---
 

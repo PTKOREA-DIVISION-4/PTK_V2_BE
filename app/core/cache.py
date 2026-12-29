@@ -57,6 +57,16 @@ class ResponseCache:
             return None
         return payload.get("data")
 
+    def stored_at(self, provider: str, endpoint: str, params: dict[str, Any]) -> float | None:
+        """저장된 응답의 저장 시각(유닉스 초). 없으면 None — 캐시 응답이 '언제의 수치'인지 알 때 쓴다."""
+        path = self._path_for_key(self.build_key(provider, endpoint, params))
+        if not path.exists():
+            return None
+        try:
+            return float(json.loads(path.read_text(encoding="utf-8")).get("stored_at") or 0.0) or None
+        except (OSError, json.JSONDecodeError, ValueError):
+            return None
+
     def delete(self, provider: str, endpoint: str, params: dict[str, Any]) -> None:
         """잘못된 응답(인증 오류 등)이 캐시에 남아 다음 호출까지 막지 않게 지운다."""
         try:

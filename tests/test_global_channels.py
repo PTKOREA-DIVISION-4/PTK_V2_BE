@@ -292,7 +292,7 @@ async def test_sns_collection_keeps_reddit_rows_and_ranks_x_posts(
         session.add(_reddit_item(proj.id, "https://www.reddit.com/r/a/comments/1/"))
         await session.commit()
 
-    async def fake_fetch(self, *, platform, handle, account_url, force_refresh=False):
+    async def fake_fetch(self, *, platform, handle, account_url, force_refresh=False, since=None):
         assert platform == "X"
         return ScrapeCreatorsClient._normalize_x_payload(handle, X_PROFILE, X_TWEETS)
 

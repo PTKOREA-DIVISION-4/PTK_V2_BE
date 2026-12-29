@@ -38,6 +38,12 @@ HASHTAG_RE = re.compile(r"#([0-9A-Za-z가-힣_]{2,24})")
 BREAKOUT_MIN_SAMPLE = 5
 # 계정 중앙값 대비 이 배수 이상이면 급성장 게시물로 본다
 BREAKOUT_MIN_RATIO = 2.0
+# 직전 스냅샷과 이만큼은 떨어져 있어야 '최근 증가' 로 본다 (같은 날 재수집·캐시 재사용 제외)
+RECENT_MIN_INTERVAL_HOURS = 6.0
+# 최근 증가 배수는 직전 대비 이만큼(%) 이상 늘어난 게시물에만 붙인다 — 몇십 회 늘어난 것이 '수백 배' 로 보이지 않게
+RECENT_MIN_GROWTH_PCT = 10.0
+# 계정 '평소' 하루 증가량의 하한 = 계정 게시물 중앙값의 1%/일 (거의 안 움직이는 오래된 글 때문에 기준이 0 에 붙지 않게)
+RECENT_BASELINE_FLOOR_PCT_PER_DAY = 1.0
 
 
 def _post_field(post: Any, key: str, default: Any = None) -> Any:
@@ -95,12 +101,15 @@ class SnsRankingService:
         posts: list[dict[str, Any]],
         *,
         now: datetime | None = None,
+        previous: dict[str, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """같은 계정의 기간 내 게시물 묶음에 급성장 지표를 붙인다 (추가 API 호출 없음).
 
         - views_per_day: 게시 후 경과일(최소 1일) 대비 하루 평균 조회(조회 미제공 계정은 반응 수)
         - breakout_ratio: 계정 기간 내 게시물 중앙값 대비 배수 (표본이 BREAKOUT_MIN_SAMPLE 미만이면 None)
         - engagement_rate_pct: (좋아요+댓글+공유) ÷ 조회수 × 100 (조회수 없으면 None)
+        - recent_*: previous(게시물 주소 → 직전 스냅샷 수치·captured_at)가 있으면 직전 대비 증가량·증가율·간격,
+          recent_growth_ratio 는 하루 평균 증가량의 계정 중앙값 대비 배수 (표본 BREAKOUT_MIN_SAMPLE 미만이면 None)
         """
         ref = now or utcnow_naive()
         # 절반 이상이 조회수를 주면 조회수로 비교한다 (인스타그램 사진·X 일부는 조회수가 비어 온다)
@@ -109,8 +118,32 @@ class SnsRankingService:
         metrics = [cls.growth_metric(p, use_views=use_views) for p in posts]
         positive = [m for m in metrics if m > 0]
         baseline = median(positive) if len(positive) >= BREAKOUT_MIN_SAMPLE else None
-        out: list[dict[str, Any]] = []
+        recent: list[dict[str, Any] | None] = []
         for post, metric in zip(posts, metrics):
+            prev = (previous or {}).get(str(post.get("post_url") or ""))
+            prev_at = prev.get("captured_at") if prev else None
+            hours = (ref - prev_at).total_seconds() / 3600.0 if isinstance(prev_at, datetime) else 0.0
+            if not prev or hours < RECENT_MIN_INTERVAL_HOURS:
+                recent.append(None)
+                continue
+            prev_metric = cls.growth_metric(prev, use_views=use_views)
+            delta = metric - prev_metric
+            recent.append(
+                {
+                    "recent_delta": delta,
+                    "recent_growth_pct": round(delta / prev_metric * 100.0, 1) if prev_metric > 0 else None,
+                    "recent_interval_hours": round(hours, 1),
+                    "_delta_per_day": delta / (hours / 24.0),
+                }
+            )
+        positive_daily = [r["_delta_per_day"] for r in recent if r and r["_delta_per_day"] > 0]
+        recent_baseline = median(positive_daily) if len(positive_daily) >= BREAKOUT_MIN_SAMPLE else None
+        if recent_baseline is not None:
+            typical = median(positive) if positive else 0
+            recent_baseline = max(recent_baseline, typical * RECENT_BASELINE_FLOOR_PCT_PER_DAY / 100.0)
+
+        out: list[dict[str, Any]] = []
+        for post, metric, rec in zip(posts, metrics, recent):
             pub = cls._parse_published(post.get("published_at"))
             age_days = max(1.0, (ref - pub).total_seconds() / 86400.0) if pub else None
             views = int(post.get("views") or 0)
@@ -123,9 +156,28 @@ class SnsRankingService:
                     "views_per_day": round(metric / age_days, 1) if age_days else None,
                     "breakout_ratio": round(metric / baseline, 2) if baseline else None,
                     "engagement_rate_pct": round(reactions / views * 100.0, 2) if views > 0 else None,
+                    "recent_delta": rec["recent_delta"] if rec else None,
+                    "recent_growth_pct": rec["recent_growth_pct"] if rec else None,
+                    "recent_interval_hours": rec["recent_interval_hours"] if rec else None,
+                    "recent_growth_ratio": (
+                        round(rec["_delta_per_day"] / recent_baseline, 2)
+                        if rec
+                        and recent_baseline
+                        and rec["_delta_per_day"] > 0
+                        and (rec["recent_growth_pct"] or 0) >= RECENT_MIN_GROWTH_PCT
+                        else None
+                    ),
                 }
             )
         return out
+
+    @staticmethod
+    def breakout_score(post: Any) -> float:
+        """급성장 판정 점수 — 누적 배수와 최근 증가 배수 중 큰 값."""
+        return max(
+            float(_post_field(post, "breakout_ratio", 0) or 0),
+            float(_post_field(post, "recent_growth_ratio", 0) or 0),
+        )
 
     @classmethod
     def rank_breakout_posts(
@@ -136,17 +188,21 @@ class SnsRankingService:
         period_end: date,
         limit: int = 3,
         now: datetime | None = None,
+        previous: dict[str, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
-        """계정 평소(기간 내 중앙값) 대비 BREAKOUT_MIN_RATIO 배 이상 반응을 얻은 게시물을 배수 순으로 고른다."""
+        """계정 평소 대비 BREAKOUT_MIN_RATIO 배 이상인 게시물을 배수 순으로 고른다.
+
+        누적 수치(기간 내 중앙값 대비) 또는 최근 증가(직전 수집 대비 하루 평균 증가량의 중앙값 대비) 중 큰 배수로 판정.
+        """
         in_range: list[dict[str, Any]] = []
         for post in posts:
             pub = cls._parse_published(post.get("published_at"))
             if not cls.is_within_period(pub, period_start, period_end):
                 continue
             in_range.append({**post, "published_at": pub})
-        annotated = cls.annotate_growth_metrics(in_range, now=now)
-        picked = [p for p in annotated if (p.get("breakout_ratio") or 0) >= BREAKOUT_MIN_RATIO]
-        picked.sort(key=lambda p: (p["breakout_ratio"], p.get("views_per_day") or 0), reverse=True)
+        annotated = cls.annotate_growth_metrics(in_range, now=now, previous=previous)
+        picked = [p for p in annotated if cls.breakout_score(p) >= BREAKOUT_MIN_RATIO]
+        picked.sort(key=lambda p: (cls.breakout_score(p), p.get("views_per_day") or 0), reverse=True)
         out: list[dict[str, Any]] = []
         for idx, item in enumerate(picked[:limit], start=1):
             platform = str(item.get("platform") or "INSTAGRAM").upper()
@@ -180,6 +236,8 @@ class SnsRankingService:
         period_end: date,
         limit: int = 5,
         brand_keywords: list[str] | None = None,
+        now: datetime | None = None,
+        previous: dict[str, dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         in_range: list[dict[str, Any]] = []
         for post in posts:
@@ -217,7 +275,7 @@ class SnsRankingService:
             in_range.append(enriched)
 
         # 정렬 기준(누적 반응 지수)은 그대로 두고, 급성장 지표만 함께 붙인다
-        in_range = cls.annotate_growth_metrics(in_range)
+        in_range = cls.annotate_growth_metrics(in_range, now=now, previous=previous)
         in_range.sort(key=lambda p: p["engagement_score"], reverse=True)
         top_n = in_range[:limit]
         for idx, item in enumerate(top_n, start=1):

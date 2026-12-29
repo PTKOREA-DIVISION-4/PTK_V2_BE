@@ -124,6 +124,12 @@ class SnsTopPost(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     breakout_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
     # 위 두 지표의 기준: views(조회수) | reactions(좋아요+댓글+공유) — 계정 단위로 정해진다
     growth_basis: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # 직전 스냅샷 대비 최근 증가 (같은 기준 수치) — 직전 수집이 없으면 모두 None
+    recent_delta: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recent_growth_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    recent_interval_hours: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # 하루 평균 최근 증가량의 계정 중앙값 대비 배수
+    recent_growth_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
     # TOP = 누적 반응 TOP 5, BREAKOUT = 계정 평소 대비 급성장 게시물 (같은 게시물이 둘 다일 수 있음)
     rank_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="TOP", server_default="TOP")
     is_creator_collab: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -133,3 +139,26 @@ class SnsTopPost(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     key_takeaway: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     project: Mapped["Project"] = relationship(back_populates="sns_top_posts")
+
+
+class SnsPostSnapshot(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """수집할 때마다 남기는 게시물 수치 기록 — 다음 수집에서 최근 증가량·증가율을 계산한다.
+
+    재수집해도 지우지 않는다 (프로젝트 삭제 시 FK CASCADE 로 함께 삭제).
+    """
+
+    __tablename__ = "sns_post_snapshots"
+
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    owner_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    brand_label: Mapped[str] = mapped_column(String(120), nullable=False)
+    post_url: Mapped[str] = mapped_column(Text, nullable=False)
+    views: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    likes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    comments: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    shares: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # 수치의 시각 — 캐시 응답이면 캐시 저장 시각 (같은 시각 기록은 다시 남기지 않는다)
+    captured_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
