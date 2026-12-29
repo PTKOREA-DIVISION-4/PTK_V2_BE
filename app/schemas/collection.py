@@ -162,6 +162,14 @@ class SnsTopPostResponse(BaseModel):
     growth_basis: str | None = Field(
         default=None, description="views_per_day·breakout_ratio 의 기준: views(조회수) | reactions(좋아요+댓글+공유)"
     )
+    recent_delta: int | None = Field(
+        default=None, description="직전 수집 대비 증가량 (growth_basis 기준 수치, 직전 수집이 6시간 이상 앞설 때만)"
+    )
+    recent_growth_pct: float | None = Field(default=None, description="직전 수집 대비 증가율(%)")
+    recent_interval_hours: float | None = Field(default=None, description="직전 수집과의 간격(시간)")
+    recent_growth_ratio: float | None = Field(
+        default=None, description="하루 평균 최근 증가량의 계정 중앙값 대비 배수 (표본 5건 미만이면 null)"
+    )
     rank_kind: str = Field(default="TOP", description="TOP = 누적 반응 TOP 5, BREAKOUT = 계정 평소 대비 급성장 게시물")
 
 

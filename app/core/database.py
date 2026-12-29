@@ -98,6 +98,10 @@ def _ensure_sns_top_post_columns(sync_conn: Any) -> None:
         ("views_per_day", "FLOAT NULL"),
         ("breakout_ratio", "FLOAT NULL"),
         ("growth_basis", "VARCHAR(16) NULL"),
+        ("recent_delta", "INTEGER NULL"),
+        ("recent_growth_pct", "FLOAT NULL"),
+        ("recent_interval_hours", "FLOAT NULL"),
+        ("recent_growth_ratio", "FLOAT NULL"),
         ("rank_kind", "VARCHAR(16) NOT NULL DEFAULT 'TOP'"),
     ]
     for col_name, col_ddl in additions:

@@ -263,6 +263,10 @@ async def get_sns_top5(
             views_per_day=p.views_per_day,
             breakout_ratio=p.breakout_ratio,
             growth_basis=p.growth_basis,
+            recent_delta=p.recent_delta,
+            recent_growth_pct=p.recent_growth_pct,
+            recent_interval_hours=p.recent_interval_hours,
+            recent_growth_ratio=p.recent_growth_ratio,
             rank_kind=p.rank_kind or "TOP",
         )
         if p.rank_kind == "BREAKOUT":

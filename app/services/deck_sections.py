@@ -874,6 +874,9 @@ BREAKOUT_FOOTNOTE = (
     "기준: 설정 기간 내 계정별 게시물 중앙값 대비 반응 2배 이상 게시물을 배수 순 정렬 "
     "(조회수 미제공 채널은 좋아요·댓글·공유 합). 일평균 = 수집 시점까지 게시 후 경과일 기준 (ScrapeCreators)"
 )
+BREAKOUT_RECENT_FOOTNOTE = (
+    " · 최근 증가 = 직전 수집 대비 증가량, 최근 증가 배수 = 하루 평균 증가량의 계정 중앙값 대비"
+)
 
 
 def _breakout_basis(p: SnsTopPost) -> str:
@@ -885,14 +888,36 @@ def _breakout_basis_word(p: SnsTopPost) -> str:
     return "조회" if _breakout_basis(p) == "views" else "반응"
 
 
+def _recent_is_lead(p: SnsTopPost) -> bool:
+    """최근 증가 배수가 누적 배수보다 커서 급성장 근거가 '최근 증가' 인지."""
+    return float(p.recent_growth_ratio or 0) > float(p.breakout_ratio or 0)
+
+
+def _recent_delta_text(p: SnsTopPost) -> str:
+    """직전 수집 대비 증가 — '직전 수집 대비 +1.2만 (+35%)'. 의미 있는 증가(최근 증가 배수가 붙은 경우)만, 아니면 빈 문자열."""
+    if not p.recent_growth_ratio or p.recent_delta is None or p.recent_delta <= 0:
+        return ""
+    pct = f" (+{p.recent_growth_pct:.0f}%)" if p.recent_growth_pct else ""
+    return f"직전 수집 대비 +{_fmt_kr_num(p.recent_delta)}{pct}"
+
+
+def _breakout_lead_text(p: SnsTopPost) -> str:
+    if _recent_is_lead(p):
+        return f"최근 증가 {p.recent_growth_ratio:.1f}배"
+    return f"평소 대비 {float(p.breakout_ratio or 0):.1f}배"
+
+
 def format_breakout_caption(p: SnsTopPost) -> str:
-    """급성장 카드 지표 한 줄 — 평소 대비 배수와 하루 평균."""
+    """급성장 카드 지표 한 줄 — 급성장 배수, 직전 수집 대비 증가(있으면), 하루 평균, 공유."""
     parts: list[str] = []
-    if p.breakout_ratio:
-        parts.append(f"평소 대비 {p.breakout_ratio:.1f}배")
-    if p.views_per_day:
+    if SnsRankingService.breakout_score(p) > 0:
+        parts.append(_breakout_lead_text(p))
+    recent = _recent_delta_text(p)
+    if recent:
+        parts.append(recent)
+    elif p.views_per_day:
         parts.append(f"일평균 {_breakout_basis_word(p)} {_fmt_kr_num(p.views_per_day)}")
-    if p.shares:
+    if p.shares and not recent:
         parts.append(f"공유 {_fmt_kr_num(p.shares)}")
     return "\u2003".join(parts) or format_post_metrics_caption(p)
 
@@ -911,8 +936,8 @@ def build_breakout_slide(
 ) -> SlideDraft | None:
     """계정 평소 대비 반응이 급증한 게시물 장표 — 누적 TOP 5 에 없던 게시물을 따로 표시한다."""
     posts = sorted(
-        (p for p in breakout_posts if p.breakout_ratio),
-        key=lambda p: (float(p.breakout_ratio or 0), float(p.views_per_day or 0)),
+        (p for p in breakout_posts if SnsRankingService.breakout_score(p) > 0),
+        key=lambda p: (SnsRankingService.breakout_score(p), float(p.views_per_day or 0)),
         reverse=True,
     )[:5]
     if not posts:
@@ -931,21 +956,29 @@ def build_breakout_slide(
                 "shares": p.shares,
                 "growth_basis": _breakout_basis(p),
                 "outside_cumulative_top": outside_top,
+                "recent_delta": p.recent_delta,
+                "recent_growth_pct": p.recent_growth_pct,
+                "recent_interval_hours": p.recent_interval_hours,
+                "recent_growth_ratio": p.recent_growth_ratio,
+                "breakout_reason": "RECENT" if _recent_is_lead(p) else "CUMULATIVE",
             }
         )
     outside_cnt = sum(1 for p in posts if p.post_url not in top_urls)
     lead = posts[0]
     headcopy = (
         f"{scope_label} 최대 급성장: {lead.brand_label} {SNS_PLATFORM_KO.get(lead.platform.upper(), lead.platform)} "
-        f"게시물 평소 대비 {lead.breakout_ratio:.1f}배 ({_breakout_basis_word(lead)} 기준)"
+        f"게시물 {_breakout_lead_text(lead)} ({_breakout_basis_word(lead)} 기준)"
     )
     if outside_cnt:
         headcopy += f" — 누적 TOP 5 밖 급성장 {outside_cnt}건"
     bullets: list[dict[str, Any]] = []
     for idx, p in enumerate(posts[:3], start=1):
         plat_ko = SNS_PLATFORM_KO.get(p.platform.upper(), p.platform)
-        tags = [f"평소 대비 {p.breakout_ratio:.1f}배"]
-        if p.views_per_day:
+        tags = [_breakout_lead_text(p)]
+        recent = _recent_delta_text(p)
+        if recent:
+            tags.append(recent)
+        elif p.views_per_day:
             tags.append(f"일평균 {_breakout_basis_word(p)} {_fmt_kr_num(p.views_per_day)}")
         if p.post_url not in top_urls:
             tags.append("누적 TOP 5 밖")
@@ -958,6 +991,7 @@ def build_breakout_slide(
                 "fact_id": None,
             }
         )
+    has_recent = any(_recent_delta_text(p) for p in posts)
     return SlideDraft(
         project_id=project.id,
         section_code=section_code,
@@ -968,7 +1002,7 @@ def build_breakout_slide(
         kpi_cards_json=[],
         bullets_json=bullets,
         visual_assets_json=cards,
-        footnote=BREAKOUT_FOOTNOTE,
+        footnote=BREAKOUT_FOOTNOTE + (BREAKOUT_RECENT_FOOTNOTE if has_recent else ""),
     )
 
 

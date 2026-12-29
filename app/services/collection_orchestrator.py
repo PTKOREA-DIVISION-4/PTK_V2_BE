@@ -5,7 +5,7 @@ import contextlib
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -25,7 +25,7 @@ from app.integrations.perplexity_client import PerplexityClient
 from app.integrations.scrapecreators_client import ScrapeCreatorsClient
 from app.integrations.web_image_extractor import WebDocumentImageExtractor
 from app.models.base import utcnow_naive
-from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsTopPost
+from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsPostSnapshot, SnsTopPost
 from app.models.project import Project
 from app.models.research_plan import ResearchPlan
 from app.schemas.collection import CollectionRetryRequest, CollectionRunRequest
@@ -36,7 +36,7 @@ from app.services.localization import refine_channel
 from app.services.press_relevance_service import extract_url_date, normalize_press_date, split_snippet_date
 from app.services.project_labels import market_label
 from app.services.research_query_planner import build_perplexity_queries
-from app.services.sns_ranking_service import SnsRankingService
+from app.services.sns_ranking_service import RECENT_MIN_INTERVAL_HOURS, SnsRankingService
 
 logger = logging.getLogger(__name__)
 
@@ -300,6 +300,16 @@ async def replace_source_items(session: AsyncSession, *conditions: Any, new_item
     session.add_all(new_items)
 
 
+def _recent_fields(post: dict[str, Any]) -> dict[str, Any]:
+    """SnsTopPost 에 넣는 직전 수집 대비 최근 증가 지표."""
+    return {
+        "recent_delta": post.get("recent_delta"),
+        "recent_growth_pct": post.get("recent_growth_pct"),
+        "recent_interval_hours": post.get("recent_interval_hours"),
+        "recent_growth_ratio": post.get("recent_growth_ratio"),
+    }
+
+
 def _growth_meta(post: dict[str, Any]) -> dict[str, Any]:
     """게시물 원문 메타에 남기는 공유 수·급성장 지표 (근거 검토 화면에서 그대로 보인다)."""
     return {
@@ -308,7 +318,67 @@ def _growth_meta(post: dict[str, Any]) -> dict[str, Any]:
         "breakout_ratio": post.get("breakout_ratio"),
         "engagement_rate_pct": post.get("engagement_rate_pct"),
         "growth_basis": post.get("growth_basis"),
+        **_recent_fields(post),
     }
+
+
+def _previous_snapshots(
+    history: dict[str, list[SnsPostSnapshot]], fetched_at: datetime
+) -> dict[str, dict[str, Any]]:
+    """게시물 주소 → 이번 수치보다 RECENT_MIN_INTERVAL_HOURS 이상 앞선 가장 최근 스냅샷."""
+    cutoff = fetched_at - timedelta(hours=RECENT_MIN_INTERVAL_HOURS)
+    out: dict[str, dict[str, Any]] = {}
+    for url, snaps in history.items():
+        prev = next((sn for sn in snaps if sn.captured_at <= cutoff), None)  # snaps 는 최신순
+        if prev is not None:
+            out[url] = {
+                "views": prev.views,
+                "likes": prev.likes,
+                "comments": prev.comments,
+                "shares": prev.shares,
+                "captured_at": prev.captured_at,
+            }
+    return out
+
+
+def _snapshot_rows(
+    *,
+    project: Project,
+    owner_type: str,
+    brand_label: str,
+    platform: str,
+    posts: list[dict[str, Any]],
+    fetched_at: datetime,
+    history: dict[str, list[SnsPostSnapshot]],
+) -> list[SnsPostSnapshot]:
+    """기간 내 게시물 수치를 스냅샷으로 남긴다. 같은 시각 기록(캐시 재사용)이 이미 있으면 건너뛴다."""
+    rows: list[SnsPostSnapshot] = []
+    seen: set[str] = set()
+    for post in posts:
+        url = sanitize_source_url(post.get("post_url"))
+        if not url or url in seen:
+            continue
+        pub = SnsRankingService._parse_published(post.get("published_at"))
+        if not SnsRankingService.is_within_period(pub, project.period_start, project.period_end):
+            continue
+        seen.add(url)
+        if any(abs((sn.captured_at - fetched_at).total_seconds()) < 1 for sn in history.get(url, [])):
+            continue
+        rows.append(
+            SnsPostSnapshot(
+                project_id=project.id,
+                platform=platform,
+                owner_type=owner_type,
+                brand_label=brand_label,
+                post_url=url,
+                views=int(post.get("views") or 0),
+                likes=int(post.get("likes") or 0),
+                comments=int(post.get("comments") or 0),
+                shares=int(post.get("shares") or 0),
+                captured_at=fetched_at,
+            )
+        )
+    return rows
 
 
 def _breakout_records(
@@ -383,6 +453,7 @@ def _breakout_records(
                 views_per_day=post.get("views_per_day"),
                 breakout_ratio=post.get("breakout_ratio"),
                 growth_basis=post.get("growth_basis"),
+                **_recent_fields(post),
                 rank_kind="BREAKOUT",
                 is_creator_collab=post["is_creator_collab"],
                 key_takeaway=f"{summary_info['content_summary']} | {summary_info['why_trending']}"[:480],
@@ -887,6 +958,21 @@ class CollectionOrchestrator:
                 log_message=f"실패: {exc}",
             )
 
+    async def _load_snapshot_history(self, project_id: str) -> dict[str, list[SnsPostSnapshot]]:
+        """프로젝트의 게시물 스냅샷을 주소별 최신순으로."""
+        async with self.session_factory() as session:
+            snaps = (
+                await session.execute(
+                    select(SnsPostSnapshot)
+                    .where(SnsPostSnapshot.project_id == project_id)
+                    .order_by(SnsPostSnapshot.captured_at.desc())
+                )
+            ).scalars().all()
+        history: dict[str, list[SnsPostSnapshot]] = {}
+        for sn in snaps:
+            history.setdefault(sn.post_url, []).append(sn)
+        return history
+
     async def _run_sns_official_top5(
         self, ctx: JobContext, project: Project, force_refresh: bool
     ) -> None:
@@ -906,7 +992,9 @@ class CollectionOrchestrator:
 
             top_entities: list[SnsTopPost] = []
             raw_sources: list[RawSourceItem] = []
+            snapshot_rows: list[SnsPostSnapshot] = []
             account_errors: list[str] = []
+            snapshot_history = await self._load_snapshot_history(project.id)
 
             total_accounts = len(project.sns_accounts)
             for acc_idx, acc in enumerate(project.sns_accounts, start=1):
@@ -918,6 +1006,7 @@ class CollectionOrchestrator:
                             handle=acc.handle,
                             account_url=acc.account_url,
                             force_refresh=force_refresh,
+                            since=project.period_start,
                         )
                 except Exception as acc_exc:
                     logger.warning("SNS account fetch failed (%s/%s): %s", acc.platform, acc.handle, acc_exc)
@@ -935,19 +1024,36 @@ class CollectionOrchestrator:
                     else SectionCode.COMPETITOR.value
                 )
                 all_posts = res.get("posts") or []
+                fetched_at = res.get("fetched_at") or utcnow_naive()
+                previous = _previous_snapshots(snapshot_history, fetched_at)
                 top5 = SnsRankingService.rank_top_posts(
                     posts=all_posts,
                     period_start=project.period_start,
                     period_end=project.period_end,
                     limit=5,
                     brand_keywords=[acc.brand_label, project.product_name],
+                    now=fetched_at,
+                    previous=previous,
                 )
-                # 누적 TOP 5 와 별개로, 계정 평소 대비 반응이 급증한 게시물 (추가 호출 없이 같은 목록에서 계산)
+                # 누적 TOP 5 와 별개로, 계정 평소 대비 반응이 급증한 게시물 (누적 배수 또는 직전 수집 대비 최근 증가 배수)
                 breakout = SnsRankingService.rank_breakout_posts(
                     posts=all_posts,
                     period_start=project.period_start,
                     period_end=project.period_end,
                     limit=3,
+                    now=fetched_at,
+                    previous=previous,
+                )
+                snapshot_rows.extend(
+                    _snapshot_rows(
+                        project=project,
+                        owner_type=acc.owner_type,
+                        brand_label=acc.brand_label,
+                        platform=acc.platform,
+                        posts=all_posts,
+                        fetched_at=fetched_at,
+                        history=snapshot_history,
+                    )
                 )
                 collab_cnt = sum(1 for p in top5 if p.get("is_creator_collab"))
                 await ctx.update_subtask(
@@ -1055,6 +1161,7 @@ class CollectionOrchestrator:
                             views_per_day=post.get("views_per_day"),
                             breakout_ratio=post.get("breakout_ratio"),
                             growth_basis=post.get("growth_basis"),
+                            **_recent_fields(post),
                             is_creator_collab=post["is_creator_collab"],
                             key_takeaway=f"{summary_info['content_summary']} | {summary_info['why_trending']}"[:480],
                         )
@@ -1092,6 +1199,7 @@ class CollectionOrchestrator:
                         )
                     )
                     session.add_all(top_entities)
+                    session.add_all(snapshot_rows)  # 스냅샷은 지우지 않고 쌓는다
                     await session.commit()
 
             msg = f"SNS 기간 내 인기 게시물 {len(top_entities)}건 추출 완료"
@@ -1149,6 +1257,8 @@ class CollectionOrchestrator:
             client = ScrapeCreatorsClient()
             extra_posts: list[SnsTopPost] = []
             extra_raw: list[RawSourceItem] = []
+            extra_snapshots: list[SnsPostSnapshot] = []
+            snapshot_history = await self._load_snapshot_history(project.id)
             for acc in discovered:
                 try:
                     res = await client.fetch_profile_and_posts(
@@ -1156,17 +1266,22 @@ class CollectionOrchestrator:
                         handle=acc["handle"],
                         account_url=acc["account_url"],
                         force_refresh=force_refresh,
+                        since=project.period_start,
                     )
                 except Exception as exc:
                     logger.debug("Auto-discovered competitor SNS fetch failed (%s): %s", acc["handle"], exc)
                     continue
                 all_posts = res.get("posts") or []
+                fetched_at = res.get("fetched_at") or utcnow_naive()
+                previous = _previous_snapshots(snapshot_history, fetched_at)
                 top5 = SnsRankingService.rank_top_posts(
                     posts=all_posts,
                     period_start=project.period_start,
                     period_end=project.period_end,
                     limit=5,
                     brand_keywords=[acc["brand_label"], project.product_name],
+                    now=fetched_at,
+                    previous=previous,
                 )
                 if not top5:
                     continue
@@ -1175,6 +1290,19 @@ class CollectionOrchestrator:
                     period_start=project.period_start,
                     period_end=project.period_end,
                     limit=3,
+                    now=fetched_at,
+                    previous=previous,
+                )
+                extra_snapshots.extend(
+                    _snapshot_rows(
+                        project=project,
+                        owner_type="COMPETITOR",
+                        brand_label=acc["brand_label"],
+                        platform=acc["platform"],
+                        posts=all_posts,
+                        fetched_at=fetched_at,
+                        history=snapshot_history,
+                    )
                 )
                 collab_cnt = sum(1 for p in top5 if p.get("is_creator_collab"))
                 summary_text = (
@@ -1276,6 +1404,7 @@ class CollectionOrchestrator:
                             views_per_day=post.get("views_per_day"),
                             breakout_ratio=post.get("breakout_ratio"),
                             growth_basis=post.get("growth_basis"),
+                            **_recent_fields(post),
                             is_creator_collab=post["is_creator_collab"],
                             key_takeaway=f"{summary_info['content_summary']} | {summary_info['why_trending']}"[:480],
                         )
@@ -1300,6 +1429,7 @@ class CollectionOrchestrator:
                     async with self.session_factory() as session:
                         session.add_all(extra_raw)
                         session.add_all(extra_posts)
+                        session.add_all(extra_snapshots)
                         await session.commit()
                 await ctx.update_subtask(
                     key,

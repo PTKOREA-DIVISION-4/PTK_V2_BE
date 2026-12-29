@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from app.core.config import get_settings
@@ -30,6 +30,11 @@ def _parse_relative_time_text(text: str) -> datetime | None:
 
 # Facebook 게시물 목록은 한 번에 3개씩만 와서 몇 쪽 넘겨 본다 (쪽당 1크레딧)
 FACEBOOK_POST_PAGES = 4
+# 인스타그램(쪽당 12)·틱톡(쪽당 10)·유튜브(쪽당 30) — 계정당 약 50건까지 (쪽당 1크레딧).
+# 조사 기간 시작일보다 오래된 쪽에 닿으면 그 전에 멈춘다.
+INSTAGRAM_POST_PAGES = 4
+TIKTOK_POST_PAGES = 5
+YOUTUBE_VIDEO_PAGES = 2
 
 _HASHTAG_RE = re.compile(r"#([0-9A-Za-z가-힣_]{2,24})")
 
@@ -112,6 +117,56 @@ class ScrapeCreatorsClient(BaseApiClient):
             )
         return {"x-api-key": self.api_key}
 
+    def _data_time(self, path: str, params: dict[str, Any]) -> datetime:
+        """응답 수치의 시각 — 캐시를 재사용했으면 캐시 저장 시각, 아니면 지금 (UTC, tz 없음)."""
+        stored = self.cache.stored_at(
+            self.provider_name, path, {"method": "GET", "params": params, "json": {}}
+        )
+        if stored:
+            return datetime.fromtimestamp(stored, tz=timezone.utc).replace(tzinfo=None)
+        return datetime.now(timezone.utc).replace(tzinfo=None)
+
+    async def _fetch_post_pages(
+        self,
+        *,
+        platform: str,
+        path: str,
+        base_params: dict[str, Any],
+        list_key: str,
+        cursor_param: str,
+        next_cursor: Any,
+        max_pages: int,
+        since: date | None,
+        headers: dict[str, str],
+        force_refresh: bool,
+    ) -> tuple[dict[str, Any], datetime]:
+        """게시물 목록을 여러 쪽 받아 한 응답처럼 합친다. 쪽 대부분이 since 이전이면 멈춘다."""
+        merged: dict[str, Any] = {}
+        items: list[dict[str, Any]] = []
+        times: list[datetime] = []
+        params = dict(base_params)
+        for _ in range(max(1, max_pages)):
+            page = await self.request_json(
+                "GET", path, headers=headers, params=params, force_refresh=force_refresh
+            )
+            times.append(self._data_time(path, params))
+            if not merged:
+                merged = dict(page)
+            page_items = [i for i in (page.get(list_key) or []) if isinstance(i, dict)]
+            items.extend(page_items)
+            cursor = next_cursor(page)
+            if not cursor or not page_items:
+                break
+            if since is not None:
+                dates = [self._normalize_post(platform, i).get("published_at") for i in page_items]
+                older = sum(1 for d in dates if d is not None and d.date() < since)
+                # 고정 게시물처럼 오래된 글이 한두 개 섞여도 멈추지 않도록 '대부분'일 때만 멈춘다
+                if older * 2 > len(page_items):
+                    break
+            params = {**base_params, cursor_param: cursor}
+        merged[list_key] = items
+        return merged, min(times)
+
     async def fetch_profile_and_posts(
         self,
         *,
@@ -119,7 +174,9 @@ class ScrapeCreatorsClient(BaseApiClient):
         handle: str,
         account_url: str,
         force_refresh: bool = False,
+        since: date | None = None,
     ) -> dict[str, Any]:
+        """공식 계정 규모 + 최근 게시물. 결과의 fetched_at 은 게시물 수치의 시각이다."""
         headers = self._headers()
         plat = platform.upper()
         if plat == "INSTAGRAM":
@@ -130,14 +187,19 @@ class ScrapeCreatorsClient(BaseApiClient):
                 params={"handle": handle},
                 force_refresh=force_refresh,
             )
-            posts = await self.request_json(
-                "GET",
-                "/v2/instagram/user/posts",
+            posts, fetched_at = await self._fetch_post_pages(
+                platform="INSTAGRAM",
+                path="/v2/instagram/user/posts",
+                base_params={"handle": handle},
+                list_key="items",
+                cursor_param="next_max_id",
+                next_cursor=lambda pg: pg.get("next_max_id") if pg.get("more_available") else None,
+                max_pages=INSTAGRAM_POST_PAGES,
+                since=since,
                 headers=headers,
-                params={"handle": handle},
                 force_refresh=force_refresh,
             )
-            return self._normalize_payload("INSTAGRAM", profile, posts)
+            return {**self._normalize_payload("INSTAGRAM", profile, posts), "fetched_at": fetched_at}
         if plat == "YOUTUBE":
             channel = await self.request_json(
                 "GET",
@@ -146,14 +208,19 @@ class ScrapeCreatorsClient(BaseApiClient):
                 params={"handle": handle, "url": account_url},
                 force_refresh=force_refresh,
             )
-            videos = await self.request_json(
-                "GET",
-                "/v1/youtube/channel-videos",
+            videos, fetched_at = await self._fetch_post_pages(
+                platform="YOUTUBE",
+                path="/v1/youtube/channel-videos",
+                base_params={"handle": handle, "url": account_url},
+                list_key="videos",
+                cursor_param="continuationToken",
+                next_cursor=lambda pg: pg.get("continuationToken") or None,
+                max_pages=YOUTUBE_VIDEO_PAGES,
+                since=since,
                 headers=headers,
-                params={"handle": handle, "url": account_url},
                 force_refresh=force_refresh,
             )
-            return self._normalize_payload("YOUTUBE", channel, videos)
+            return {**self._normalize_payload("YOUTUBE", channel, videos), "fetched_at": fetched_at}
         if plat == "TIKTOK":
             profile = await self.request_json(
                 "GET",
@@ -162,14 +229,19 @@ class ScrapeCreatorsClient(BaseApiClient):
                 params={"handle": handle},
                 force_refresh=force_refresh,
             )
-            videos = await self.request_json(
-                "GET",
-                "/v3/tiktok/profile/videos",
+            videos, fetched_at = await self._fetch_post_pages(
+                platform="TIKTOK",
+                path="/v3/tiktok/profile/videos",
+                base_params={"handle": handle, "sort_by": "latest"},
+                list_key="aweme_list",
+                cursor_param="max_cursor",
+                next_cursor=lambda pg: pg.get("max_cursor") if pg.get("has_more") else None,
+                max_pages=TIKTOK_POST_PAGES,
+                since=since,
                 headers=headers,
-                params={"handle": handle, "sort_by": "latest"},
                 force_refresh=force_refresh,
             )
-            return self._normalize_payload("TIKTOK", profile, videos)
+            return {**self._normalize_payload("TIKTOK", profile, videos), "fetched_at": fetched_at}
         if plat == "X":
             profile = await self.request_json(
                 "GET",
@@ -185,7 +257,10 @@ class ScrapeCreatorsClient(BaseApiClient):
                 params={"handle": handle},
                 force_refresh=force_refresh,
             )
-            return self._normalize_x_payload(handle, profile, tweets)
+            return {
+                **self._normalize_x_payload(handle, profile, tweets),
+                "fetched_at": self._data_time("/v1/twitter/user-tweets", {"handle": handle}),
+            }
         if plat == "FACEBOOK":
             profile = await self.request_json(
                 "GET",
@@ -195,6 +270,7 @@ class ScrapeCreatorsClient(BaseApiClient):
                 force_refresh=force_refresh,
             )
             fb_posts: list[dict[str, Any]] = []
+            fb_times: list[datetime] = []
             cursor: str | None = None
             for _ in range(FACEBOOK_POST_PAGES):
                 params: dict[str, Any] = {"url": account_url}
@@ -207,11 +283,15 @@ class ScrapeCreatorsClient(BaseApiClient):
                     params=params,
                     force_refresh=force_refresh,
                 )
+                fb_times.append(self._data_time("/v1/facebook/profile/posts", params))
                 fb_posts.extend(p for p in (page.get("posts") or []) if isinstance(p, dict))
                 cursor = page.get("cursor") or None
                 if not cursor:
                     break
-            return self._normalize_facebook_payload(profile, fb_posts)
+            return {
+                **self._normalize_facebook_payload(profile, fb_posts),
+                "fetched_at": min(fb_times) if fb_times else datetime.now(timezone.utc).replace(tzinfo=None),
+            }
 
         raise ExternalApiError(
             provider=self.provider_name,

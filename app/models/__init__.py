@@ -1,6 +1,6 @@
 from app.models.api_usage import ApiUsageEvent
 from app.models.base import Base
-from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsTopPost
+from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsPostSnapshot, SnsTopPost
 from app.models.factbook import FactItem, PlannerComment, SlideDraft
 from app.models.job import AsyncJob, ExportRecord, JobSubtask
 from app.models.project import CompetitorTarget, KeywordGroup, Project, SnsAccount
@@ -19,6 +19,7 @@ __all__ = [
     "MediaAsset",
     "DataLabSeries",
     "SnsTopPost",
+    "SnsPostSnapshot",
     "FactItem",
     "SlideDraft",
     "PlannerComment",
