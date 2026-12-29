@@ -5992,7 +5992,7 @@
                 "type": "null"
               }
             ],
-            "description": "미입력 시 URL에서 자동 감지(INSTAGRAM/YOUTUBE/TIKTOK)"
+            "description": "미입력 시 URL에서 자동 감지(INSTAGRAM/YOUTUBE/TIKTOK/X/FACEBOOK)"
           },
           "account_url": {
             "type": "string",
@@ -6077,6 +6077,8 @@
           "INSTAGRAM",
           "YOUTUBE",
           "TIKTOK",
+          "X",
+          "FACEBOOK",
           "OTHER"
         ],
         "title": "SnsPlatform"

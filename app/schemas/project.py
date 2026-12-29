@@ -24,6 +24,11 @@ def detect_sns_platform(url: str) -> SnsPlatform:
         return SnsPlatform.YOUTUBE
     if "tiktok.com" in host:
         return SnsPlatform.TIKTOK
+    bare = host.removeprefix("www.").removeprefix("mobile.").removeprefix("m.")
+    if bare in {"x.com", "twitter.com"}:
+        return SnsPlatform.X
+    if bare in {"facebook.com", "fb.com"} or bare.endswith(".facebook.com"):
+        return SnsPlatform.FACEBOOK
     return SnsPlatform.OTHER
 
 
@@ -50,7 +55,7 @@ class SnsAccountInput(BaseModel):
     brand_label: str = Field(..., min_length=1, max_length=120, examples=["알파브랜드"])
     platform: SnsPlatform | None = Field(
         default=None,
-        description="미입력 시 URL에서 자동 감지(INSTAGRAM/YOUTUBE/TIKTOK)",
+        description="미입력 시 URL에서 자동 감지(INSTAGRAM/YOUTUBE/TIKTOK/X/FACEBOOK)",
     )
     account_url: str = Field(
         ...,

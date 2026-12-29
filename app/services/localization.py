@@ -26,6 +26,9 @@ LOCALIZATION_MAP: dict[str, str] = {
     "instagram": "인스타그램",
     "youtube": "유튜브",
     "tiktok": "틱톡",
+    "x": "X",
+    "facebook": "페이스북",
+    "reddit": "레딧",
     "gap_fill": "추가 검색",
     "theqoo": "더쿠",
     "dcinside": "디시인사이드",
@@ -36,10 +39,15 @@ LOCALIZATION_MAP: dict[str, str] = {
     "kosis_stats": "통계청 KOSIS",
     "instagram_profile": "인스타그램 공식",
     "youtube_profile": "유튜브 공식",
+    "tiktok_profile": "틱톡 공식",
+    "x_profile": "X 공식",
+    "facebook_profile": "페이스북 공식",
     # Platforms
     "INSTAGRAM": "인스타그램",
     "YOUTUBE": "유튜브",
     "TIKTOK": "틱톡",
+    "X": "X",
+    "FACEBOOK": "페이스북",
     # Metrics / Modes
     "SHOPPING_INSIGHT": "쇼핑 클릭",
     "SEARCH_TREND": "검색 트렌드",
@@ -153,7 +161,8 @@ def channel_label(channel: str | None) -> str:
     return ch
 
 
-_LOCALIZE_KEYS_SORTED = sorted(LOCALIZATION_MAP.keys(), key=len, reverse=True)
+# 한 글자 키(예: 채널 "x")는 본문의 "3 x 5" 같은 글자까지 바꾸므로 텍스트 치환에서는 뺀다 (channel_label 로만 쓴다)
+_LOCALIZE_KEYS_SORTED = sorted((k for k in LOCALIZATION_MAP if len(k) > 1), key=len, reverse=True)
 _LOCALIZE_RE = re.compile(
     r"(?<![A-Za-z0-9_./-])(" + "|".join(re.escape(k) for k in _LOCALIZE_KEYS_SORTED) + r")(?![A-Za-z0-9_./-])"
 )

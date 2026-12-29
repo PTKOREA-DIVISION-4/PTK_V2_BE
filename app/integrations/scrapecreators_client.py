@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta, timezone
-import re
 from typing import Any
 
 from app.core.config import get_settings
@@ -27,6 +26,40 @@ def _parse_relative_time_text(text: str) -> datetime | None:
         "year": val * 365,
     }.get(unit, 0)
     return (datetime.now(timezone.utc) - timedelta(days=days)).replace(tzinfo=None)
+
+
+# Facebook 게시물 목록은 한 번에 3개씩만 와서 몇 쪽 넘겨 본다 (쪽당 1크레딧)
+FACEBOOK_POST_PAGES = 4
+
+_HASHTAG_RE = re.compile(r"#([0-9A-Za-z가-힣_]{2,24})")
+
+
+def _to_int(value: Any) -> int:
+    """'4710824' 같은 문자열 수치도 정수로. 못 읽으면 0."""
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        digits = value.replace(",", "").strip()
+        return int(digits) if digits.isdigit() else 0
+    return 0
+
+
+def _from_unix(value: Any) -> datetime | None:
+    if isinstance(value, (int, float)) and value > 0:
+        return datetime.fromtimestamp(value, tz=timezone.utc).replace(tzinfo=None)
+    return None
+
+
+def _parse_x_time(value: Any) -> datetime | None:
+    """X created_at: 'Thu Sep 12 00:08:39 +0000 2024'."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.strptime(value, "%a %b %d %H:%M:%S %z %Y").astimezone(timezone.utc).replace(tzinfo=None)
+    except ValueError:
+        return None
 
 
 def _first_candidate_url(value: Any) -> str:
@@ -126,6 +159,48 @@ class ScrapeCreatorsClient(BaseApiClient):
                 force_refresh=force_refresh,
             )
             return self._normalize_payload("TIKTOK", profile, videos)
+        if plat == "X":
+            profile = await self.request_json(
+                "GET",
+                "/v1/twitter/profile",
+                headers=headers,
+                params={"handle": handle},
+                force_refresh=force_refresh,
+            )
+            tweets = await self.request_json(
+                "GET",
+                "/v1/twitter/user-tweets",
+                headers=headers,
+                params={"handle": handle},
+                force_refresh=force_refresh,
+            )
+            return self._normalize_x_payload(handle, profile, tweets)
+        if plat == "FACEBOOK":
+            profile = await self.request_json(
+                "GET",
+                "/v1/facebook/profile",
+                headers=headers,
+                params={"url": account_url},
+                force_refresh=force_refresh,
+            )
+            fb_posts: list[dict[str, Any]] = []
+            cursor: str | None = None
+            for _ in range(FACEBOOK_POST_PAGES):
+                params: dict[str, Any] = {"url": account_url}
+                if cursor:
+                    params["cursor"] = cursor
+                page = await self.request_json(
+                    "GET",
+                    "/v1/facebook/profile/posts",
+                    headers=headers,
+                    params=params,
+                    force_refresh=force_refresh,
+                )
+                fb_posts.extend(p for p in (page.get("posts") or []) if isinstance(p, dict))
+                cursor = page.get("cursor") or None
+                if not cursor:
+                    break
+            return self._normalize_facebook_payload(profile, fb_posts)
 
         raise ExternalApiError(
             provider=self.provider_name,
@@ -184,6 +259,49 @@ class ScrapeCreatorsClient(BaseApiClient):
             for item in items
             if isinstance(item, dict)
         ]
+
+    async def search_reddit_posts(
+        self,
+        *,
+        query: str,
+        timeframe: str = "year",
+        force_refresh: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Reddit 전체 검색 (게시글). 해외 커뮤니티 소비자 반응용."""
+        raw = await self.request_json(
+            "GET",
+            "/v1/reddit/search",
+            headers=self._headers(),
+            params={"query": query, "sort": "relevance", "timeframe": timeframe},
+            force_refresh=force_refresh,
+        )
+        out: list[dict[str, Any]] = []
+        for post in raw.get("posts") or []:
+            if not isinstance(post, dict):
+                continue
+            title = str(post.get("title") or "").strip()
+            body = str(post.get("selftext") or "").strip()
+            permalink = str(post.get("permalink") or "").strip()
+            url = (
+                f"https://www.reddit.com{permalink}"
+                if permalink.startswith("/")
+                else str(post.get("url") or "").strip()
+            )
+            if not title or not url:
+                continue
+            out.append(
+                {
+                    "title": title,
+                    "content": f"{title}\n{body}".strip() if body else title,
+                    "source_url": url,
+                    "author": str(post.get("author") or "")[:160],
+                    "subreddit": str(post.get("subreddit") or ""),
+                    "score": _to_int(post.get("score") or post.get("ups")),
+                    "num_comments": _to_int(post.get("num_comments")),
+                    "published_at": _from_unix(post.get("created_utc") or post.get("created")),
+                }
+            )
+        return out
 
     async def fetch_youtube_transcript(
         self,
@@ -252,6 +370,74 @@ class ScrapeCreatorsClient(BaseApiClient):
             "followers": int(followers or 0),
             "posts": normalized_posts,
         }
+
+    @staticmethod
+    def _normalize_x_payload(
+        handle: str, profile: dict[str, Any], tweets_raw: dict[str, Any]
+    ) -> dict[str, Any]:
+        legacy_profile = profile.get("legacy") if isinstance(profile.get("legacy"), dict) else {}
+        followers = _to_int(legacy_profile.get("followers_count") or profile.get("followers_count"))
+        posts: list[dict[str, Any]] = []
+        for tw in tweets_raw.get("tweets") or []:
+            if not isinstance(tw, dict):
+                continue
+            legacy = tw.get("legacy") if isinstance(tw.get("legacy"), dict) else tw
+            text = str(legacy.get("full_text") or legacy.get("text") or "")
+            tweet_id = str(tw.get("rest_id") or legacy.get("id_str") or "")
+            post_url = str(tw.get("url") or "") or (
+                f"https://x.com/{handle}/status/{tweet_id}" if tweet_id else ""
+            )
+            views_raw = tw.get("views")
+            views = _to_int(views_raw.get("count") if isinstance(views_raw, dict) else views_raw)
+            media = (
+                (legacy.get("extended_entities") or {}).get("media")
+                or (legacy.get("entities") or {}).get("media")
+                or []
+            )
+            thumb = ""
+            if isinstance(media, list) and media and isinstance(media[0], dict):
+                thumb = str(media[0].get("media_url_https") or "")
+            posts.append(
+                {
+                    "platform": "X",
+                    "post_url": post_url,
+                    "caption": text,
+                    "published_at": _parse_x_time(legacy.get("created_at")),
+                    "views": views,
+                    "likes": _to_int(legacy.get("favorite_count")),
+                    "comments": _to_int(legacy.get("reply_count")),
+                    "thumbnail_url": thumb,
+                    "is_creator_collab": False,
+                    "hashtags": _HASHTAG_RE.findall(text)[:8],
+                }
+            )
+        return {"platform": "X", "followers": followers, "posts": posts}
+
+    @staticmethod
+    def _normalize_facebook_payload(
+        profile: dict[str, Any], posts_raw: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        followers = _to_int(profile.get("followerCount") or profile.get("likeCount"))
+        posts: list[dict[str, Any]] = []
+        for post in posts_raw:
+            text = str(post.get("text") or "")
+            video = post.get("videoDetails") if isinstance(post.get("videoDetails"), dict) else {}
+            posts.append(
+                {
+                    "platform": "FACEBOOK",
+                    "post_url": str(post.get("permalink") or post.get("url") or ""),
+                    "caption": text,
+                    "published_at": _from_unix(post.get("publishTime")),
+                    "views": _to_int(post.get("videoViewCount")),
+                    # 공개 목록은 반응 합계만 준다 (좋아요·하트 등 전체)
+                    "likes": _to_int(post.get("reactionCount")),
+                    "comments": _to_int(post.get("commentCount")),
+                    "thumbnail_url": str(video.get("thumbnailUrl") or ""),
+                    "is_creator_collab": bool(post.get("is_paid_partnership")),
+                    "hashtags": _HASHTAG_RE.findall(text)[:8],
+                }
+            )
+        return {"platform": "FACEBOOK", "followers": followers, "posts": posts}
 
     @staticmethod
     def _normalize_post(platform: str, item: dict[str, Any]) -> dict[str, Any]:
