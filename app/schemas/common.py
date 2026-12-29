@@ -71,6 +71,8 @@ class SnsPlatform(str, Enum):
     INSTAGRAM = "INSTAGRAM"
     YOUTUBE = "YOUTUBE"
     TIKTOK = "TIKTOK"
+    X = "X"
+    FACEBOOK = "FACEBOOK"
     OTHER = "OTHER"
 
 

@@ -126,6 +126,7 @@
 }
 ```
 - **Response (`201 Created`)**: 생성된 `ProjectResponse` (`id`, 자동 분기된 `analysis_track`, 자동 추출된 SNS `platform`/`handle`, 초기 `current_stage: "PLAN"`).
+- `sns_accounts[].platform` 은 `account_url` 도메인으로 자동 감지한다: `INSTAGRAM` · `YOUTUBE` · `TIKTOK` · `X` (x.com, twitter.com) · `FACEBOOK` (facebook.com, fb.com). 그 밖의 주소는 `OTHER` 이며 수집하지 않는다.
 
 #### 3) 기타 프로젝트 관리 API
 - `GET /api/v1/projects`: 전체 프로젝트 목록
@@ -168,6 +169,8 @@
   - Response (`202 Accepted`): `JobStatusResponse` (`id: job_id`, `subtasks` 6개: `perplexity_research`, `naver_datalab`, `sns_official_top5`, `creator_collab`, `community_voc`, `media_archiving`).
 - `POST /api/v1/projects/{project_id}/collections/retry`
   - Body: `{ "subtask_keys": ["community_voc"], "force_refresh": true }`
+  - `community_voc` 는 국내 커뮤니티·블로그·카페(Apify)와 함께 해외 커뮤니티 Reddit 검색(ScrapeCreators)도 수집한다. Reddit 자료는 `provider: "SCRAPECREATORS"`, `channel: "reddit"`, `section_code: "4_CONSUMER"` 로 저장되며, 제목·본문에 자사·경쟁사 브랜드 이름이 나오는 글만 남긴다. `metadata_json` 에 `brand_name`, `subreddit`, `score`(추천수), `num_comments` 가 들어간다.
+  - `sns_official_top5` 의 X·Facebook 공식 계정 자료는 `channel: "x" | "facebook"` (계정 규모는 `"x_profile" | "facebook_profile"`) 로 저장된다. Facebook 은 공개 목록이 반응 합계만 주므로 `likes` 에 반응 합계가 들어간다.
 
 #### 2) 작업 진행률 폴링 / SSE 스트리밍 / 취소
 - `GET /api/v1/jobs/{job_id}` (2초 간격 폴링 권장)

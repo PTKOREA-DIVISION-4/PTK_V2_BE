@@ -129,7 +129,7 @@ class SnsAccount(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         String(36), ForeignKey("competitor_targets.id", ondelete="SET NULL"), nullable=True
     )
     brand_label: Mapped[str] = mapped_column(String(120), nullable=False)
-    platform: Mapped[str] = mapped_column(String(32), nullable=False)  # INSTAGRAM | YOUTUBE | TIKTOK | OTHER
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)  # INSTAGRAM | YOUTUBE | TIKTOK | X | FACEBOOK | OTHER
     account_url: Mapped[str] = mapped_column(Text, nullable=False)
     handle: Mapped[str] = mapped_column(String(120), nullable=False)
 

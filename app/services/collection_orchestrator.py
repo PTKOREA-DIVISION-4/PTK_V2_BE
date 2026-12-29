@@ -66,7 +66,7 @@ ALL_COLLECTION_SUBTASKS: list[tuple[str, str]] = [
     ("naver_datalab", "네이버 데이터랩 검색어 트렌드·쇼핑 인사이트 정량 수집"),
     ("sns_official_top5", "자사·경쟁사 공식 SNS 채널 지표 및 기간 내 TOP 5 추출"),
     ("creator_collab", "크리에이터 협업 콘텐츠 및 시딩 레퍼런스 수집"),
-    ("community_voc", "국내 커뮤니티·블로그·카페·리뷰 실소비자 VOC 수집"),
+    ("community_voc", "국내 커뮤니티·블로그·카페·리뷰 및 해외 커뮤니티(Reddit) 실소비자 VOC 수집"),
     ("news_press", "자사·경쟁사 언론 보도 기사 및 월별·주제별 PR 동향 수집"),
     ("kosis_stats", "통계청 KOSIS 산업 통계 수집"),
     ("media_archiving", "참조 이미지·영상 주요 장면 스크린샷 로컬 아카이빙"),
@@ -118,6 +118,8 @@ def extract_best_evidence_quote(content: str, keywords: list[str] | None = None)
 MAX_COMPETITORS = 4  # 경쟁사 수집 대상 (이전 3)
 NEWS_MIN_PER_BRAND = 3  # 이보다 적으면 언론사 제한을 풀고 보강 검색
 VOC_MIN_PER_BRAND = 3  # 이보다 적으면 검색어를 바꿔 보강 검색
+REDDIT_CHANNEL = "reddit"
+REDDIT_MAX_ITEMS = 40  # 해외 커뮤니티(Reddit) 소비자 반응 최대 저장 건수
 DOC_IMAGE_ARCHIVE_LIMIT = 24  # 근거 문서 대표 이미지 아카이빙 최대 건수
 
 _IG_PROFILE_RE = re.compile(
@@ -199,6 +201,64 @@ def thin_brands(rows: list[dict[str, Any]], brands: list[str], *, minimum: int) 
         if b in counts:
             counts[b] += 1
     return [b for b in brands if counts[b] < minimum]
+
+
+def reddit_rows_to_sources(
+    project_id: str,
+    rows_by_query: list[tuple[str, list[dict[str, Any]]]],
+    brand_names: list[str],
+    *,
+    limit: int = REDDIT_MAX_ITEMS,
+) -> list[RawSourceItem]:
+    """Reddit 검색 결과 → 소비자 반응 원문. 브랜드 이름이 실제로 나오는 글만 남긴다.
+
+    해외 검색은 브랜드와 무관한 글이 많이 섞여서, 제목·본문에 자사·경쟁사 이름이 없는 글은 버린다.
+    """
+    brands = [b.strip() for b in brand_names if b and b.strip()]
+    seen: set[str] = set()
+    items: list[RawSourceItem] = []
+    for _query, rows in rows_by_query:
+        for r in rows:
+            url = sanitize_source_url(r.get("source_url"))
+            if not url or url in seen:
+                continue
+            content = str(r.get("content") or r.get("title") or "")
+            hay = content.lower()
+            brand = next((b for b in brands if b.lower() in hay), None)
+            if not brand:
+                continue
+            seen.add(url)
+            quote = extract_best_evidence_quote(content, [brand])
+            spans, verified = compute_highlight_spans(content, quote)
+            subreddit = str(r.get("subreddit") or "")
+            items.append(
+                RawSourceItem(
+                    project_id=project_id,
+                    section_code=SectionCode.CONSUMER.value,
+                    provider="SCRAPECREATORS",
+                    channel=REDDIT_CHANNEL,
+                    title=str(r.get("title") or "Reddit 게시글")[:480],
+                    content=content,
+                    source_url=url,
+                    author=str(r.get("author") or "")[:160] or None,
+                    published_at=r.get("published_at") or utcnow_naive(),
+                    evidence_quote=quote,
+                    highlight_spans=spans,
+                    sentiment="NEUTRAL",
+                    review_status="PENDING",
+                    metadata_json={
+                        "is_quote_verified": verified,
+                        "brand_name": brand,
+                        "subreddit": subreddit,
+                        "score": int(r.get("score") or 0),
+                        "num_comments": int(r.get("num_comments") or 0),
+                        "is_global_community": True,
+                    },
+                )
+            )
+            if len(items) >= limit:
+                return items
+    return items
 
 
 def merge_unique_rows(
@@ -900,6 +960,7 @@ class CollectionOrchestrator:
                         session,
                         RawSourceItem.project_id == project.id,
                         RawSourceItem.provider == "SCRAPECREATORS",
+                        RawSourceItem.channel != REDDIT_CHANNEL,  # Reddit 반응은 소비자 반응 단계가 관리
                         new_items=raw_sources,
                     )
                     await session.execute(
@@ -1277,12 +1338,15 @@ class CollectionOrchestrator:
                     )
                     await session.commit()
 
+            reddit_items = await self._collect_reddit_voc(ctx, project, brand_names, force_refresh)
             await ctx.update_subtask(
                 key,
                 status="COMPLETED",
                 progress_pct=100,
-                collected_count=len(entities),
-                log_message=f"커뮤니티·블로그·카페 VOC {len(entities)}건 저장 완료",
+                collected_count=len(entities) + len(reddit_items),
+                log_message=(
+                    f"커뮤니티·블로그·카페 VOC {len(entities)}건, 해외 커뮤니티(Reddit) {len(reddit_items)}건 저장 완료"
+                ),
             )
         except Exception as exc:
             await ctx.update_subtask(
@@ -1292,6 +1356,50 @@ class CollectionOrchestrator:
                 error_message=str(exc),
                 log_message=f"실패: {exc}",
             )
+
+    async def _collect_reddit_voc(
+        self,
+        ctx: JobContext,
+        project: Project,
+        brand_names: list[str],
+        force_refresh: bool,
+    ) -> list[RawSourceItem]:
+        """해외 커뮤니티(Reddit) 소비자 반응. 실패해도 국내 VOC 수집 결과는 그대로 둔다."""
+        key = "community_voc"
+        queries = [f"{project.brand_name} {project.product_name}", project.brand_name]
+        queries += [b for b in brand_names[1:] if b]
+        queries = list(dict.fromkeys(q.strip() for q in queries if q and q.strip()))
+        client = ScrapeCreatorsClient()
+        rows_by_query: list[tuple[str, list[dict[str, Any]]]] = []
+        try:
+            await ctx.update_subtask(key, progress_pct=90, log_message=f"해외 커뮤니티(Reddit) 검색 {len(queries)}건 실행")
+            for q in queries:
+                try:
+                    rows_by_query.append(
+                        (q, await client.search_reddit_posts(query=q, force_refresh=force_refresh))
+                    )
+                except Exception as exc:  # 검색어 하나 실패는 건너뛴다
+                    logger.warning("Reddit search failed (%s): %s", q, exc)
+            if not rows_by_query:
+                # 검색이 모두 실패하면 지난번에 모은 Reddit 반응을 지우지 않는다
+                await ctx.update_subtask(key, log_message="해외 커뮤니티(Reddit) 검색 실패로 건너뜀")
+                return []
+            items = reddit_rows_to_sources(project.id, rows_by_query, brand_names)
+            async with self._db_write_lock:
+                async with self.session_factory() as session:
+                    await replace_source_items(
+                        session,
+                        RawSourceItem.project_id == project.id,
+                        RawSourceItem.provider == "SCRAPECREATORS",
+                        RawSourceItem.channel == REDDIT_CHANNEL,
+                        new_items=items,
+                    )
+                    await session.commit()
+            return items
+        except Exception as exc:
+            logger.warning("Reddit VOC collection failed: %s", exc)
+            await ctx.update_subtask(key, log_message=f"해외 커뮤니티(Reddit) 수집 건너뜀: {exc}")
+            return []
 
     async def _run_media_archiving(self, ctx: JobContext, project_id: str) -> None:
         key = "media_archiving"
