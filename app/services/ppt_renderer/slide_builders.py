@@ -474,7 +474,14 @@ class SlideBuilder:
             }
         ]
 
-        sns_types = {"OWN_SNS_TOP5", "OWN_INSTAGRAM_TOP5", "OWN_YOUTUBE_TOP5", "COMPETITOR_SNS_TOP5"}
+        sns_types = {
+            "OWN_SNS_TOP5",
+            "OWN_INSTAGRAM_TOP5",
+            "OWN_YOUTUBE_TOP5",
+            "COMPETITOR_SNS_TOP5",
+            "OWN_SNS_BREAKOUT",
+            "COMPETITOR_SNS_BREAKOUT",
+        }
         is_sns_top5 = (draft.slide_type in sns_types and bool(visual_assets)) or (
             draft.slide_type == "OWN_CREATOR_COLLABS"
             and any(a.get("asset_type") == "SNS_TOP5_CARD" for a in visual_assets)

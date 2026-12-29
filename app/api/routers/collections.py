@@ -209,7 +209,7 @@ async def get_datalab_overview(
     "/sns-top5",
     response_model=SnsTopPostsOverviewResponse,
     responses={404: {"model": ErrorEnvelope}},
-    summary="자사·경쟁사 기간 내 인기 게시물 TOP 5 및 크리에이터 협업 목록 조회",
+    summary="자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장 게시물 목록 조회",
 )
 async def get_sns_top5(
     project_id: str,
@@ -219,12 +219,13 @@ async def get_sns_top5(
     if not project:
         raise NotFoundError(f"프로젝트({project_id})를 찾을 수 없습니다.")
     repo = SourceItemRepository(db)
-    posts = await repo.list_sns_top_posts(project_id)
+    posts = await repo.list_sns_top_posts(project_id, include_breakout=True)
     assets = {a.id: a for a in await repo.list_media_assets(project_id)}
 
     own: list[SnsTopPostResponse] = []
     comp: list[SnsTopPostResponse] = []
     collab: list[SnsTopPostResponse] = []
+    breakout: list[SnsTopPostResponse] = []
 
     for p in posts:
         m = assets.get(p.media_asset_id) if p.media_asset_id else None
@@ -258,8 +259,15 @@ async def get_sns_top5(
                 else None
             ),
             key_takeaway=p.key_takeaway,
+            shares=p.shares or 0,
+            views_per_day=p.views_per_day,
+            breakout_ratio=p.breakout_ratio,
+            growth_basis=p.growth_basis,
+            rank_kind=p.rank_kind or "TOP",
         )
-        if p.owner_type == "OWN" and (p.is_creator_collab or p.brand_label == f"{project.brand_name} 협업"):
+        if p.rank_kind == "BREAKOUT":
+            breakout.append(dto)
+        elif p.owner_type == "OWN" and (p.is_creator_collab or p.brand_label == f"{project.brand_name} 협업"):
             collab.append(dto)
         elif p.owner_type == "OWN":
             own.append(dto)
@@ -273,6 +281,7 @@ async def get_sns_top5(
         own_top_posts=own,
         competitor_top_posts=comp,
         creator_collabs=collab,
+        breakout_posts=breakout,
     )
 
 

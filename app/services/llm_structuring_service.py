@@ -93,7 +93,7 @@ class LlmStructuringService:
             project_id, use_approved_only=use_approved_only
         )
         datalab_series = await self.source_repo.list_datalab(project_id)
-        sns_posts = await self.source_repo.list_sns_top_posts(project_id)
+        sns_posts = await self.source_repo.list_sns_top_posts(project_id, include_breakout=True)
         media_assets = await self.source_repo.list_media_assets(project_id)
 
         relevant_sources, tag_by_source_id = await self._select_relevant_sources(project, sources)
@@ -192,7 +192,7 @@ class LlmStructuringService:
             src_repo = SourceItemRepository(s)
             sources = await src_repo.list_for_synthesis(project_id, use_approved_only=use_approved_only)
             datalab_series = await src_repo.list_datalab(project_id)
-            sns_posts = await src_repo.list_sns_top_posts(project_id)
+            sns_posts = await src_repo.list_sns_top_posts(project_id, include_breakout=True)
             media_assets = await src_repo.list_media_assets(project_id)
 
         relevant_sources, tag_by_source_id = await self._select_relevant_sources(project, sources)

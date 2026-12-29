@@ -300,6 +300,97 @@ async def replace_source_items(session: AsyncSession, *conditions: Any, new_item
     session.add_all(new_items)
 
 
+def _growth_meta(post: dict[str, Any]) -> dict[str, Any]:
+    """게시물 원문 메타에 남기는 공유 수·급성장 지표 (근거 검토 화면에서 그대로 보인다)."""
+    return {
+        "shares": int(post.get("shares") or 0),
+        "views_per_day": post.get("views_per_day"),
+        "breakout_ratio": post.get("breakout_ratio"),
+        "engagement_rate_pct": post.get("engagement_rate_pct"),
+        "growth_basis": post.get("growth_basis"),
+    }
+
+
+def _breakout_records(
+    *,
+    project: Project,
+    section_code: str,
+    owner_type: str,
+    brand_label: str,
+    platform: str,
+    handle: str,
+    account_url: str,
+    followers: int,
+    breakout: list[dict[str, Any]],
+    top5: list[dict[str, Any]],
+    extra_meta: dict[str, Any] | None = None,
+) -> tuple[list[RawSourceItem], list[SnsTopPost]]:
+    """급성장 게시물을 BREAKOUT 행으로 만든다. TOP 5 에 없는 게시물은 근거 원문(썸네일 주소 포함)도 함께 남긴다."""
+    raw_items: list[RawSourceItem] = []
+    entities: list[SnsTopPost] = []
+    top_urls = {p.get("post_url") for p in top5}
+    for post in breakout:
+        caption = clean_sns_text(post.get("caption"))
+        pub_at = post.get("published_at") or utcnow_naive()
+        summary_info = SnsRankingService.summarize_post_fallback(post, followers=followers)
+        if post.get("post_url") not in top_urls:
+            content_body = caption or "(본문 없음)"
+            quote = extract_best_evidence_quote(content_body) or content_body[:180]
+            spans, _ = compute_highlight_spans(content_body, quote)
+            raw_items.append(
+                RawSourceItem(
+                    project_id=project.id,
+                    section_code=section_code,
+                    provider="SCRAPECREATORS",
+                    channel=platform.lower(),
+                    title=f"[{brand_label} 급성장 {post['rank_order']}] {caption[:60]}",
+                    content=content_body,
+                    source_url=sanitize_source_url(post.get("post_url")),
+                    author=handle[:160],
+                    published_at=pub_at,
+                    evidence_quote=quote,
+                    highlight_spans=spans,
+                    sentiment="POSITIVE",
+                    review_status="PENDING",
+                    metadata_json={
+                        "views": post["views"],
+                        "likes": post["likes"],
+                        "comments": post["comments"],
+                        **_growth_meta(post),
+                        "thumbnail_url": post.get("thumbnail_url"),
+                        "followers": followers,
+                        "is_creator_collab": post["is_creator_collab"],
+                        "is_breakout": True,
+                        **(extra_meta or {}),
+                    },
+                )
+            )
+        entities.append(
+            SnsTopPost(
+                project_id=project.id,
+                owner_type=owner_type,
+                brand_label=brand_label,
+                platform=platform,
+                post_url=sanitize_source_url(post.get("post_url") or account_url) or account_url,
+                caption=caption,
+                published_at=pub_at,
+                views=post["views"],
+                likes=post["likes"],
+                comments=post["comments"],
+                engagement_score=post["engagement_score"],
+                rank_order=post["rank_order"],
+                shares=int(post.get("shares") or 0),
+                views_per_day=post.get("views_per_day"),
+                breakout_ratio=post.get("breakout_ratio"),
+                growth_basis=post.get("growth_basis"),
+                rank_kind="BREAKOUT",
+                is_creator_collab=post["is_creator_collab"],
+                key_takeaway=f"{summary_info['content_summary']} | {summary_info['why_trending']}"[:480],
+            )
+        )
+    return raw_items, entities
+
+
 class CollectionOrchestrator:
     """Runs multi-source async collection jobs with fault isolation, media archiving, and selective retry."""
 
@@ -851,11 +942,21 @@ class CollectionOrchestrator:
                     limit=5,
                     brand_keywords=[acc.brand_label, project.product_name],
                 )
+                # 누적 TOP 5 와 별개로, 계정 평소 대비 반응이 급증한 게시물 (추가 호출 없이 같은 목록에서 계산)
+                breakout = SnsRankingService.rank_breakout_posts(
+                    posts=all_posts,
+                    period_start=project.period_start,
+                    period_end=project.period_end,
+                    limit=3,
+                )
                 collab_cnt = sum(1 for p in top5 if p.get("is_creator_collab"))
                 await ctx.update_subtask(
                     key,
                     progress_pct=15 + int(acc_idx / total_accounts * 80),
-                    log_message=f"{acc_label} 게시물 {len(all_posts)}건 중 기간 내 TOP {len(top5)}건 ({acc_idx}/{total_accounts})",
+                    log_message=(
+                        f"{acc_label} 게시물 {len(all_posts)}건 중 기간 내 TOP {len(top5)}건"
+                        f"·급성장 {len(breakout)}건 ({acc_idx}/{total_accounts})"
+                    ),
                 )
                 summary_text = (
                     f"[{acc.brand_label} 공식 {acc.platform}] 계정 @{acc.handle} | "
@@ -927,6 +1028,7 @@ class CollectionOrchestrator:
                             "views": post["views"],
                             "likes": post["likes"],
                             "comments": post["comments"],
+                            **_growth_meta(post),
                             "thumbnail_url": post.get("thumbnail_url"),
                             "followers": res.get("followers", 0),
                             "is_creator_collab": post["is_creator_collab"],
@@ -949,10 +1051,29 @@ class CollectionOrchestrator:
                             comments=post["comments"],
                             engagement_score=post["engagement_score"],
                             rank_order=post["rank_order"],
+                            shares=int(post.get("shares") or 0),
+                            views_per_day=post.get("views_per_day"),
+                            breakout_ratio=post.get("breakout_ratio"),
+                            growth_basis=post.get("growth_basis"),
                             is_creator_collab=post["is_creator_collab"],
                             key_takeaway=f"{summary_info['content_summary']} | {summary_info['why_trending']}"[:480],
                         )
                     )
+
+                breakout_raw, breakout_entities = _breakout_records(
+                    project=project,
+                    section_code=sec,
+                    owner_type=acc.owner_type,
+                    brand_label=acc.brand_label,
+                    platform=acc.platform,
+                    handle=str(acc.handle or ""),
+                    account_url=acc.account_url,
+                    followers=int(res.get("followers", 0) or 0),
+                    breakout=breakout,
+                    top5=top5,
+                )
+                raw_sources.extend(breakout_raw)
+                top_entities.extend(breakout_entities)
 
             collab_label = f"{project.brand_name} 협업"
             async with self._db_write_lock:
@@ -1049,6 +1170,12 @@ class CollectionOrchestrator:
                 )
                 if not top5:
                     continue
+                breakout = SnsRankingService.rank_breakout_posts(
+                    posts=all_posts,
+                    period_start=project.period_start,
+                    period_end=project.period_end,
+                    limit=3,
+                )
                 collab_cnt = sum(1 for p in top5 if p.get("is_creator_collab"))
                 summary_text = (
                     f"[{acc['brand_label']} 공식 {acc['platform']}] 계정 @{acc['handle']} | "
@@ -1121,6 +1248,7 @@ class CollectionOrchestrator:
                                 "views": post["views"],
                                 "likes": post["likes"],
                                 "comments": post["comments"],
+                                **_growth_meta(post),
                                 "thumbnail_url": post.get("thumbnail_url"),
                                 "followers": res.get("followers", 0),
                                 "is_creator_collab": post["is_creator_collab"],
@@ -1144,10 +1272,29 @@ class CollectionOrchestrator:
                             comments=post["comments"],
                             engagement_score=post["engagement_score"],
                             rank_order=post["rank_order"],
+                            shares=int(post.get("shares") or 0),
+                            views_per_day=post.get("views_per_day"),
+                            breakout_ratio=post.get("breakout_ratio"),
+                            growth_basis=post.get("growth_basis"),
                             is_creator_collab=post["is_creator_collab"],
                             key_takeaway=f"{summary_info['content_summary']} | {summary_info['why_trending']}"[:480],
                         )
                     )
+                breakout_raw, breakout_entities = _breakout_records(
+                    project=project,
+                    section_code=SectionCode.COMPETITOR.value,
+                    owner_type="COMPETITOR",
+                    brand_label=acc["brand_label"],
+                    platform=acc["platform"],
+                    handle=str(acc["handle"] or ""),
+                    account_url=acc["account_url"],
+                    followers=int(res.get("followers", 0) or 0),
+                    breakout=breakout,
+                    top5=top5,
+                    extra_meta={"auto_discovered": True},
+                )
+                extra_raw.extend(breakout_raw)
+                extra_posts.extend(breakout_entities)
             if extra_posts:
                 async with self._db_write_lock:
                     async with self.session_factory() as session:
@@ -1447,6 +1594,7 @@ class CollectionOrchestrator:
                 }
 
                 for post in posts:
+                    rank_label = "급성장" if post.rank_kind == "BREAKOUT" else "TOP"
                     candidate_urls: list[str] = []
                     raw_url = url_by_post_url.get(post.post_url)
                     if raw_url:
@@ -1473,7 +1621,7 @@ class CollectionOrchestrator:
                         downloaded = downloader.create_placeholder_card(
                             project_id=project_id,
                             filename=f"sns_{post.owner_type.lower()}_{post.rank_order}_{post.id[:8]}.png",
-                            title=f"{post.brand_label} | {post.platform} TOP {post.rank_order}",
+                            title=f"{post.brand_label} | {post.platform} {rank_label} {post.rank_order}",
                             subtitle=post.key_takeaway or post.caption[:60],
                         )
                     asset = MediaAsset(
@@ -1482,7 +1630,7 @@ class CollectionOrchestrator:
                         asset_type="SNS_THUMBNAIL",
                         original_url=sanitize_source_url(downloaded.get("original_url")),
                         local_path=downloaded["local_path"],
-                        caption=f"[{post.brand_label}] {post.platform} TOP {post.rank_order}",
+                        caption=f"[{post.brand_label}] {post.platform} {rank_label} {post.rank_order}",
                         annotation_text=post.key_takeaway,
                         width=downloaded["width"],
                         height=downloaded["height"],

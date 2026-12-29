@@ -87,6 +87,24 @@ def _ensure_slide_draft_columns(sync_conn: Any) -> None:
             sync_conn.execute(text(f"ALTER TABLE slide_drafts ADD COLUMN {col_name} {col_ddl}"))
 
 
+def _ensure_sns_top_post_columns(sync_conn: Any) -> None:
+    """Idempotently add SNS growth-metric columns to existing sns_top_posts tables (MySQL & SQLite)."""
+    inspector = inspect(sync_conn)
+    if not inspector.has_table("sns_top_posts"):
+        return
+    existing = {col["name"] for col in inspector.get_columns("sns_top_posts")}
+    additions = [
+        ("shares", "INTEGER NOT NULL DEFAULT 0"),
+        ("views_per_day", "FLOAT NULL"),
+        ("breakout_ratio", "FLOAT NULL"),
+        ("growth_basis", "VARCHAR(16) NULL"),
+        ("rank_kind", "VARCHAR(16) NOT NULL DEFAULT 'TOP'"),
+    ]
+    for col_name, col_ddl in additions:
+        if col_name not in existing:
+            sync_conn.execute(text(f"ALTER TABLE sns_top_posts ADD COLUMN {col_name} {col_ddl}"))
+
+
 def _ensure_url_text_columns(sync_conn: Any) -> None:
     """Idempotently widen legacy VARCHAR(1024) URL columns to TEXT on MySQL so long tracking URLs never fail with 1406."""
     if sync_conn.dialect.name == "sqlite":
@@ -133,5 +151,6 @@ async def init_db(target_engine: AsyncEngine | None = None) -> None:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_ensure_project_columns)
         await conn.run_sync(_ensure_slide_draft_columns)
+        await conn.run_sync(_ensure_sns_top_post_columns)
         await conn.run_sync(_ensure_url_text_columns)
         await conn.run_sync(_ensure_qa_feedback_nullable)

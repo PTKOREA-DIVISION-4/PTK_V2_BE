@@ -59,6 +59,12 @@ def build_deterministic_deck(
     ]
     search_dl = [s for s in datalab_series if s.metric_type == "SEARCH_TREND"]
     collab_label = f"{project.brand_name} 협업"
+    # 급성장(BREAKOUT) 게시물은 전용 장표에만 쓴다 — 기존 TOP 5·협업·인사이트 장표는 누적 TOP 만 본다
+    all_sns_posts = sns_posts
+    breakout_sns = [p for p in all_sns_posts if getattr(p, "rank_kind", None) == "BREAKOUT"]
+    sns_posts = [p for p in all_sns_posts if getattr(p, "rank_kind", None) != "BREAKOUT"]
+    own_breakout = [p for p in breakout_sns if p.owner_type == "OWN" and p.brand_label != collab_label]
+    comp_breakout = [p for p in breakout_sns if p.owner_type == "COMPETITOR" and p.brand_label != collab_label]
     own_sns = [
         p for p in sns_posts if p.owner_type == "OWN" and p.brand_label != collab_label
     ]
@@ -232,6 +238,7 @@ def build_deterministic_deck(
         profile_sources=profile_sources,
         asset_by_id=asset_by_id,
         start_order=order,
+        own_breakout=own_breakout,
     )
     slides.extend(own_slides)
 
@@ -255,6 +262,7 @@ def build_deterministic_deck(
         asset_by_id=asset_by_id,
         dl_note=dl_note,
         start_order=order,
+        comp_breakout=comp_breakout,
     )
     slides.extend(comp_slides)
 
@@ -291,6 +299,6 @@ def build_deterministic_deck(
     slides.extend(sec5)
 
     recompute_index_slide(slides)
-    attach_verified_source_urls(slides, sources, sns_posts, facts)
+    attach_verified_source_urls(slides, sources, all_sns_posts, facts)
     refresh_evidence_map(slides, sources, facts)
     return [sanitize_slide_draft(s) for s in slides]

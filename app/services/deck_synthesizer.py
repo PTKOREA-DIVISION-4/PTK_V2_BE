@@ -539,7 +539,8 @@ class DeckSynthesizer:
             sources=sources,
             facts=facts,
             datalab_series=datalab_series,
-            sns_posts=sns_posts,
+            # 급성장 게시물은 결정론 전용 장표에만 쓰고, LLM 맥락(TOP 게시물 요약)에는 넣지 않는다
+            sns_posts=[p for p in sns_posts if getattr(p, "rank_kind", None) != "BREAKOUT"],
         )
 
         rendered_comp_sns_slides: list[dict[str, Any]] = []
