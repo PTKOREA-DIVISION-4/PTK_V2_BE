@@ -47,6 +47,7 @@ def build_deterministic_deck(
     sns_posts: list[SnsTopPost],
     media_assets: list[MediaAsset],
     split_mode: SummarySplitMode,
+    creative: dict | None = None,
 ) -> list[SlideDraft]:
     """Build a high-density 36~42 slide multi-section deck with INDEX, section dividers, and verified links."""
     asset_by_id = {a.id: a for a in media_assets}
@@ -286,6 +287,8 @@ def build_deterministic_deck(
         comp_sns=comp_sns,
         keyword_sns=keyword_sns,
         asset_by_id=asset_by_id,
+        all_sns=all_sns_posts,
+        creative=creative,
     )
     slides.extend(trend_slides)
 

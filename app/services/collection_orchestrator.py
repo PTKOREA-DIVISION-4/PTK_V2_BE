@@ -25,7 +25,15 @@ from app.integrations.perplexity_client import PerplexityClient
 from app.integrations.scrapecreators_client import ScrapeCreatorsClient
 from app.integrations.web_image_extractor import WebDocumentImageExtractor
 from app.models.base import utcnow_naive
-from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsPostSnapshot, SnsTopPost
+from app.models.collection import (
+    CreativeInsight,
+    DataLabSeries,
+    MediaAsset,
+    RawSourceItem,
+    SnsCreativeAnalysis,
+    SnsPostSnapshot,
+    SnsTopPost,
+)
 from app.models.project import Project
 from app.models.research_plan import ResearchPlan
 from app.schemas.collection import CollectionRetryRequest, CollectionRunRequest
@@ -36,6 +44,22 @@ from app.services.localization import refine_channel
 from app.services.press_relevance_service import extract_url_date, normalize_press_date, split_snippet_date
 from app.services.project_labels import market_label
 from app.services.research_query_planner import build_perplexity_queries
+from app.services.creative_analysis_service import (
+    CREATIVE_BATCH_SIZE,
+    CREATIVE_SYSTEM_PROMPT,
+    SEASON_MEME_CHANNEL,
+    SEASON_MEME_CITATION_LIMIT,
+    SYNTHESIS_SYSTEM_PROMPT,
+    aggregate_scores,
+    build_batch_content,
+    build_season_meme_queries,
+    build_synthesis_prompt,
+    encode_thumbnail,
+    group_label,
+    parse_batch_result,
+    sanitize_insight,
+    select_posts_for_analysis,
+)
 from app.services.keyword_trend_service import (
     KEYWORD_CHANNEL_SUFFIX,
     KEYWORD_OWNER_TYPE,
@@ -81,6 +105,7 @@ ALL_COLLECTION_SUBTASKS: list[tuple[str, str]] = [
     ("news_press", "자사·경쟁사 언론 보도 기사 및 월별·주제별 PR 동향 수집"),
     ("kosis_stats", "통계청 KOSIS 산업 통계 수집"),
     ("media_archiving", "참조 이미지·영상 주요 장면 스크린샷 로컬 아카이빙"),
+    ("creative_analysis", "SNS 콘텐츠 크리에이티브 5기준 분석 및 시즌·밈 우수 사례 리서치 (Claude·Perplexity)"),
 ]
 
 
@@ -595,6 +620,10 @@ class CollectionOrchestrator:
         if "media_archiving" in key_set:
             await self._run_media_archiving(ctx, project_id)
 
+        # 썸네일 아카이빙이 끝난 뒤에 돌아야 썸네일을 함께 보고 평가할 수 있다
+        if "creative_analysis" in key_set:
+            await self._run_creative_analysis(ctx, project, force_refresh)
+
     async def _run_perplexity(
         self, ctx: JobContext, project: Project, force_refresh: bool
     ) -> None:
@@ -685,6 +714,7 @@ class CollectionOrchestrator:
                         RawSourceItem.project_id == project.id,
                         RawSourceItem.provider == "PERPLEXITY",
                         RawSourceItem.channel != "gap_fill",  # 장표 빈칸 보강 근거는 장표 생성 때 관리
+                        RawSourceItem.channel != SEASON_MEME_CHANNEL,  # 시즌·밈 리서치는 creative_analysis 단계가 관리
                         new_items=items,
                     )
                     await session.commit()
@@ -1870,6 +1900,207 @@ class CollectionOrchestrator:
             logger.warning("Reddit VOC collection failed: %s", exc)
             await ctx.update_subtask(key, log_message=f"해외 커뮤니티(Reddit) 수집 건너뜀: {exc}")
             return []
+
+    async def _run_creative_analysis(
+        self, ctx: JobContext, project: Project, force_refresh: bool
+    ) -> None:
+        """장표 게시물 크리에이티브 5기준 평가 + 시즌·밈 리서치 + 종합 (#146).
+
+        평가는 게시물 주소 기준으로 한 번만 한다 (force_refresh 여도 다시 평가하지 않음 — 비용 보호).
+        배치·리서치 하나가 실패해도 나머지는 저장한다.
+        """
+        key = "creative_analysis"
+        await ctx.update_subtask(key, status="RUNNING", progress_pct=5, log_message="크리에이티브 분석 대상 게시물 확인")
+        claude = AnthropicClient()
+        if not claude.is_configured():
+            await ctx.update_subtask(
+                key, status="FAILED", progress_pct=100,
+                error_message="ANTHROPIC_API_KEY 미설정", log_message="실패: Claude API 키가 없어 크리에이티브 분석을 건너뜀",
+            )
+            return
+        try:
+            async with self.session_factory() as session:
+                posts = list(
+                    (await session.execute(select(SnsTopPost).where(SnsTopPost.project_id == project.id))).scalars().all()
+                )
+                asset_ids = [p.media_asset_id for p in posts if p.media_asset_id]
+                assets = (
+                    list((await session.execute(select(MediaAsset).where(MediaAsset.id.in_(asset_ids)))).scalars().all())
+                    if asset_ids
+                    else []
+                )
+                done_rows = list(
+                    (
+                        await session.execute(
+                            select(SnsCreativeAnalysis).where(SnsCreativeAnalysis.project_id == project.id)
+                        )
+                    ).scalars().all()
+                )
+            path_by_asset = {a.id: a.local_path for a in assets if a.is_valid and a.local_path}
+            thumb_by_url = {
+                p.post_url: path_by_asset[p.media_asset_id] for p in posts if p.media_asset_id in path_by_asset
+            }
+            analyses: dict[str, Any] = {r.post_url: {"scores": r.scores, "summary": r.summary} for r in done_rows}
+            targets = select_posts_for_analysis(posts)
+            todo = [p for p in targets if p.post_url not in analyses]
+            batches = [todo[i : i + CREATIVE_BATCH_SIZE] for i in range(0, len(todo), CREATIVE_BATCH_SIZE)]
+            await ctx.update_subtask(
+                key, progress_pct=10,
+                log_message=f"대상 {len(targets)}건 중 새로 평가 {len(todo)}건 ({len(batches)}회 호출), 기존 평가 {len(targets) - len(todo)}건 재사용",
+            )
+            failed_batches = 0
+            for b_idx, batch in enumerate(batches, start=1):
+                items = [(p, group_label(p, project.brand_name), encode_thumbnail(thumb_by_url.get(p.post_url))) for p in batch]
+                try:
+                    async with heartbeat(ctx, key, f"크리에이티브 평가 {b_idx}/{len(batches)} 응답 대기 중"):
+                        raw = await claude.complete_json(
+                            system_prompt=CREATIVE_SYSTEM_PROMPT,
+                            user_prompt="",
+                            user_content=build_batch_content(items),
+                            max_tokens=4096,
+                        )
+                except Exception as exc:
+                    failed_batches += 1
+                    logger.warning("Creative batch %d failed for %s: %s", b_idx, project.id, exc)
+                    await ctx.update_subtask(key, log_message=f"크리에이티브 평가 {b_idx}/{len(batches)} 실패: {exc}")
+                    continue
+                parsed = parse_batch_result(raw, len(batch))
+                now = utcnow_naive()
+                rows = []
+                for idx, (p, _g, image) in enumerate(items, start=1):
+                    res = parsed.get(idx)
+                    if res is None:
+                        continue
+                    analyses[p.post_url] = res
+                    rows.append(
+                        SnsCreativeAnalysis(
+                            project_id=project.id,
+                            post_url=p.post_url,
+                            platform=p.platform,
+                            scores=res["scores"],
+                            summary=res["summary"],
+                            used_image=image is not None,
+                            model=claude.model,
+                            analyzed_at=now,
+                        )
+                    )
+                if rows:
+                    async with self._db_write_lock:
+                        async with self.session_factory() as session:
+                            session.add_all(rows)
+                            await session.commit()
+                await ctx.update_subtask(
+                    key,
+                    progress_pct=10 + int(b_idx / max(1, len(batches)) * 50),
+                    log_message=f"크리에이티브 평가 {b_idx}/{len(batches)} — {len(rows)}/{len(batch)}건 저장",
+                )
+
+            # 시즌·밈 우수 사례 리서치
+            research: list[dict[str, Any]] = []
+            perplexity = PerplexityClient()
+            queries = build_season_meme_queries(project)
+            await ctx.update_subtask(key, progress_pct=62, log_message=f"시즌·밈 우수 사례 리서치 {len(queries)}건 요청")
+            try:
+                async with heartbeat(ctx, key, "시즌·밈 리서치 응답 대기 중"):
+                    outcomes = await asyncio.gather(
+                        *(
+                            perplexity.research_topic(topic_title=q.title, query_prompt=q.prompt, force_refresh=force_refresh)
+                            for q in queries
+                        ),
+                        return_exceptions=True,
+                    )
+            except Exception as exc:  # 키 미설정 등
+                outcomes = [exc]
+            research_items: list[RawSourceItem] = []
+            for q, out in zip(queries, outcomes):
+                if isinstance(out, Exception):
+                    logger.warning("Season/meme research failed for %s: %s", project.id, out)
+                    continue
+                content = str(out.get("content") or "")
+                citations = [str(c) for c in (out.get("citations") or []) if str(c).startswith("http")][
+                    :SEASON_MEME_CITATION_LIMIT
+                ]
+                if not content:
+                    continue
+                research.append({"title": q.title, "content": content, "citations": citations})
+                quote = extract_best_evidence_quote(content, [project.brand_name, project.industry_category])
+                spans, verified = compute_highlight_spans(content, quote)
+                research_items.append(
+                    RawSourceItem(
+                        project_id=project.id,
+                        section_code=SectionCode.TREND_BENCHMARK.value,
+                        provider="PERPLEXITY",
+                        channel=SEASON_MEME_CHANNEL,
+                        title=q.title[:480],
+                        content=content,
+                        source_url=sanitize_source_url(citations[0]) if citations else None,
+                        published_at=utcnow_naive(),
+                        evidence_quote=quote,
+                        highlight_spans=spans,
+                        sentiment="NEUTRAL",
+                        review_status="PENDING",
+                        metadata_json={
+                            "citations": citations,
+                            "citation_titles": {
+                                str(sr.get("url")): str(sr.get("title"))[:120]
+                                for sr in (out.get("search_results") or [])
+                                if isinstance(sr, dict) and sr.get("url") and sr.get("title")
+                            },
+                            "is_quote_verified": verified,
+                            "is_season_meme_research": True,
+                        },
+                    )
+                )
+            if research_items:
+                async with self._db_write_lock:
+                    async with self.session_factory() as session:
+                        await replace_source_items(
+                            session,
+                            RawSourceItem.project_id == project.id,
+                            RawSourceItem.channel == SEASON_MEME_CHANNEL,
+                            new_items=research_items,
+                        )
+                        await session.commit()
+
+            # 종합 1회 — 묶음별 평균·기준별 최고 사례 + 리서치 → 공통 패턴·시즌·밈 사례 표
+            aggregate = aggregate_scores(targets, analyses, brand_name=project.brand_name, thumbnail_by_url=thumb_by_url)
+            insight_saved = False
+            if aggregate["analyzed"] or research:
+                await ctx.update_subtask(key, progress_pct=80, log_message="크리에이티브 공통 패턴·시즌·밈 사례 종합 중")
+                try:
+                    async with heartbeat(ctx, key, "종합 응답 대기 중"):
+                        raw_insight = await claude.complete_json(
+                            system_prompt=SYNTHESIS_SYSTEM_PROMPT,
+                            user_prompt=build_synthesis_prompt(aggregate, research, brand_name=project.brand_name),
+                            max_tokens=3000,
+                        )
+                    allowed = {u for r in research for u in r["citations"]}
+                    insight = sanitize_insight(raw_insight, allowed)
+                    async with self._db_write_lock:
+                        async with self.session_factory() as session:
+                            await session.execute(delete(CreativeInsight).where(CreativeInsight.project_id == project.id))
+                            session.add(CreativeInsight(project_id=project.id, payload=insight))
+                            await session.commit()
+                    insight_saved = True
+                except Exception as exc:
+                    logger.warning("Creative synthesis failed for %s: %s", project.id, exc)
+                    await ctx.update_subtask(key, log_message=f"종합 실패: {exc}")
+
+            analyzed = aggregate["analyzed"]
+            if not analyzed and not research:
+                raise RuntimeError("평가된 게시물과 리서치 결과가 모두 없음")
+            msg = (
+                f"게시물 {analyzed}/{len(targets)}건 크리에이티브 평가 · 시즌·밈 리서치 {len(research)}/{len(queries)}건"
+                + (" · 종합 저장" if insight_saved else "")
+            )
+            if failed_batches:
+                msg += f" (평가 호출 {failed_batches}회 실패)"
+            await ctx.update_subtask(key, status="COMPLETED", progress_pct=100, collected_count=analyzed, log_message=msg)
+        except Exception as exc:
+            logger.exception("Creative analysis failed for %s", project.id)
+            await ctx.update_subtask(
+                key, status="FAILED", progress_pct=100, error_message=str(exc), log_message=f"실패: {exc}"
+            )
 
     async def _run_media_archiving(self, ctx: JobContext, project_id: str) -> None:
         key = "media_archiving"

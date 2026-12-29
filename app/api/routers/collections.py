@@ -17,6 +17,7 @@ from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.collection import (
     CollectionRetryRequest,
     CollectionRunRequest,
+    CreativeSummaryResponse,
     DataLabOverviewResponse,
     DataLabPoint,
     DataLabSeriesResponse,
@@ -25,6 +26,7 @@ from app.schemas.collection import (
     SourceBulkUpdateResponse,
     SourceItemDetail,
     SourceListResponse,
+    SnsCreativeScoresResponse,
     SnsTopPostResponse,
     SnsTopPostsOverviewResponse,
 )
@@ -209,7 +211,7 @@ async def get_datalab_overview(
     "/sns-top5",
     response_model=SnsTopPostsOverviewResponse,
     responses={404: {"model": ErrorEnvelope}},
-    summary="자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장·키워드 발굴 게시물 목록 조회",
+    summary="자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장·키워드 발굴 게시물 및 크리에이티브 평가 조회",
 )
 async def get_sns_top5(
     project_id: str,
@@ -221,6 +223,8 @@ async def get_sns_top5(
     repo = SourceItemRepository(db)
     posts = await repo.list_sns_top_posts(project_id, include_breakout=True)
     assets = {a.id: a for a in await repo.list_media_assets(project_id)}
+    creative = await repo.get_creative_bundle(project_id)
+    analyses = creative["analyses"]
 
     own: list[SnsTopPostResponse] = []
     comp: list[SnsTopPostResponse] = []
@@ -269,6 +273,9 @@ async def get_sns_top5(
             recent_interval_hours=p.recent_interval_hours,
             recent_growth_ratio=p.recent_growth_ratio,
             rank_kind=p.rank_kind or "TOP",
+            creative=(
+                SnsCreativeScoresResponse.model_validate(analyses[p.post_url]) if p.post_url in analyses else None
+            ),
         )
         if p.rank_kind == "BREAKOUT":
             breakout.append(dto)
@@ -290,6 +297,9 @@ async def get_sns_top5(
         creator_collabs=collab,
         breakout_posts=breakout,
         keyword_posts=keyword,
+        creative_summary=(
+            CreativeSummaryResponse.model_validate(creative["insight"]) if creative["insight"] else None
+        ),
     )
 
 

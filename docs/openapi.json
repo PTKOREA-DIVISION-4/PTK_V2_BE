@@ -1105,7 +1105,7 @@
         "tags": [
           "Step 2. Data Collection & Bulk Review"
         ],
-        "summary": "자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장·키워드 발굴 게시물 목록 조회",
+        "summary": "자사·경쟁사 기간 내 인기 게시물 TOP 5, 크리에이터 협업, 급성장·키워드 발굴 게시물 및 크리에이티브 평가 조회",
         "operationId": "get_sns_top5_api_v1_projects__project_id__sns_top5_get",
         "parameters": [
           {
@@ -3397,6 +3397,54 @@
         ],
         "title": "CompetitorTargetResponse"
       },
+      "CreativeCriterionScore": {
+        "properties": {
+          "score": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Score"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "score"
+        ],
+        "title": "CreativeCriterionScore"
+      },
+      "CreativeSummaryResponse": {
+        "properties": {
+          "headcopy": {
+            "type": "string",
+            "title": "Headcopy",
+            "description": "크리에이티브 격차 핵심 한 문장",
+            "default": ""
+          },
+          "patterns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Patterns",
+            "description": "공통 성공 패턴·자사 공백·적용 방향"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/SeasonMemeCaseResponse"
+            },
+            "type": "array",
+            "title": "Cases",
+            "description": "시즌·문화 맥락·밈 활용 우수 사례 (리서치 인용 출처가 있는 것만)"
+          }
+        },
+        "type": "object",
+        "title": "CreativeSummaryResponse"
+      },
       "DataLabOverviewResponse": {
         "properties": {
           "project_id": {
@@ -5517,6 +5565,49 @@
         ],
         "title": "ReviewStatus"
       },
+      "SeasonMemeCaseResponse": {
+        "properties": {
+          "brand": {
+            "type": "string",
+            "title": "Brand"
+          },
+          "campaign": {
+            "type": "string",
+            "title": "Campaign"
+          },
+          "season_context": {
+            "type": "string",
+            "title": "Season Context",
+            "default": ""
+          },
+          "meme_usage": {
+            "type": "string",
+            "title": "Meme Usage",
+            "default": ""
+          },
+          "performance": {
+            "type": "string",
+            "title": "Performance",
+            "default": ""
+          },
+          "implication": {
+            "type": "string",
+            "title": "Implication",
+            "default": ""
+          },
+          "source_url": {
+            "type": "string",
+            "title": "Source Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "brand",
+          "campaign",
+          "source_url"
+        ],
+        "title": "SeasonMemeCaseResponse"
+      },
       "SectionBulkApproveResponse": {
         "properties": {
           "section_code": {
@@ -6071,6 +6162,31 @@
         ],
         "title": "SnsAccountResponse"
       },
+      "SnsCreativeScoresResponse": {
+        "properties": {
+          "scores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CreativeCriterionScore"
+            },
+            "type": "object",
+            "title": "Scores"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          },
+          "used_image": {
+            "type": "boolean",
+            "title": "Used Image",
+            "description": "썸네일을 함께 보고 평가했는지",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "SnsCreativeScoresResponse",
+        "description": "크리에이티브 5기준 평가 — 키: visual, storytelling, season_context, meme_trend, engagement."
+      },
       "SnsPlatform": {
         "type": "string",
         "enum": [
@@ -6252,6 +6368,17 @@
             "title": "Rank Kind",
             "description": "TOP = 누적 반응 TOP 5, BREAKOUT = 계정 평소 대비 급성장 게시물",
             "default": "TOP"
+          },
+          "creative": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SnsCreativeScoresResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "크리에이티브 5기준 평가 (creative_analysis 수집 전이면 null)"
           }
         },
         "type": "object",
@@ -6324,6 +6451,17 @@
             "type": "array",
             "title": "Breakout Posts",
             "description": "계정 평소 대비 반응 2배 이상 급성장 게시물 (자사·경쟁사, 계정당 최대 3건, TOP 5 와 겹칠 수 있음)"
+          },
+          "creative_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CreativeSummaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "크리에이티브 종합 (creative_analysis 수집 전이면 null)"
           }
         },
         "type": "object",

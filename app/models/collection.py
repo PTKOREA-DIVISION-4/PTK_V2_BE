@@ -162,3 +162,40 @@ class SnsPostSnapshot(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     shares: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # 수치의 시각 — 캐시 응답이면 캐시 저장 시각 (같은 시각 기록은 다시 남기지 않는다)
     captured_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+
+
+class SnsCreativeAnalysis(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """게시물 1건의 크리에이티브 5기준 평가 (Claude 가 썸네일·캡션·지표를 보고 1~5점 + 근거).
+
+    게시물 주소 기준으로 한 번 평가하면 재수집 때 다시 평가하지 않는다 (비용 절감).
+    `scores` = {기준 키: {"score": 1~5, "reason": 근거 한 줄}} — 키는 creative_analysis_service.CREATIVE_CRITERIA.
+    """
+
+    __tablename__ = "sns_creative_analyses"
+
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    post_url: Mapped[str] = mapped_column(Text, nullable=False)
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    scores: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    summary: Mapped[str] = mapped_column(String(400), nullable=False, default="")
+    # 썸네일을 함께 보고 평가했는지 (없으면 캡션·지표만으로 평가)
+    used_image: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    model: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    analyzed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class CreativeInsight(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """프로젝트별 크리에이티브 종합 — 공통 패턴 문장과 시즌·밈 우수 사례 (수집할 때마다 교체).
+
+    `payload` = {"headcopy", "patterns": [...], "own_gap", "cases": [{brand, campaign, season_context,
+    meme_usage, performance, implication, source_url}]}
+    """
+
+    __tablename__ = "creative_insights"
+
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)

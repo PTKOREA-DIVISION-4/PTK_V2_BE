@@ -94,6 +94,7 @@ class LlmStructuringService:
         )
         datalab_series = await self.source_repo.list_datalab(project_id)
         sns_posts = await self.source_repo.list_sns_top_posts(project_id, include_breakout=True)
+        creative = await self.source_repo.get_creative_bundle(project_id)
         media_assets = await self.source_repo.list_media_assets(project_id)
 
         relevant_sources, tag_by_source_id = await self._select_relevant_sources(project, sources)
@@ -111,6 +112,7 @@ class LlmStructuringService:
                     sns_posts=sns_posts,
                     media_assets=media_assets,
                     split_mode=split_mode,
+                    creative=creative,
                 )
             except Exception as exc:
                 logger.warning("Claude deck synthesis failed, using grounded deterministic deck: %s", exc)
@@ -122,6 +124,7 @@ class LlmStructuringService:
                     sns_posts=sns_posts,
                     media_assets=media_assets,
                     split_mode=split_mode,
+                    creative=creative,
                 )
         else:
             slides = build_deterministic_deck(
@@ -132,6 +135,7 @@ class LlmStructuringService:
                 sns_posts=sns_posts,
                 media_assets=media_assets,
                 split_mode=split_mode,
+                creative=creative,
             )
 
         if self.claude.is_configured() and relevant_sources:
@@ -193,6 +197,7 @@ class LlmStructuringService:
             sources = await src_repo.list_for_synthesis(project_id, use_approved_only=use_approved_only)
             datalab_series = await src_repo.list_datalab(project_id)
             sns_posts = await src_repo.list_sns_top_posts(project_id, include_breakout=True)
+            creative = await src_repo.get_creative_bundle(project_id)
             media_assets = await src_repo.list_media_assets(project_id)
 
         relevant_sources, tag_by_source_id = await self._select_relevant_sources(project, sources)
@@ -270,6 +275,7 @@ class LlmStructuringService:
                     sns_posts=sns_posts,
                     media_assets=media_assets,
                     split_mode=split_mode,
+                    creative=creative,
                     on_blueprint_ready=_on_blueprint,
                     on_batch_start=_on_batch_start,
                     on_batch_complete=_on_batch_complete,
@@ -286,6 +292,7 @@ class LlmStructuringService:
                     sns_posts=sns_posts,
                     media_assets=media_assets,
                     split_mode=split_mode,
+                    creative=creative,
                 )
                 for sl in fallback:
                     if not sl.id:
@@ -312,6 +319,7 @@ class LlmStructuringService:
                 sns_posts=sns_posts,
                 media_assets=media_assets,
                 split_mode=split_mode,
+                creative=creative,
             )
             for sl in fallback:
                 if not sl.id:

@@ -136,6 +136,19 @@ class DataLabOverviewResponse(BaseModel):
     methodology_summary: str
 
 
+class CreativeCriterionScore(BaseModel):
+    score: int = Field(ge=1, le=5)
+    reason: str = ""
+
+
+class SnsCreativeScoresResponse(BaseModel):
+    """크리에이티브 5기준 평가 — 키: visual, storytelling, season_context, meme_trend, engagement."""
+
+    scores: dict[str, CreativeCriterionScore] = Field(default_factory=dict)
+    summary: str = ""
+    used_image: bool = Field(default=False, description="썸네일을 함께 보고 평가했는지")
+
+
 class SnsTopPostResponse(BaseModel):
     id: str
     owner_type: OwnerType
@@ -171,6 +184,27 @@ class SnsTopPostResponse(BaseModel):
         default=None, description="하루 평균 최근 증가량의 계정 중앙값 대비 배수 (표본 5건 미만이면 null)"
     )
     rank_kind: str = Field(default="TOP", description="TOP = 누적 반응 TOP 5, BREAKOUT = 계정 평소 대비 급성장 게시물")
+    creative: SnsCreativeScoresResponse | None = Field(
+        default=None, description="크리에이티브 5기준 평가 (creative_analysis 수집 전이면 null)"
+    )
+
+
+class SeasonMemeCaseResponse(BaseModel):
+    brand: str
+    campaign: str
+    season_context: str = ""
+    meme_usage: str = ""
+    performance: str = ""
+    implication: str = ""
+    source_url: str
+
+
+class CreativeSummaryResponse(BaseModel):
+    headcopy: str = Field(default="", description="크리에이티브 격차 핵심 한 문장")
+    patterns: list[str] = Field(default_factory=list, description="공통 성공 패턴·자사 공백·적용 방향")
+    cases: list[SeasonMemeCaseResponse] = Field(
+        default_factory=list, description="시즌·문화 맥락·밈 활용 우수 사례 (리서치 인용 출처가 있는 것만)"
+    )
 
 
 class SnsTopPostsOverviewResponse(BaseModel):
@@ -187,4 +221,7 @@ class SnsTopPostsOverviewResponse(BaseModel):
     breakout_posts: list[SnsTopPostResponse] = Field(
         default_factory=list,
         description="계정 평소 대비 반응 2배 이상 급성장 게시물 (자사·경쟁사, 계정당 최대 3건, TOP 5 와 겹칠 수 있음)",
+    )
+    creative_summary: CreativeSummaryResponse | None = Field(
+        default=None, description="크리에이티브 종합 (creative_analysis 수집 전이면 null)"
     )

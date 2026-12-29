@@ -9,6 +9,7 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
+from app.services.creative_analysis_service import SEASON_MEME_CHANNEL, aggregate_scores, select_posts_for_analysis
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.localization import (
     channel_label,
@@ -1102,6 +1103,165 @@ def build_keyword_trend_slide(
         bullets_json=bullets,
         visual_assets_json=cards,
         footnote=f"{KEYWORD_TREND_FOOTNOTE} · 검색어: {', '.join(terms[:4])} · {plat_summary}",
+    )
+
+
+CREATIVE_FOOTNOTE = (
+    "기준: SNS 장표 게시물의 썸네일·캡션·지표를 Claude가 5기준(비주얼·연출, 기획·스토리텔링, 시즌·문화 맥락, "
+    "밈·트렌드 활용, 참여·확산 유도) 1~5점으로 평가, 셀 = 묶음별 평균 반올림"
+)
+
+
+def _creative_fallback_headcopy(aggregate: dict[str, Any], brand_name: str) -> str:
+    """종합이 없을 때 — 자사와 다른 묶음의 평균 격차가 가장 큰 기준, 자사 평가가 없으면 최고 점수 기준."""
+    best_gap: tuple[float, str, str, float, float] | None = None
+    top: tuple[float, str, str] | None = None
+    for row in aggregate.get("rows") or []:
+        cells = {c["brand"]: c["avg"] for c in row.get("scores") or []}
+        for g, v in cells.items():
+            if top is None or v > top[0]:
+                top = (v, row["axis"], g)
+        own = cells.get(brand_name)
+        if own is None:
+            continue
+        for g, v in cells.items():
+            if g == brand_name:
+                continue
+            gap = v - own
+            if best_gap is None or gap > best_gap[0]:
+                best_gap = (gap, row["axis"], g, own, v)
+    if best_gap and best_gap[0] >= 0.5:
+        gap, axis, g, own, v = best_gap
+        return f"자사 {axis} {own:.1f}점 — {g} {v:.1f}점 대비 {gap:.1f}점 낮아 크리에이티브 보강 필요"
+    if top:
+        return f"{top[2]} 콘텐츠 {top[1]} {top[0]:.1f}점으로 크리에이티브 최고 수준"
+    return "SNS 콘텐츠 크리에이티브 5기준 비교"
+
+
+def build_creative_analysis_slide(
+    *,
+    project: Project,
+    order: int,
+    posts: list[SnsTopPost],
+    creative: dict[str, Any] | None,
+    asset_by_id: dict[str, MediaAsset],
+) -> SlideDraft | None:
+    """5기준 × 묶음(자사·경쟁사·키워드 발굴) 평균 히트맵 + 기준별 최고 사례 표 (평가 3건 이상일 때만)."""
+    analyses = (creative or {}).get("analyses") or {}
+    if not analyses:
+        return None
+    targets = select_posts_for_analysis(posts)
+    thumbs = {
+        p.post_url: asset_by_id[p.media_asset_id].local_path
+        for p in targets
+        if p.media_asset_id in asset_by_id and asset_by_id[p.media_asset_id].local_path
+    }
+    agg = aggregate_scores(targets, analyses, brand_name=project.brand_name, thumbnail_by_url=thumbs)
+    if agg["analyzed"] < 3 or not agg["groups"]:
+        return None
+    insight = (creative or {}).get("insight") or {}
+    # 표는 차트 옆 좁은 칸에 들어가므로 3열로 압축한다 (한 장에 5기준이 다 들어가게)
+    rows = [
+        [
+            b["label"],
+            f"{b['group']} · {SNS_PLATFORM_KO.get((b['platform'] or '').upper(), b['platform'])} {b['score']}점",
+            b["reason"] or "-",
+        ]
+        for b in agg["best"]
+    ]
+    patterns = [p for p in (insight.get("patterns") or []) if p][:3]
+    if patterns:
+        bullets = [
+            # Claude 가 이미 명사 종결로 쓴 문장 — 문체 변환('못함'→'불가' 등)을 하지 않는다
+            {"claim": p, "evidence_quote": None, "source_name": "크리에이티브 5기준 평가",
+             "source_url": None, "fact_id": None}
+            for p in patterns
+        ]
+    else:
+        bullets = [
+            {
+                "claim": polish_korean_ppt_style(f"{b['label']} 최고: {b['group']} {b['score']}점 — {b['reason']}"),
+                "evidence_quote": None,
+                "source_name": "크리에이티브 5기준 평가",
+                "source_url": b["post_url"],
+                "fact_id": None,
+            }
+            for b in agg["best"][:3]
+        ]
+    counts = " · ".join(f"{g} {n}건" for g, n in agg["group_counts"].items())
+    return SlideDraft(
+        project_id=project.id,
+        section_code=SectionCode.TREND_BENCHMARK.value,
+        slide_order=order,
+        slide_type="SNS_CREATIVE_ANALYSIS",
+        title="5-1. 트렌드 동향 분석 — SNS 콘텐츠 크리에이티브 5기준 비교 (자사·경쟁사·키워드 발굴)",
+        headcopy=insight.get("headcopy") or _creative_fallback_headcopy(agg, project.brand_name),
+        kpi_cards_json=[],
+        table_json={"headers": ["기준", "최고 평가 (묶음·플랫폼·점수)", "평가 근거"], "rows": rows},
+        visual_assets_json=[
+            {
+                "asset_type": "MARKETING_HEATMAP",
+                "title": "크리에이티브 5기준 × 묶음별 평균 (1~5점)",
+                "caption": "1~5점 = 미흡·약함·보통·우수·탁월, 묶음별 게시물 평가 평균",
+                "metadata": {"brands": agg["groups"], "rows": agg["rows"], "kind": "CREATIVE_5"},
+            }
+        ],
+        bullets_json=bullets,
+        footnote=f"{CREATIVE_FOOTNOTE} · 평가 {agg['analyzed']}건 ({counts})",
+    )
+
+
+def build_season_meme_slide(
+    *,
+    project: Project,
+    order: int,
+    creative: dict[str, Any] | None,
+) -> SlideDraft | None:
+    """시즌·문화 맥락·밈 활용 우수 사례 표 (리서치 인용 출처가 있는 사례 2건 이상일 때만)."""
+    cases = [c for c in ((creative or {}).get("insight") or {}).get("cases") or [] if c.get("source_url")]
+    if len(cases) < 2:
+        return None
+    # 자사 적용 시사점은 핵심 발견 띠(출처 URL 포함)로 보내고 표는 4열로 둔다 (한 장에 들어가게)
+    rows = [
+        [
+            f"{c['brand']} '{c['campaign']}'",
+            c.get("season_context") or "-",
+            c.get("meme_usage") or "-",
+            c.get("performance") or "공개 수치 없음",
+        ]
+        for c in cases
+    ]
+    bullets = [
+        {
+            "claim": f"{c['brand']}: {c.get('implication') or c.get('meme_usage')}",
+            "evidence_quote": None,
+            "source_name": "시즌·밈 우수 사례 리서치",
+            "source_url": c["source_url"],
+            "fact_id": None,
+        }
+        for c in cases[:3]
+    ]
+    brands = []
+    for c in cases:
+        if c["brand"] not in brands:
+            brands.append(c["brand"])
+    domains = []
+    for c in cases:
+        d = re.sub(r"^https?://(www\.)?", "", c["source_url"]).split("/")[0]
+        if d and d not in domains:
+            domains.append(d)
+    return SlideDraft(
+        project_id=project.id,
+        section_code=SectionCode.TREND_BENCHMARK.value,
+        slide_order=order,
+        slide_type="SEASON_MEME_CASES",
+        title="5-1. 트렌드 동향 분석 — 시즌·문화 맥락·밈 활용 우수 사례",
+        headcopy=f"{'·'.join(brands[:3])} 등 {len(cases)}개 사례 — 시즌·문화 맥락을 밈·참여 포맷으로 재해석해 확산",
+        kpi_cards_json=[],
+        table_json={"headers": ["브랜드·캠페인", "시즌·문화 맥락", "밈·트렌드 활용", "공개 성과"], "rows": rows},
+        visual_assets_json=[],
+        bullets_json=bullets,
+        footnote=f"출처: Perplexity 시즌·밈 우수 사례 리서치 ({', '.join(domains[:4])})",
     )
 
 
@@ -2733,6 +2893,8 @@ def build_trend_benchmark_section_slides(
     comp_sns: list[SnsTopPost] | None = None,
     keyword_sns: list[SnsTopPost] | None = None,
     asset_by_id: dict[str, MediaAsset] | None = None,
+    all_sns: list[SnsTopPost] | None = None,
+    creative: dict[str, Any] | None = None,
 ) -> tuple[list[SlideDraft], int]:
     """Build Part 5 (Trend & Benchmark Analysis): divider + social trend + cross-brand benchmark overview & cases."""
     slides: list[SlideDraft] = []
@@ -2741,9 +2903,10 @@ def build_trend_benchmark_section_slides(
         facts_by_sec.get(SectionCode.TREND_BENCHMARK.value, [])
         or facts_by_sec.get(SectionCode.CONSUMER.value, [])
     )
+    # 시즌·밈 리서치는 전용 장표에만 쓴다 (5-2·5-3 사례에 섞지 않음)
     trend_sources = [
         s for s in sources
-        if s.section_code == SectionCode.TREND_BENCHMARK.value
+        if s.section_code == SectionCode.TREND_BENCHMARK.value and s.channel != SEASON_MEME_CHANNEL
     ]
     target_label = (getattr(project, "target_audience", None) or "").strip() or f"{market_label(project)} 핵심 주요 고객"
     # 키워드 발굴 SNS 게시물 썸네일은 전용 장표에만 쓴다 (사례 이미지로 섞지 않음)
@@ -2817,6 +2980,18 @@ def build_trend_benchmark_section_slides(
     if keyword_slide is not None:
         slides.append(keyword_slide)
         order += 1
+
+    # 5-1. 크리에이티브 5기준 비교·시즌·밈 우수 사례 (크리에이티브 분석을 수집한 경우만)
+    for extra in (
+        build_creative_analysis_slide(
+            project=project, order=order, posts=all_sns or [], creative=creative, asset_by_id=asset_by_id or {}
+        ),
+        build_season_meme_slide(project=project, order=order + 1, creative=creative),
+    ):
+        if extra is not None:
+            extra.slide_order = order
+            slides.append(extra)
+            order += 1
 
     # 5-2. 유사 타겟·유사 카테고리 타 브랜드 마케팅 성공 사례 맵
     bench_evidence = [
