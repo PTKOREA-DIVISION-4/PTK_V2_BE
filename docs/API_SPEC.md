@@ -166,7 +166,7 @@
 #### 1) 다중 소스 비동기 수집 시작 & 부분 재시도
 - `POST /api/v1/projects/{project_id}/collections/run` (`Header: Idempotency-Key`)
   - Body (선택): `{ "force_refresh": false, "selected_sources": null }`
-  - Response (`202 Accepted`): `JobStatusResponse` (`id: job_id`, `subtasks` 6개: `perplexity_research`, `naver_datalab`, `sns_official_top5`, `creator_collab`, `community_voc`, `media_archiving`).
+  - Response (`202 Accepted`): `JobStatusResponse` (`id: job_id`, `subtasks` 6개: `perplexity_research`, `naver_datalab`, `sns_official_top5`, `creator_collab`, `keyword_trend`, `community_voc`, `media_archiving` 등 — 전체 목록은 `ALL_COLLECTION_SUBTASKS`).
 - `POST /api/v1/projects/{project_id}/collections/retry`
   - Body: `{ "subtask_keys": ["community_voc"], "force_refresh": true }`
   - `community_voc` 는 국내 커뮤니티·블로그·카페(Apify)와 함께 해외 커뮤니티 Reddit 검색(ScrapeCreators)도 수집한다. Reddit 자료는 `provider: "SCRAPECREATORS"`, `channel: "reddit"`, `section_code: "4_CONSUMER"` 로 저장되며, 제목·본문에 자사·경쟁사 브랜드 이름이 나오는 글만 남긴다. `metadata_json` 에 `brand_name`, `subreddit`, `score`(추천수), `num_comments` 가 들어간다. 인용문이 외국어이면 수집 단계에서 한국어로 번역해 `metadata_json.ko_quote` 에 저장한다 (원문 `evidence_quote` 는 그대로). 소비자 장표는 번역이 있으면 `(번역) …` 으로 인용한다.
@@ -174,6 +174,8 @@
   - `sns_official_top5` 는 공유 수(TikTok·Facebook 공유, X 리트윗+인용 / 인스타그램·유튜브는 미제공 0)와 급성장 지표를 함께 저장한다 (추가 API 호출 없음). 계정마다 기간 내 게시물 중앙값 대비 반응 2배 이상인 게시물을 최대 3건 골라 `rank_kind: "BREAKOUT"` 으로 따로 저장한다 (기간 내 게시물 5건 미만 계정은 판정 안 함). 누적 TOP 5 에 없는 급성장 게시물은 원문 자료로도 남는다 (`metadata_json.is_breakout: true`). 원문 `metadata_json` 에 `shares`, `views_per_day`, `breakout_ratio`, `engagement_rate_pct`, `growth_basis`(`views`|`reactions`) 가 들어간다.
   - 인스타그램(최대 4쪽)·틱톡(최대 5쪽)·유튜브(최대 2쪽)는 게시물 목록을 여러 쪽 받아 계정당 약 50건까지 수집한다 (쪽당 1크레딧). 쪽 대부분이 조사 기간 시작일보다 오래되면 거기서 멈춘다. 페이스북(4쪽)·X(1회)는 그대로다.
   - 수집할 때마다 기간 내 게시물 수치(조회·좋아요·댓글·공유)를 `sns_post_snapshots` 에 쌓는다 (재수집해도 지우지 않음). 수치 시각 `captured_at` 은 캐시 응답이면 캐시 저장 시각이며, 같은 시각 기록은 다시 남기지 않는다. 다음 수집 때 6시간 이상 앞선 가장 최근 스냅샷과 비교해 `recent_delta`(증가량), `recent_growth_pct`(증가율), `recent_interval_hours`(간격), `recent_growth_ratio`(하루 평균 증가량의 계정 중앙값 대비 배수)를 계산한다. 급성장(BREAKOUT) 판정은 누적 배수(`breakout_ratio`)와 최근 증가 배수 중 큰 값이 2배 이상인 게시물이다.
+  - `keyword_trend` 는 공식 계정 밖 일반 콘텐츠를 찾는다. 프로젝트 키워드 그룹(업종 → 자사 → 경쟁사 순, 최대 6개, 없으면 제품 카테고리·브랜드+제품명)으로 틱톡 키워드 검색(2쪽, 조사 기간 시작일을 덮는 `date_posted`, 좋아요순)과 유튜브 검색(1쪽, `uploadDate`, 인기순 — 게시 시각이 없는 쇼츠는 제외)을, 해시태그 최대 3개(입력값, 없으면 키워드에서 공백 제거)로 틱톡 해시태그 검색(2쪽)을 한다 (수집 1회 약 24크레딧). 캡션·해시태그에 검색어가 없는 결과, 기간 밖 게시물, 연락처(9자리 이상 숫자)를 넣은 홍보글, 조회 5만 이상인데 반응률 0.05% 미만인 광고 부스팅 게시물(반응 수를 주지 않는 유튜브 검색 결과는 제외)은 버리고, 하루 평균 조회 순(직전 수집 대비 최근 증가 배수 2배 이상이면 먼저)으로 상위 8건을 `rank_kind: "KEYWORD"`, `owner_type: "INDUSTRY"` 로 저장한다. 원문 자료는 `section_code: "5_TREND_BENCHMARK"`, `channel: "tiktok_keyword" | "youtube_keyword"`, `metadata_json` 에 `matched_term`, `author`, `author_followers`, `hashtags`, 성장 지표가 들어간다. 관련 검색 결과 전체는 스냅샷으로 쌓여 다음 수집의 최근 증가 계산에 쓰인다. 공식 SNS 재수집은 이 자료를 지우지 않는다.
+  - 키워드 발굴 게시물이 있으면 장표 생성 시 트렌드 섹션 5-1 해시태그 장표 다음에 `slide_type: "KEYWORD_SNS_TRENDS"` 장표(카드 최대 5개, `SNS_TOP5_CARD` — `metadata` 에 `rank_kind: "KEYWORD"`, `matched_term`, `author`, 성장 지표)가 추가된다.
   - 급성장 게시물이 있으면 장표 생성 시 `slide_type: "OWN_SNS_BREAKOUT"`(자사, 1-7 협업 장표 앞) · `"COMPETITOR_SNS_BREAKOUT"`(경쟁사, 3-4 SNS TOP 5 다음) 장표가 추가된다. 카드는 `SNS_TOP5_CARD` 이며 `metadata` 에 `rank_kind: "BREAKOUT"`, `breakout_ratio`, `views_per_day`, `shares`, `growth_basis`, `outside_cumulative_top`(누적 TOP 5 밖 여부), `recent_delta`·`recent_growth_pct`·`recent_interval_hours`·`recent_growth_ratio`, `breakout_reason`(`CUMULATIVE`|`RECENT` — 어느 배수가 컸는지) 이 들어간다.
 
 #### 2) 작업 진행률 폴링 / SSE 스트리밍 / 취소
@@ -221,7 +223,7 @@
 
 #### 6) 정량 데이터랩 & SNS TOP 5 전용 뷰 조회
 - `GET /api/v1/projects/{project_id}/datalab`: 검색어 트렌드·쇼핑 인사이트 시계열, **검색 점유율(`share_of_search_pct`)**, 증감률, 피크 시점, **`methodology_note`**.
-- `GET /api/v1/projects/{project_id}/sns-top5`: 기간 필터링된 `own_top_posts`, `competitor_top_posts`, `creator_collabs`, `breakout_posts`(급성장 게시물, 자사·경쟁사 — TOP 5 와 같은 게시물이 겹칠 수 있음) 및 로컬 아카이빙된 `media_asset` 정보.
+- `GET /api/v1/projects/{project_id}/sns-top5`: 기간 필터링된 `own_top_posts`, `competitor_top_posts`, `creator_collabs`, `breakout_posts`(급성장 게시물, 자사·경쟁사 — TOP 5 와 같은 게시물이 겹칠 수 있음), `keyword_posts`(키워드·해시태그 발굴 게시물 — `owner_type: "INDUSTRY"`, `brand_label` = 걸린 검색어, `rank_kind: "KEYWORD"`) 및 로컬 아카이빙된 `media_asset` 정보.
   - 게시물마다 `shares`(공유 수), `views_per_day`(게시 후 하루 평균 조회 — 조회 미제공 계정은 좋아요+댓글+공유), `breakout_ratio`(계정 기간 내 중앙값 대비 배수, 표본 부족 시 `null`), `growth_basis`(앞 두 지표의 기준 `views`|`reactions`), `recent_delta`·`recent_growth_pct`·`recent_interval_hours`·`recent_growth_ratio`(직전 수집 대비 — 직전 수집이 없으면 `null`), `rank_kind`(`TOP`|`BREAKOUT`) 가 추가됐다. 기존 필드는 그대로다.
 
 ---

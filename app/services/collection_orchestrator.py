@@ -36,6 +36,15 @@ from app.services.localization import refine_channel
 from app.services.press_relevance_service import extract_url_date, normalize_press_date, split_snippet_date
 from app.services.project_labels import market_label
 from app.services.research_query_planner import build_perplexity_queries
+from app.services.keyword_trend_service import (
+    KEYWORD_CHANNEL_SUFFIX,
+    KEYWORD_OWNER_TYPE,
+    KEYWORD_RANK_KIND,
+    build_keyword_targets,
+    is_relevant,
+    rank_keyword_posts,
+    search_windows,
+)
 from app.services.sns_ranking_service import RECENT_MIN_INTERVAL_HOURS, SnsRankingService
 
 logger = logging.getLogger(__name__)
@@ -67,6 +76,7 @@ ALL_COLLECTION_SUBTASKS: list[tuple[str, str]] = [
     ("naver_datalab", "네이버 데이터랩 검색어 트렌드·쇼핑 인사이트 정량 수집"),
     ("sns_official_top5", "자사·경쟁사 공식 SNS 채널 지표 및 기간 내 TOP 5 추출"),
     ("creator_collab", "크리에이터 협업 콘텐츠 및 시딩 레퍼런스 수집"),
+    ("keyword_trend", "키워드·해시태그 기반 틱톡·유튜브 인기·급성장 콘텐츠 발굴"),
     ("community_voc", "국내 커뮤니티·블로그·카페·리뷰 및 해외 커뮤니티(Reddit) 실소비자 VOC 수집"),
     ("news_press", "자사·경쟁사 언론 보도 기사 및 월별·주제별 PR 동향 수집"),
     ("kosis_stats", "통계청 KOSIS 산업 통계 수집"),
@@ -567,6 +577,8 @@ class CollectionOrchestrator:
             tasks.append(self._run_sns_official_top5(ctx, project, force_refresh))
         if "creator_collab" in key_set:
             tasks.append(self._run_creator_collab(ctx, project, force_refresh))
+        if "keyword_trend" in key_set:
+            tasks.append(self._run_keyword_trend(ctx, project, force_refresh))
         if "community_voc" in key_set:
             tasks.append(self._run_community_voc(ctx, project, force_refresh))
         if "news_press" in key_set:
@@ -1190,12 +1202,15 @@ class CollectionOrchestrator:
                         RawSourceItem.project_id == project.id,
                         RawSourceItem.provider == "SCRAPECREATORS",
                         RawSourceItem.channel != REDDIT_CHANNEL,  # Reddit 반응은 소비자 반응 단계가 관리
+                        # 키워드 발굴 자료는 keyword_trend 단계가 관리
+                        RawSourceItem.channel.notlike(f"%{KEYWORD_CHANNEL_SUFFIX}"),
                         new_items=raw_sources,
                     )
                     await session.execute(
                         delete(SnsTopPost).where(
                             SnsTopPost.project_id == project.id,
                             SnsTopPost.brand_label != collab_label,
+                            SnsTopPost.rank_kind != KEYWORD_RANK_KIND,
                         )
                     )
                     session.add_all(top_entities)
@@ -1437,6 +1452,178 @@ class CollectionOrchestrator:
                 )
         except Exception as exc:
             logger.debug("Competitor SNS auto-discovery skipped for %s: %s", project.id, exc)
+
+    async def _run_keyword_trend(
+        self, ctx: JobContext, project: Project, force_refresh: bool
+    ) -> None:
+        """키워드·해시태그로 공식 계정 밖 틱톡·유튜브 게시물을 모아 인기·급성장 순 상위를 저장한다."""
+        key = "keyword_trend"
+        await ctx.update_subtask(key, status="RUNNING", progress_pct=10, log_message="키워드·해시태그 콘텐츠 검색 시작")
+        client = ScrapeCreatorsClient()
+        try:
+            keywords, hashtags = build_keyword_targets(project)
+            if not keywords and not hashtags:
+                await ctx.update_subtask(
+                    key, status="COMPLETED", progress_pct=100, collected_count=0,
+                    log_message="검색할 키워드가 없어 건너뛰었습니다.",
+                )
+                return
+            tt_window, yt_window = search_windows(project.period_start, utcnow_naive().date())
+            calls: list[tuple[str, str, Any]] = []
+            for kw in keywords:
+                calls.append((kw, "틱톡 키워드", client.search_tiktok_keyword(query=kw, date_posted=tt_window, force_refresh=force_refresh)))
+                calls.append((kw, "유튜브", client.search_youtube_videos(query=kw, upload_date=yt_window, force_refresh=force_refresh)))
+            for tag in hashtags:
+                calls.append((f"#{tag}", "틱톡 해시태그", client.search_tiktok_hashtag(hashtag=tag, force_refresh=force_refresh)))
+
+            results: list[tuple[str, list[dict[str, Any]]]] = []
+            fetched_times: list[datetime] = []
+            failures = 0
+            for idx, (term, label, coro) in enumerate(calls, start=1):
+                try:
+                    posts, fetched_at = await coro
+                    results.append((term, posts))
+                    fetched_times.append(fetched_at)
+                    msg = f"{label} '{term}' {len(posts)}건 ({idx}/{len(calls)})"
+                except Exception as exc:
+                    failures += 1
+                    logger.warning("Keyword trend search failed (%s %s): %s", label, term, exc)
+                    msg = f"{label} '{term}' 실패 ({idx}/{len(calls)})"
+                await ctx.update_subtask(key, progress_pct=10 + int(idx / len(calls) * 70), log_message=msg)
+
+            if not results:
+                raise RuntimeError("키워드·해시태그 검색이 모두 실패했습니다.")
+
+            fetched_at = min(fetched_times) if fetched_times else utcnow_naive()
+            history = await self._load_snapshot_history(project.id)
+            previous = _previous_snapshots(history, fetched_at)
+            ranked = rank_keyword_posts(
+                results,
+                period_start=project.period_start,
+                period_end=project.period_end,
+                now=fetched_at,
+                previous=previous,
+            )
+            sec = SectionCode.TREND_BENCHMARK.value
+            raw_items: list[RawSourceItem] = []
+            entities: list[SnsTopPost] = []
+            for post in ranked:
+                caption = clean_sns_text(post.get("caption"))
+                url = sanitize_source_url(post.get("post_url"))
+                if not url:
+                    continue
+                term = str(post.get("matched_term") or "")[:120]
+                author = str(post.get("author") or "")[:160]
+                content_body = caption or "(본문 없음)"
+                quote = extract_best_evidence_quote(content_body) or content_body[:180]
+                spans, _ = compute_highlight_spans(content_body, quote)
+                raw_items.append(
+                    RawSourceItem(
+                        project_id=project.id,
+                        section_code=sec,
+                        provider="SCRAPECREATORS",
+                        channel=f"{post['platform'].lower()}{KEYWORD_CHANNEL_SUFFIX}",
+                        title=f"[{term} 인기·급성장 {post['rank_order']}] {caption[:60]}",
+                        content=content_body,
+                        source_url=url,
+                        author=author or None,
+                        published_at=post.get("published_at"),
+                        evidence_quote=quote,
+                        highlight_spans=spans,
+                        sentiment="NEUTRAL",
+                        review_status="PENDING",
+                        metadata_json={
+                            "views": post["views"],
+                            "likes": post["likes"],
+                            "comments": post["comments"],
+                            **_growth_meta(post),
+                            "thumbnail_url": post.get("thumbnail_url"),
+                            "matched_term": term,
+                            "author": author,
+                            "author_followers": int(post.get("author_followers") or 0),
+                            "hashtags": (post.get("hashtags") or [])[:8],
+                            "is_keyword_trend": True,
+                        },
+                    )
+                )
+                entities.append(
+                    SnsTopPost(
+                        project_id=project.id,
+                        owner_type=KEYWORD_OWNER_TYPE,
+                        brand_label=term or "키워드",
+                        platform=post["platform"],
+                        post_url=url,
+                        caption=caption,
+                        published_at=post.get("published_at") or utcnow_naive(),
+                        views=post["views"],
+                        likes=post["likes"],
+                        comments=post["comments"],
+                        engagement_score=post["engagement_score"],
+                        rank_order=post["rank_order"],
+                        shares=int(post.get("shares") or 0),
+                        views_per_day=post.get("views_per_day"),
+                        breakout_ratio=post.get("breakout_ratio"),
+                        growth_basis=post.get("growth_basis"),
+                        **_recent_fields(post),
+                        rank_kind=KEYWORD_RANK_KIND,
+                        is_creator_collab=post["is_creator_collab"],
+                        key_takeaway=(f"@{author} | " if author else "") + f"'{term}' 검색"[:480],
+                    )
+                )
+            # 다음 수집의 최근 증가 계산을 위해 관련 검색 결과 전체(기간 내)를 스냅샷으로 남긴다
+            relevant_by_url: dict[str, dict[str, Any]] = {}
+            for term, posts in results:
+                for p in posts:
+                    url = str(p.get("post_url") or "")
+                    if url and url not in relevant_by_url and is_relevant(p, term):
+                        relevant_by_url[url] = p
+            relevant_pool = list(relevant_by_url.values())
+            snapshots: list[SnsPostSnapshot] = []
+            for plat in sorted({str(p.get("platform") or "TIKTOK").upper() for p in relevant_pool}):
+                snapshots.extend(
+                    _snapshot_rows(
+                        project=project,
+                        owner_type=KEYWORD_OWNER_TYPE,
+                        brand_label="키워드",
+                        platform=plat,
+                        posts=[p for p in relevant_pool if str(p.get("platform") or "TIKTOK").upper() == plat],
+                        fetched_at=fetched_at,
+                        history=history,
+                    )
+                )
+
+            async with self._db_write_lock:
+                async with self.session_factory() as session:
+                    await replace_source_items(
+                        session,
+                        RawSourceItem.project_id == project.id,
+                        RawSourceItem.provider == "SCRAPECREATORS",
+                        RawSourceItem.channel.like(f"%{KEYWORD_CHANNEL_SUFFIX}"),
+                        new_items=raw_items,
+                    )
+                    await session.execute(
+                        delete(SnsTopPost).where(
+                            SnsTopPost.project_id == project.id,
+                            SnsTopPost.rank_kind == KEYWORD_RANK_KIND,
+                        )
+                    )
+                    session.add_all(entities)
+                    session.add_all(snapshots)
+                    await session.commit()
+
+            msg = (
+                f"키워드 {len(keywords)}개·해시태그 {len(hashtags)}개 검색 → 관련 게시물 {len(relevant_pool)}건 중 기간 내 "
+                f"인기·급성장 {len(entities)}건 저장"
+            )
+            if failures:
+                msg += f" (검색 {failures}건 실패)"
+            await ctx.update_subtask(
+                key, status="COMPLETED", progress_pct=100, collected_count=len(entities), log_message=msg
+            )
+        except Exception as exc:
+            await ctx.update_subtask(
+                key, status="FAILED", progress_pct=100, error_message=str(exc), log_message=f"실패: {exc}"
+            )
 
     async def _run_creator_collab(
         self, ctx: JobContext, project: Project, force_refresh: bool
@@ -1724,7 +1911,7 @@ class CollectionOrchestrator:
                 }
 
                 for post in posts:
-                    rank_label = "급성장" if post.rank_kind == "BREAKOUT" else "TOP"
+                    rank_label = {"BREAKOUT": "급성장", "KEYWORD": "키워드"}.get(post.rank_kind, "TOP")
                     candidate_urls: list[str] = []
                     raw_url = url_by_post_url.get(post.post_url)
                     if raw_url:

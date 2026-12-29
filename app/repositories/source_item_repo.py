@@ -158,10 +158,10 @@ class SourceItemRepository:
     async def list_sns_top_posts(
         self, project_id: str, *, include_breakout: bool = False
     ) -> list[SnsTopPost]:
-        """누적 TOP 5(+협업) 게시물. include_breakout=True 면 급성장(BREAKOUT) 게시물도 함께 준다."""
+        """누적 TOP 5(+협업) 게시물. include_breakout=True 면 급성장(BREAKOUT)·키워드 발굴(KEYWORD) 게시물도 함께 준다."""
         stmt = select(SnsTopPost).where(SnsTopPost.project_id == project_id)
         if not include_breakout:
-            stmt = stmt.where(SnsTopPost.rank_kind != "BREAKOUT")
+            stmt = stmt.where(SnsTopPost.rank_kind == "TOP")
         stmt = stmt.order_by(
             SnsTopPost.rank_kind.desc(), SnsTopPost.owner_type, SnsTopPost.brand_label, SnsTopPost.rank_order
         )
