@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -66,8 +67,17 @@ class AnthropicClient(BaseApiClient):
         user_prompt: str,
         max_tokens: int = 4096,
         force_refresh: bool = False,
+        user_content: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        """JSON 응답 요청. user_content 를 주면 user_prompt 대신 그 블록(텍스트·이미지 섞기)을 보낸다."""
         self._ensure_key()
+        content: str | list[dict[str, Any]] = user_content if user_content else user_prompt
+        # 이미지(base64)는 캐시 키에 통째로 넣지 않고 해시만 쓴다
+        cache_user = (
+            hashlib.sha256(json.dumps(user_content, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+            if user_content
+            else user_prompt
+        )
         headers = {
             "x-api-key": self.api_key,
             "anthropic-version": "2023-06-01",
@@ -78,7 +88,7 @@ class AnthropicClient(BaseApiClient):
             "max_tokens": max_tokens,
             "thinking": {"type": "between_tools"},
             "system": system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": [{"role": "user", "content": content}],
         }
 
         last_err: Exception | None = None
@@ -91,7 +101,7 @@ class AnthropicClient(BaseApiClient):
                 cache_key_params={
                     "model": self.model,
                     "system": system_prompt,
-                    "user": user_prompt,
+                    "user": cache_user,
                     "attempt": attempt,
                 },
                 force_refresh=force_refresh or attempt > 0,
@@ -108,7 +118,7 @@ class AnthropicClient(BaseApiClient):
             except (json.JSONDecodeError, ValueError) as exc:
                 last_err = exc
                 payload["messages"] = [
-                    {"role": "user", "content": user_prompt},
+                    {"role": "user", "content": content},
                     {"role": "assistant", "content": combined},
                     {
                         "role": "user",

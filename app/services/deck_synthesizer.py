@@ -511,6 +511,7 @@ class DeckSynthesizer:
         sns_posts: list[SnsTopPost],
         media_assets: list[MediaAsset],
         split_mode: SummarySplitMode,
+        creative: dict[str, Any] | None = None,
         on_blueprint_ready: Callable[[list[SlideDraft]], Awaitable[None]] | None = None,
         on_batch_start: Callable[[str, str], Awaitable[None]] | None = None,
         on_batch_complete: Callable[[str, str, list[SlideDraft], Exception | None], Awaitable[None]] | None = None,
@@ -523,6 +524,7 @@ class DeckSynthesizer:
             sns_posts=sns_posts,
             media_assets=media_assets,
             split_mode=split_mode,
+            creative=creative,
         )
         for slide in deck:
             if not slide.id:

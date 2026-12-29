@@ -6,7 +6,14 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsTopPost
+from app.models.collection import (
+    CreativeInsight,
+    DataLabSeries,
+    MediaAsset,
+    RawSourceItem,
+    SnsCreativeAnalysis,
+    SnsTopPost,
+)
 
 
 class SourceItemRepository:
@@ -166,6 +173,26 @@ class SourceItemRepository:
             SnsTopPost.rank_kind.desc(), SnsTopPost.owner_type, SnsTopPost.brand_label, SnsTopPost.rank_order
         )
         return list((await self.session.execute(stmt)).scalars().all())
+
+    async def get_creative_bundle(self, project_id: str) -> dict:
+        """크리에이티브 평가(게시물 주소별)와 종합(공통 패턴·시즌·밈 사례). 없으면 빈 값."""
+        rows = (
+            await self.session.execute(select(SnsCreativeAnalysis).where(SnsCreativeAnalysis.project_id == project_id))
+        ).scalars().all()
+        insight = (
+            await self.session.execute(
+                select(CreativeInsight)
+                .where(CreativeInsight.project_id == project_id)
+                .order_by(CreativeInsight.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return {
+            "analyses": {
+                r.post_url: {"scores": r.scores, "summary": r.summary, "used_image": r.used_image} for r in rows
+            },
+            "insight": dict(insight.payload) if insight else {},
+        }
 
     async def list_media_assets(self, project_id: str) -> list[MediaAsset]:
         stmt = select(MediaAsset).where(MediaAsset.project_id == project_id)
