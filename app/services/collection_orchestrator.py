@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
 from app.services.text_cleanup import clean_evidence_quote, clean_sns_text, sanitize_source_url
+from app.services.translation_service import translate_quotes_to_korean
 from app.core.exceptions import NotFoundError
 from app.core.job_manager import KST, JobContext, JobManager
 from app.integrations.anthropic_client import AnthropicClient
@@ -1385,6 +1386,11 @@ class CollectionOrchestrator:
                 await ctx.update_subtask(key, log_message="해외 커뮤니티(Reddit) 검색 실패로 건너뜀")
                 return []
             items = reddit_rows_to_sources(project.id, rows_by_query, brand_names)
+            claude = AnthropicClient()
+            if items and claude.is_configured():
+                translated = await translate_quotes_to_korean(items, claude)
+                if translated:
+                    await ctx.update_subtask(key, log_message=f"해외 커뮤니티 인용문 {translated}건 한국어 번역")
             async with self._db_write_lock:
                 async with self.session_factory() as session:
                     await replace_source_items(

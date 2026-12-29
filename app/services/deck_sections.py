@@ -35,6 +35,7 @@ from app.services.evidence_map import (
 )
 from app.services.project_labels import market_label
 from app.services.sns_ranking_service import SnsRankingService
+from app.services.translation_service import KO_QUOTE_KEY, TRANSLATION_MARK
 from app.services.text_cleanup import SNS_BLANK_GLYPH_RE, clean_sns_text
 
 PART_LABELS: dict[str, tuple[str, str]] = {
@@ -55,6 +56,27 @@ MARKETING_6_AXES: tuple[tuple[str, list[str]], ...] = (
     ("입소문, 커뮤니티", ["후기", "커뮤니티", "블로그", "카페", "입소문", "바이럴"]),
     ("미디어, 홍보", ["보도", "뉴스", "팝업", "기사", "런칭", "언론"]),
 )
+
+# 인스타그램·유튜브 외에 자사 TOP 5 장표를 따로 만드는 플랫폼 (게시물이 있을 때만)
+GLOBAL_OWN_SNS_PLATFORMS = ("TIKTOK", "X", "FACEBOOK")
+SNS_PLATFORM_KO = {"TIKTOK": "틱톡", "X": "X", "FACEBOOK": "페이스북"}
+
+
+def voc_quote_text(src: RawSourceItem) -> str:
+    """장표 인용문: 해외 원문은 한국어 번역에 (번역) 표시, 그 밖에는 원문 인용."""
+    ko = (src.metadata_json or {}).get(KO_QUOTE_KEY) if isinstance(src.metadata_json, dict) else None
+    if ko:
+        return f"{TRANSLATION_MARK} {ko}"
+    return src.evidence_quote or src.title or ""
+
+
+def voc_full_text(src: RawSourceItem) -> str:
+    """펼쳐 보기용 전문: 번역이 있으면 번역 뒤에 원문을 붙인다."""
+    ko = (src.metadata_json or {}).get(KO_QUOTE_KEY) if isinstance(src.metadata_json, dict) else None
+    original = src.evidence_quote or src.content or src.title or ""
+    if ko:
+        return f"{TRANSLATION_MARK} {ko} (원문: {original})"
+    return original
 
 
 def score_to_marketing_grade(score: int) -> str:
@@ -1258,6 +1280,45 @@ def build_own_section_slides(
     )
     order += 1
 
+    # 1-6. 글로벌·숏폼 공식 계정 TOP 5 — 게시물이 수집된 플랫폼만 장표를 만든다 (국내 프로젝트 구성은 그대로)
+    for plat in GLOBAL_OWN_SNS_PLATFORMS:
+        plat_posts = [p for p in own_sns if p.platform.upper() == plat]
+        if not plat_posts:
+            continue
+        plat_label = SNS_PLATFORM_KO[plat]
+        plat_followers = own_followers_by_plat.get(plat)
+        plat_anomaly = SnsRankingService.analyze_sns_anomalies(plat_posts, follower_count=plat_followers)
+        plat_cards = _sns_cards_for_posts(
+            plat_posts,
+            asset_by_id,
+            follower_count=plat_followers,
+            transcript_by_url=transcript_by_url,
+        )
+        if plat_cards:
+            plat_cards[0]["metadata"]["anomaly"] = plat_anomaly
+        plat_bullets = _sns_bullets_for_posts(
+            plat_posts,
+            empty_claim="자사 공식 채널 규모는 1-4 채널 현황에서 확인",
+            platform_label=plat,
+        )
+        slides.append(
+            SlideDraft(
+                project_id=project.id,
+                section_code=SectionCode.OWN.value,
+                slide_order=order,
+                slide_type="OWN_SNS_TOP5",
+                title=f"1-6. 자사 분석 — 공식 {plat_label} 기간 내 인기 게시물 TOP 5",
+                headcopy=(
+                    f"자사 {plat_label} 최고 반응 {format_post_metrics_caption(plat_posts[0])} ({plat_anomaly['account_archetype']}) — 고성과 포맷·참여율 진단"
+                ),
+                kpi_cards_json=[],
+                bullets_json=plat_bullets,
+                visual_assets_json=plat_cards,
+                footnote=f"기준: 설정 기간 내 자사 {plat_label} 게시물 반응 지수 정렬 TOP 5 (ScrapeCreators)",
+            )
+        )
+        order += 1
+
     # 1-7. 크리에이터 협업 & 캠페인 — 표 대신 TOP 5와 같은 썸네일 카드, 1번 카드 강조
     collab_cards = _sns_cards_for_posts(collab_sns, asset_by_id, transcript_by_url=transcript_by_url)
     for c_idx, card in enumerate(collab_cards):
@@ -1954,12 +2015,12 @@ def build_competitor_section_slides(
         s
         for s in sources
         if any(c.brand_name.lower() in f"{s.title or ''} {s.evidence_quote or ''}".lower() for c in project.competitors[:4])
-        and (s.evidence_quote or s.title)
+        and voc_quote_text(s)
     ]
     comp_voc_bubbles = [
         {
             "source": channel_label(s.channel) if s.channel else "소비자 반응",
-            "quote": smart_truncate(clean_slide_text(s.evidence_quote or s.title), 68),
+            "quote": smart_truncate(clean_slide_text(voc_quote_text(s)), 68),
             "tone": "positive" if s.sentiment == "POSITIVE" else "neutral",
         }
         for s in comp_voc_pool[:3]
@@ -2134,8 +2195,8 @@ def build_consumer_section_slides(
     voice_rows: list[list[str]] = []
     voc_evidence_items: list[dict[str, Any]] = []
     for i in range(max(len(pos_quotes), len(neg_quotes), 1)):
-        pq = smart_truncate(pos_quotes[i].evidence_quote or pos_quotes[i].title, 110) if i < len(pos_quotes) else ""
-        nq = smart_truncate(neg_quotes[i].evidence_quote or neg_quotes[i].title, 110) if i < len(neg_quotes) else ""
+        pq = smart_truncate(voc_quote_text(pos_quotes[i]), 110) if i < len(pos_quotes) else ""
+        nq = smart_truncate(voc_quote_text(neg_quotes[i]), 110) if i < len(neg_quotes) else ""
         p_cell = f"[{channel_label(pos_quotes[i].channel)}] {pq}" if pq else ""
         n_cell = f"[{channel_label(neg_quotes[i].channel)}] {nq}" if nq else ""
         if p_cell or n_cell:
@@ -2148,7 +2209,7 @@ def build_consumer_section_slides(
                     "channel": channel_label(ps.channel),
                     "title": clean_slide_text(ps.title)[:100],
                     "quote": pq,
-                    "full_content": clean_slide_text(ps.evidence_quote or ps.content or ps.title)[:360],
+                    "full_content": clean_slide_text(voc_full_text(ps))[:360],
                     "source_url": ps.source_url,
                     "published_at": ps.published_at.strftime("%Y-%m-%d") if ps.published_at else None,
                     "thumbnail_path": next(
@@ -2165,7 +2226,7 @@ def build_consumer_section_slides(
                     "channel": channel_label(ns.channel),
                     "title": clean_slide_text(ns.title)[:100],
                     "quote": nq,
-                    "full_content": clean_slide_text(ns.evidence_quote or ns.content or ns.title)[:360],
+                    "full_content": clean_slide_text(voc_full_text(ns))[:360],
                     "source_url": ns.source_url,
                     "published_at": ns.published_at.strftime("%Y-%m-%d") if ns.published_at else None,
                     "thumbnail_path": next(
@@ -2223,7 +2284,7 @@ def build_consumer_section_slides(
     own_sent_rows: list[list[str]] = []
     own_sent_evidence: list[dict[str, Any]] = []
     for s in own_pos_srcs:
-        q = smart_truncate(clean_slide_text(s.evidence_quote or s.title), 74)
+        q = smart_truncate(clean_slide_text(voc_quote_text(s)), 74)
         own_sent_rows.append(["긍정", "만족 요인", q or "-", channel_label(s.channel)])
         own_sent_evidence.append(
             {
@@ -2231,7 +2292,7 @@ def build_consumer_section_slides(
                 "channel": channel_label(s.channel),
                 "title": clean_slide_text(s.title)[:100],
                 "quote": q,
-                "full_content": clean_slide_text(s.evidence_quote or s.content or s.title)[:360],
+                "full_content": clean_slide_text(voc_full_text(s))[:360],
                 "source_url": s.source_url,
                 "thumbnail_path": next(
                     (a.local_path for a in (getattr(s, "media_assets", None) or []) if a.is_valid and a.local_path),
@@ -2240,7 +2301,7 @@ def build_consumer_section_slides(
             }
         )
     for s in own_neg_srcs:
-        q = smart_truncate(clean_slide_text(s.evidence_quote or s.title), 74)
+        q = smart_truncate(clean_slide_text(voc_quote_text(s)), 74)
         own_sent_rows.append(["부정", "불만·이탈 요인", q or "-", channel_label(s.channel)])
         own_sent_evidence.append(
             {
@@ -2248,7 +2309,7 @@ def build_consumer_section_slides(
                 "channel": channel_label(s.channel),
                 "title": clean_slide_text(s.title)[:100],
                 "quote": q,
-                "full_content": clean_slide_text(s.evidence_quote or s.content or s.title)[:360],
+                "full_content": clean_slide_text(voc_full_text(s))[:360],
                 "source_url": s.source_url,
                 "thumbnail_path": next(
                     (a.local_path for a in (getattr(s, "media_assets", None) or []) if a.is_valid and a.local_path),
@@ -2333,8 +2394,8 @@ def build_consumer_section_slides(
         comp_brand_rows.append(
             [
                 b,
-                smart_truncate(pos_sample.evidence_quote or pos_sample.title, 48) if pos_sample else "-",
-                smart_truncate(neg_sample.evidence_quote or neg_sample.title, 48) if neg_sample else "-",
+                smart_truncate(voc_quote_text(pos_sample), 48) if pos_sample else "-",
+                smart_truncate(voc_quote_text(neg_sample), 48) if neg_sample else "-",
                 "-",
             ]
         )
@@ -2480,8 +2541,8 @@ def build_trend_benchmark_section_slides(
         {
             "channel": channel_label(s.channel),
             "title": clean_slide_text(s.title)[:100],
-            "quote": smart_truncate(clean_slide_text(s.evidence_quote or s.title), 110),
-            "full_content": clean_slide_text(s.evidence_quote or s.content or s.title)[:360],
+            "quote": smart_truncate(clean_slide_text(voc_quote_text(s)), 110),
+            "full_content": clean_slide_text(voc_full_text(s))[:360],
             "source_url": s.source_url,
             "thumbnail_path": next(
                 (a.local_path for a in (getattr(s, "media_assets", None) or []) if a.is_valid and a.local_path),
