@@ -22,6 +22,8 @@ from app.models.project import Project
 from app.schemas.common import SectionCode
 from app.services.evidence_map import is_voc_source
 from app.services.project_labels import market_label
+from app.services.text_cleanup import clean_evidence_quote
+from app.services.translation_service import KO_QUOTE_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -32,13 +34,20 @@ def _clean_text(text: str | None) -> str:
 
 VOC_META_KEY = "voc"
 VOC_BATCH_SIZE = 50
-VOC_SNIPPET_MAX = 220
+VOC_SNIPPET_MAX = 400  # 반응 문장을 뽑을 수 있게 발췌를 넉넉히 (#154)
 VOC_KEYWORD_MAX = 12
 VOC_SENTIMENTS = ("POSITIVE", "NEGATIVE", "NEUTRAL", "MIXED")
 POLARITY_POSITIVE = "POSITIVE"
 POLARITY_NEGATIVE = "NEGATIVE"
 # 대표 발화로 쓰려면 인용문이 이 정도는 돼야 한다 (짧은 감탄사 제외)
 QUOTE_MIN_CHARS = 20
+QUOTE_MAX_CHARS = 120
+# AI 가 원문에서 그대로 뽑은 반응 문장의 길이 범위 (#154)
+REACTION_MIN_CHARS = 8
+REACTION_MAX_CHARS = 140
+# 키워드 순위 장표: 이 건수 이상 언급된 키워드만, 같은 방향 발화가 이 수 미만이면 표본 적음
+KEYWORD_MIN_COUNT = 2
+SMALL_SAMPLE_TOTAL = 10
 
 CLASSIFY_SYSTEM_PROMPT = (
     "너는 한국 소비자 커뮤니티·블로그 글을 분석하는 마케팅 리서처다. "
@@ -91,13 +100,35 @@ def _set_label(src: RawSourceItem, label: dict[str, Any]) -> None:
     src.sentiment = label["sentiment"]
 
 
+def source_text(src: RawSourceItem) -> str:
+    """판정 입력이자 반응 문장 대조 기준. 본문 발췌가 인용문보다 길면 본문을 쓴다 (블로그 화면 문구 제거)."""
+    quote = clean_evidence_quote(src.evidence_quote) or ""
+    content = clean_evidence_quote(src.content) or ""
+    base = content if len(content) > len(quote) else quote
+    return _clean_text(base)[:VOC_SNIPPET_MAX]
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[\s\"'“”‘’]+", "", text or "")
+
+
+def verify_reaction_quote(quote: str, text: str) -> str:
+    """AI 가 뽑은 반응 문장이 원문에 그대로 있을 때만 돌려준다 (공백·따옴표 차이는 무시). 지어낸 인용 방지."""
+    q = _clean_text(quote).strip("\"'“”‘’ ")
+    if not (REACTION_MIN_CHARS <= len(q) <= REACTION_MAX_CHARS):
+        return ""
+    return q if _norm(q) and _norm(q) in _norm(text) else ""
+
+
+REACTION_RULE = (
+    "quote: POSITIVE·NEGATIVE·MIXED 면 글쓴이의 반응(좋은 점·아쉬운 점)이 드러난 문장 하나를 text 에서 글자 그대로 복사 "
+    f"({REACTION_MIN_CHARS}~{REACTION_MAX_CHARS}자, 고치거나 요약하지 말 것). MIXED 면 아쉬움 쪽 문장. NEUTRAL 이면 빈 문자열."
+)
+
+
 def build_classify_prompt(project: Project, batch: list[RawSourceItem]) -> str:
     items = [
-        {
-            "i": idx,
-            "title": _clean_text(src.title)[:100],
-            "text": _clean_text(src.evidence_quote or src.content or "")[:VOC_SNIPPET_MAX],
-        }
+        {"i": idx, "title": _clean_text(src.title)[:100], "text": source_text(src)}
         for idx, src in enumerate(batch)
     ]
     return (
@@ -106,9 +137,29 @@ def build_classify_prompt(project: Project, batch: list[RawSourceItem]) -> str:
         "1. sentiment: 글쓴이가 제품·브랜드에 보인 반응. POSITIVE(만족·추천) | NEGATIVE(불만·우려·이탈) | "
         "MIXED(장점과 아쉬움이 함께) | NEUTRAL(정보 공유·질문·광고처럼 평가가 없음) 중 하나.\n"
         "2. keyword: 글쓴이가 반응한 핵심 속성 하나를 2~8자 한국어 명사구로 (예: 흡입력, 소음, 가격, 배터리 지속, 디자인). "
-        "MIXED 면 아쉬움 쪽 속성, NEUTRAL 이면 빈 문자열. 브랜드명은 키워드로 쓰지 않는다.\n\n"
+        "MIXED 면 아쉬움 쪽 속성, NEUTRAL 이면 빈 문자열. 브랜드명은 키워드로 쓰지 않는다.\n"
+        f"3. {REACTION_RULE}\n\n"
         f"게시글:\n{json.dumps(items, ensure_ascii=False)}\n\n"
-        '반환 형식: {"items": [{"i": 0, "sentiment": "POSITIVE", "keyword": "흡입력"}]}'
+        '반환 형식: {"items": [{"i": 0, "sentiment": "POSITIVE", "keyword": "흡입력", "quote": "흡입력이 확실히 세요"}]}'
+    )
+
+
+def build_quote_prompt(batch: list[RawSourceItem]) -> str:
+    """이미 판정된 비중립 게시글에 반응 문장만 보충 (#154 이전 판정분)."""
+    items = [
+        {
+            "i": idx,
+            "sentiment": (voc_label(src) or {}).get("sentiment"),
+            "keyword": voc_theme(src),
+            "text": source_text(src),
+        }
+        for idx, src in enumerate(batch)
+    ]
+    return (
+        "아래 소비자 게시글마다 sentiment·keyword 에 해당하는 반응 문장을 하나씩 뽑아줘.\n"
+        f"{REACTION_RULE}\n\n"
+        f"게시글:\n{json.dumps(items, ensure_ascii=False)}\n\n"
+        '반환 형식: {"items": [{"i": 0, "quote": "..."}]}'
     )
 
 
@@ -127,9 +178,25 @@ def parse_classifications(res: dict[str, Any], batch: list[RawSourceItem]) -> di
         if sentiment not in VOC_SENTIMENTS:
             continue
         keyword = _clean_text(str(item.get("keyword") or ""))[:VOC_KEYWORD_MAX]
+        quote = verify_reaction_quote(str(item.get("quote") or ""), source_text(batch[idx]))
         if sentiment == "NEUTRAL":
-            keyword = ""
-        out[batch[idx].id] = {"sentiment": sentiment, "keyword": keyword}
+            keyword, quote = "", ""
+        out[batch[idx].id] = {"sentiment": sentiment, "keyword": keyword, "quote": quote}
+    return out
+
+
+def parse_quotes(res: dict[str, Any], batch: list[RawSourceItem]) -> dict[str, str]:
+    """보충 응답 → 원문 id 별 검증된 반응 문장. 응답에 없거나 검증 실패면 빈 문자열 (다시 묻지 않는다)."""
+    out = {src.id: "" for src in batch}
+    for item in res.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            idx = int(item.get("i"))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= idx < len(batch):
+            out[batch[idx].id] = verify_reaction_quote(str(item.get("quote") or ""), source_text(batch[idx]))
     return out
 
 
@@ -184,9 +251,43 @@ async def label_consumer_voc(claude: Any, project: Project, sources: list[RawSou
                 continue
             _set_label(src, {**label, "theme": label["keyword"]})
             changed[sid] = src
+    newly_classified = bool(changed)
+
+    # #154 이전에 판정된 비중립 게시글은 반응 문장만 한 번 보충한다 (quote 키가 없을 때)
+    backfill = [
+        s for s in sources
+        if is_consumer_voc(s)
+        and voc_label(s) is not None
+        and "quote" not in (voc_label(s) or {})
+        and polarity(s.sentiment) is not None
+    ]
+    quote_batches = [backfill[i : i + VOC_BATCH_SIZE] for i in range(0, len(backfill), VOC_BATCH_SIZE)]
+
+    async def _quotes(batch: list[RawSourceItem]) -> dict[str, str] | None:
+        try:
+            res = await claude.complete_json(
+                system_prompt=CLASSIFY_SYSTEM_PROMPT,
+                user_prompt=build_quote_prompt(batch),
+                max_tokens=4096,
+            )
+        except Exception as exc:  # 실패한 묶음은 다음 생성 때 다시 보충한다
+            logger.warning("VOC reaction quote backfill failed for %d items: %s", len(batch), exc)
+            return None
+        return parse_quotes(res, batch)
+
+    quote_results = await asyncio.gather(*[_quotes(b) for b in quote_batches]) if quote_batches else []
+    by_id_all = {s.id: s for s in sources}
+    for result in quote_results:
+        for sid, quote in (result or {}).items():
+            src = by_id_all.get(sid)
+            if src is None:
+                continue
+            _set_label(src, {**(voc_label(src) or {}), "quote": quote})
+            changed[sid] = src
 
     labeled = [s for s in sources if is_consumer_voc(s) and voc_label(s) is not None]
-    if changed and labeled:
+    # 키워드 묶기는 새 판정이 있을 때만 (보충만 했으면 대표 키워드는 그대로)
+    if newly_classified and labeled:
         keyword_counts: Counter[str] = Counter(
             str((voc_label(s) or {}).get("keyword") or "") for s in labeled
         )
@@ -213,7 +314,7 @@ async def label_consumer_voc(claude: Any, project: Project, sources: list[RawSou
     return list(changed.values())
 
 
-def rank_voc_keywords(sources: list[RawSourceItem], *, top_n: int = 4) -> dict[str, Any]:
+def rank_voc_keywords(sources: list[RawSourceItem], *, top_n: int = 4, min_count: int = 1) -> dict[str, Any]:
     """긍정·부정(혼합 포함)별 대표 키워드 언급 수 순위. 비중은 같은 방향 발화 중 차지하는 비율."""
     buckets: dict[str, dict[str, list[RawSourceItem]]] = {POLARITY_POSITIVE: {}, POLARITY_NEGATIVE: {}}
     totals = Counter()
@@ -238,8 +339,9 @@ def rank_voc_keywords(sources: list[RawSourceItem], *, top_n: int = 4) -> dict[s
                 "share_pct": round(len(items) / total * 100, 1),
                 "sources": items,
             }
-            for theme, items in ordered[:top_n]
-        ]
+            for theme, items in ordered
+            if len(items) >= min_count
+        ][:top_n]
 
     return {
         "positive": _ranked(POLARITY_POSITIVE),
@@ -259,10 +361,29 @@ def _mentions(text: str, words: list[str]) -> bool:
     return any(w and re.sub(r"\s+", "", w) in compact for w in words)
 
 
-def pick_representative(items: list[RawSourceItem], quote_of: Any) -> RawSourceItem | None:
-    """키워드 묶음의 대표 발화.
+def has_translation(src: RawSourceItem) -> bool:
+    meta = src.metadata_json if isinstance(src.metadata_json, dict) else {}
+    return bool(meta.get(KO_QUOTE_KEY))
 
-    1) 인용문이 20자 이상이고 키워드(대표·원래 키워드)가 직접 들어간 글 → 2) 인용문 20자 이상 → 3) 전체 중 가장 최근 게시글."""
+
+def has_verified_reaction(src: RawSourceItem) -> bool:
+    """원문과 대조를 통과한 반응 문장이 있는지 (해외 원문 포함)."""
+    quote = str((voc_label(src) or {}).get("quote") or "")
+    return REACTION_MIN_CHARS <= len(quote) <= REACTION_MAX_CHARS
+
+
+def reaction_quote(src: RawSourceItem) -> str:
+    """장표에 그대로 인용할 반응 문장. 해외 원문은 원문 언어라 쓰지 않고 번역 인용을 쓴다."""
+    if has_translation(src) or not has_verified_reaction(src):
+        return ""
+    return str((voc_label(src) or {}).get("quote") or "")
+
+
+def pick_representative(items: list[RawSourceItem], quote_of: Any) -> RawSourceItem | None:
+    """키워드 묶음의 대표 발화 (#154).
+
+    1) 검증된 반응 문장이 있는 글 → 2) 인용문 20~120자이고 키워드가 직접 들어간 글. 각 단계에서 가장 최근 게시글.
+    둘 다 없으면 대표 발화를 두지 않는다 (키워드와 무관한 문장을 억지로 넣지 않음)."""
     if not items:
         return None
 
@@ -270,12 +391,19 @@ def pick_representative(items: list[RawSourceItem], quote_of: Any) -> RawSourceI
         label = voc_label(src) or {}
         return [str(label.get("theme") or ""), str(label.get("keyword") or "")]
 
-    usable = [s for s in items if len(_clean_text(quote_of(s))) >= QUOTE_MIN_CHARS]
-    direct = [s for s in usable if _mentions(_clean_text(quote_of(s)), _keywords(s))]
-    pool = direct or usable or items
-    return max(pool, key=_published_key)
+    reacted = [s for s in items if has_verified_reaction(s)]  # 해외 원문은 번역 인용으로 보여준다
+    direct = [
+        s for s in items
+        if QUOTE_MIN_CHARS <= len(_clean_text(quote_of(s))) <= QUOTE_MAX_CHARS
+        and _mentions(_clean_text(quote_of(s)), _keywords(s))
+    ]
+    pool = reacted or direct
+    return max(pool, key=_published_key) if pool else None
 
 
-REPRESENTATIVE_RULE = "상위 반응 키워드마다 키워드가 직접 들어간 발화를 우선해 가장 최근 게시글 1건"
+REPRESENTATIVE_RULE = (
+    "상위 반응 키워드마다 해당 키워드 글 중 반응 문장이 확인된 가장 최근 게시글 1건 "
+    "(AI 가 원문에서 그대로 뽑고 원문과 대조한 문장, 없으면 키워드가 직접 들어간 문장)"
+)
 # 각주용 짧은 선정 기준 (PPT 각주 칸이 두 줄 정도)
-REPRESENTATIVE_RULE_SHORT = "선정: 상위 키워드별 최근 발화 1건 (키워드 직접 언급 우선)"
+REPRESENTATIVE_RULE_SHORT = "선정: 상위 키워드별 반응 문장이 확인된 최근 발화 1건"
