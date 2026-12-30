@@ -179,7 +179,8 @@ def _group_footnote(g: dict[str, Any], by_id: dict[str, RawSourceItem]) -> str:
         if cited:
             parts.append(f"{cited} 인용")
         return f"[{short}: AI 요약] " + (", ".join(parts) if parts else "수집 자료 참고")
-    return f"[{short}: 원문 인용] {cited or '원문'}"
+    tail = f", {g['method_short']}" if g.get("method_short") else ""  # 예: 대표 발화 선정 기준 (#152)
+    return f"[{short}: 원문 인용] {cited or '원문'}{tail}"
 
 
 def evidence_footnote(slide: SlideDraft, sources: list[RawSourceItem]) -> str | None:

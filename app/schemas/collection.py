@@ -59,6 +59,8 @@ class SourceItemSummary(BaseModel):
     published_at: datetime | None = None
     evidence_quote: str | None = None
     sentiment: str
+    # 소비자 게시글 반응 키워드 (같은 뜻끼리 묶은 대표 키워드, #152). 판정 전·중립이면 없음
+    voc_keyword: str | None = None
     review_status: ReviewStatus
     has_media: bool = False
     thumbnail_path: str | None = None

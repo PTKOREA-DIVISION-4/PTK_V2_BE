@@ -1635,7 +1635,8 @@ class SlideBuilder:
                 ry = top + header_h + idx * row_h
                 _rule_at(slide, col_left, ry, col_w)
                 _text_block(slide, col_left, ry + 0.14, col_w, row_h - 0.20, [
-                    (smart_truncate(src, 42), round(body * 0.75 * 2) / 2, True, accent),
+                    # 출처 줄(키워드·건수·채널)은 본문이 작아져도 9pt 아래로 내리지 않는다 (#152)
+                    (smart_truncate(src, 42), max(9.0, round(body * 0.75 * 2) / 2), True, accent),
                     (f'"{smart_truncate(quote_text, 92)}"', body, False, COLOR_INK, body * 0.3),
                 ])
 
