@@ -109,6 +109,19 @@ def build_brand_whitelist_prompt_block(project: Project) -> str:
         f"- 경쟁사 브랜드 정규 표기: {comp_text}\n"
         "- 위 브랜드명은 철자·띄어쓰기를 1글자도 바꾸지 말고 그대로만 사용(오타·임의 약칭 금지).\n"
         "- 특정 브랜드의 게시물·사례를 다루는 장표에서는 실제 해당 장표에 포함된 브랜드만 리드 문장과 본문에 언급."
+        + _excluded_brand_line(project)
+    )
+
+
+def _excluded_brand_line(project: Project) -> str:
+    """분석에서 제외할 브랜드 (#156). 이름이 비슷한 계열 브랜드를 자사로 섞어 쓰지 않게 한다."""
+    excluded = [str(e).strip() for e in (getattr(project, "excluded_brands", None) or []) if str(e).strip()]
+    if not excluded:
+        return ""
+    names = ", ".join(f"'{e}'" for e in excluded)
+    return (
+        f"\n- 분석 제외 브랜드: {names} — '{project.brand_name.strip()}' 와 별개 브랜드. "
+        "이 브랜드의 제품·매장·캠페인·후기를 자사 내용으로 쓰지 말고 언급하지 않음."
     )
 
 

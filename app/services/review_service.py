@@ -18,6 +18,7 @@ from app.schemas.collection import (
     SourceItemSummary,
     SourceListResponse,
 )
+from app.services.brand_exclusion import is_excluded, project_excluded_brands
 from app.services.deck_sections import replace_legacy_auto_footnote
 from app.services.plain_language import plain_slide_fields
 from app.services.text_cleanup import clean_evidence_quote
@@ -74,6 +75,7 @@ class ReviewService:
         project = await self.project_repo.get_by_id(project_id)
         if not project:
             raise NotFoundError(f"프로젝트({project_id})를 찾을 수 없습니다.")
+        excluded = project_excluded_brands(project)
 
         rows, total = await self.source_repo.list_sources(
             project_id,
@@ -100,6 +102,7 @@ class ReviewService:
                 evidence_quote=clean_evidence_quote(r.evidence_quote),
                 sentiment=r.sentiment,
                 voc_keyword=voc_theme(r) or None,
+                brand_excluded=is_excluded(r, excluded),
                 review_status=ReviewStatus(r.review_status),
                 has_media=bool(r.media_assets),
                 thumbnail_path=next(
@@ -121,6 +124,8 @@ class ReviewService:
         item = await self.source_repo.get_by_id(project_id, source_id)
         if not item:
             raise NotFoundError(f"수집 원문({source_id})을 찾을 수 없습니다.")
+        project = await self.project_repo.get_by_id(project_id)
+        excluded = project_excluded_brands(project) if project else []
         return SourceItemDetail(
             id=item.id,
             section_code=SectionCode(item.section_code),
@@ -137,6 +142,7 @@ class ReviewService:
             ],
             sentiment=item.sentiment,
             voc_keyword=voc_theme(item) or None,
+            brand_excluded=is_excluded(item, excluded),
             review_status=ReviewStatus(item.review_status),
             has_media=bool(item.media_assets),
             thumbnail_path=next(

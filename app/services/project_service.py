@@ -31,6 +31,7 @@ from app.schemas.project import (
     detect_sns_platform,
     extract_handle_from_url,
 )
+from app.services.brand_exclusion import clean_excluded_brands
 from app.services.research_plan_service import ResearchPlanService
 
 
@@ -117,6 +118,7 @@ class ProjectService:
             naver_shopping_category_id=shopping_cat,
             target_audience=(payload.target_audience or "").strip() or None,
             benchmark_brands=[b.strip() for b in (payload.benchmark_brands or []) if b.strip()][:6],
+            excluded_brands=clean_excluded_brands(payload.excluded_brands, payload.brand_name),
             brief_note=(payload.brief_note or "").strip() or None,
         )
 
@@ -219,6 +221,8 @@ class ProjectService:
             project.target_audience = payload.target_audience.strip() or None
         if payload.benchmark_brands is not None:
             project.benchmark_brands = [b.strip() for b in payload.benchmark_brands if b.strip()][:6]
+        if payload.excluded_brands is not None:
+            project.excluded_brands = clean_excluded_brands(payload.excluded_brands, project.brand_name)
         if payload.brief_note is not None:
             project.brief_note = payload.brief_note.strip() or None
 
@@ -413,6 +417,7 @@ class ProjectService:
                 "naver_shopping_category_id": project.naver_shopping_category_id,
                 "target_audience": project.target_audience,
                 "benchmark_brands": list(project.benchmark_brands or []),
+                "excluded_brands": list(project.excluded_brands or []),
                 "brief_note": project.brief_note,
                 "competitors": [
                     {

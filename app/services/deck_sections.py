@@ -10,6 +10,7 @@ from app.models.factbook import FactItem, SlideDraft
 from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.award_case_service import AWARD_CASE_CHANNEL, AWARD_ITEM_LABELS, AWARD_PAGE_KEYS, NO_PUBLIC_DATA
+from app.services.brand_exclusion import project_excluded_brands, strip_excluded
 from app.services.consumer_voc_service import (
     KEYWORD_MIN_COUNT,
     REPRESENTATIVE_RULE,
@@ -1417,14 +1418,20 @@ def _sns_bullets_for_posts(
 
 
 def _filter_brand_sources(
-    sources: list[RawSourceItem], brand: str, section_code: str | None = None
+    sources: list[RawSourceItem],
+    brand: str,
+    section_code: str | None = None,
+    excluded: list[str] | None = None,
 ) -> list[RawSourceItem]:
+    """brand 를 언급한 원문. excluded(분석 제외 브랜드, #156) 표기를 지운 뒤 매칭해
+    'A브랜드 레드' 원문이 'A브랜드' 원문으로 잡히지 않게 한다."""
     key = brand.lower().strip()
     out: list[RawSourceItem] = []
     for s in sources:
         if section_code and s.section_code != section_code:
             continue
-        haystack = f"{s.title or ''} {s.content or ''} {s.evidence_quote or ''}".lower()
+        haystack = f"{s.title or ''} {s.content or ''} {s.evidence_quote or ''}"
+        haystack = (strip_excluded(haystack, excluded) if excluded else haystack).lower()
         if key and key in haystack:
             out.append(s)
     return out
@@ -2403,7 +2410,7 @@ def build_competitor_section_slides(
     for axis_name, kws in MARKETING_6_AXES:
         scores: list[dict[str, Any]] = []
         for b in brands:
-            b_srcs = _filter_brand_sources(sources, b)
+            b_srcs = _filter_brand_sources(sources, b, excluded=project_excluded_brands(project))
             matched = [
                 s
                 for s in b_srcs
@@ -2480,7 +2487,7 @@ def build_competitor_section_slides(
         is_own_b = b_idx == 1
         role_label = "자사" if is_own_b else "경쟁사"
         axes_info = brand_axis_evidence.get(b_name) or []
-        b_sources = _filter_brand_sources(sources, b_name)
+        b_sources = _filter_brand_sources(sources, b_name, excluded=project_excluded_brands(project))
         b_facts = _filter_brand_facts(facts, b_name)
         ref_images = _extract_source_images(b_sources, limit=2)
         rows = [
@@ -2989,7 +2996,9 @@ def build_consumer_section_slides(
     order += 1
 
     # 4-5. 자사 긍정·부정 반응 원인 심층 분석 (Why)
-    own_cons_srcs = _filter_brand_sources(consumer_sources, project.brand_name) or consumer_sources
+    own_cons_srcs = _filter_brand_sources(
+        consumer_sources, project.brand_name, excluded=project_excluded_brands(project)
+    ) or consumer_sources
     own_pos_srcs = [s for s in own_cons_srcs if s.sentiment == "POSITIVE"][:3]
     own_neg_srcs = [s for s in own_cons_srcs if s.sentiment in {"NEGATIVE", "MIXED"}][:3]
     own_sent_rows: list[list[str]] = []
@@ -3083,7 +3092,7 @@ def build_consumer_section_slides(
     brand_chart_sources: list[RawSourceItem] = []
     brand_quote_sources: list[RawSourceItem] = []
     for b_idx, b in enumerate(compare_brands):
-        b_srcs = _filter_brand_sources(consumer_sources, b)
+        b_srcs = _filter_brand_sources(consumer_sources, b, excluded=project_excluded_brands(project))
         brand_chart_sources.extend(s for s in b_srcs if s not in brand_chart_sources)
         b_pos = sum(1 for s in b_srcs if s.sentiment == "POSITIVE")
         b_neg = sum(1 for s in b_srcs if s.sentiment in {"NEGATIVE", "MIXED"})

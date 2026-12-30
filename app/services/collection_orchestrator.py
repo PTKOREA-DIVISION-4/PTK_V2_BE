@@ -12,6 +12,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
+from app.services.brand_exclusion import exclusion_prompt_note
 from app.services.text_cleanup import clean_evidence_quote, clean_sns_text, sanitize_source_url
 from app.services.translation_service import translate_quotes_to_korean
 from app.core.exceptions import NotFoundError
@@ -660,7 +661,7 @@ class CollectionOrchestrator:
                 try:
                     res = await client.research_topic(
                         topic_title=spec.title,
-                        query_prompt=spec.prompt,
+                        query_prompt=spec.prompt + exclusion_prompt_note(project),
                         force_refresh=force_refresh,
                     )
                     status = "수신"
@@ -2024,7 +2025,11 @@ class CollectionOrchestrator:
                 async with heartbeat(ctx, key, "시즌·밈 리서치 응답 대기 중"):
                     outcomes = await asyncio.gather(
                         *(
-                            perplexity.research_topic(topic_title=q.title, query_prompt=q.prompt, force_refresh=force_refresh)
+                            perplexity.research_topic(
+                                topic_title=q.title,
+                                query_prompt=q.prompt + exclusion_prompt_note(project),
+                                force_refresh=force_refresh,
+                            )
                             for q in queries
                         ),
                         return_exceptions=True,
@@ -2188,7 +2193,10 @@ class CollectionOrchestrator:
                 outs = await asyncio.gather(
                     *(
                         perplexity.research_topic(
-                            topic_title=q.title, query_prompt=q.prompt, recency_filter=None, force_refresh=force_refresh
+                            topic_title=q.title,
+                            query_prompt=q.prompt + exclusion_prompt_note(project),
+                            recency_filter=None,
+                            force_refresh=force_refresh,
                         )
                         for q in queries
                     ),
@@ -2221,7 +2229,10 @@ class CollectionOrchestrator:
                 deep_outs = await asyncio.gather(
                     *(
                         perplexity.research_topic(
-                            topic_title=q.title, query_prompt=q.prompt, recency_filter=None, force_refresh=force_refresh
+                            topic_title=q.title,
+                            query_prompt=q.prompt + exclusion_prompt_note(project),
+                            recency_filter=None,
+                            force_refresh=force_refresh,
                         )
                         for q in deep_queries
                     ),
