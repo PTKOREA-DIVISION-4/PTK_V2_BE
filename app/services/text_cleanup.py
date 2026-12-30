@@ -27,12 +27,28 @@ def clean_sns_text(text: str | None) -> str:
     return "\n".join(ln for ln in lines if ln).strip()
 
 
+# 블로그 검색 결과 발췌에 섞이는 화면 문구 (#154).
+# '카테고리 이동 {블로그 이름} · 본문' 처럼 블로그 이름(작성자 닉네임 포함)이 앞에 붙는다 → 구분자까지 지운다.
+_BLOG_CATEGORY_RE = re.compile(r"카테고리\s*이동\s*[^·•ㆍ,\n]{0,60}[·•ㆍ,]\s*")
+_BLOG_UI_RE = re.compile(r"(?:이웃\s*추가|본문\s*바로가기|본문\s*기타\s*기능|URL\s*복사|번역\s*보기|블로그\s*메뉴)\s*")
+
+
+def strip_blog_chrome(text: str | None) -> str:
+    """블로그 화면 문구와 그 앞에 붙은 블로그 이름을 지운다. 장표 인용·판정 입력에 쓴다."""
+    if not text:
+        return ""
+    cleaned = _BLOG_CATEGORY_RE.sub("", text)
+    cleaned = _BLOG_UI_RE.sub("", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def clean_evidence_quote(text: str | None) -> str | None:
-    """근거 문장 앞의 날짜·줄표·글머리·보이지 않는 공백을 지운다 (저장 전·응답 전 공통)."""
+    """근거 문장 앞의 날짜·줄표·글머리·보이지 않는 공백·블로그 화면 문구를 지운다 (저장 전·응답 전 공통)."""
     if not text:
         return text
     cleaned = _ZERO_WIDTH_RE.sub("", text)
     cleaned = _QUOTE_LEAD_RE.sub("", cleaned, count=1)
+    cleaned = strip_blog_chrome(cleaned)
     cleaned = re.sub(r"(?:\s*\.\s*){2,}$", ".", cleaned)  # 끝의 ". . ." 잔여물
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned or None

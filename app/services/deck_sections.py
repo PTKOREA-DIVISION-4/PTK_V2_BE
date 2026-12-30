@@ -11,10 +11,13 @@ from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.award_case_service import AWARD_CASE_CHANNEL, AWARD_ITEM_LABELS, AWARD_PAGE_KEYS, NO_PUBLIC_DATA
 from app.services.consumer_voc_service import (
+    KEYWORD_MIN_COUNT,
     REPRESENTATIVE_RULE,
     REPRESENTATIVE_RULE_SHORT,
+    SMALL_SAMPLE_TOTAL,
     pick_representative,
     rank_voc_keywords,
+    reaction_quote,
 )
 from app.services.creative_analysis_service import SEASON_MEME_CHANNEL, aggregate_scores, select_posts_for_analysis
 from app.services.datalab_metrics_service import DataLabMetricsService
@@ -44,7 +47,7 @@ from app.services.evidence_map import (
 from app.services.project_labels import market_label
 from app.services.sns_ranking_service import SnsRankingService
 from app.services.translation_service import KO_QUOTE_KEY, TRANSLATION_MARK
-from app.services.text_cleanup import SNS_BLANK_GLYPH_RE, clean_sns_text
+from app.services.text_cleanup import SNS_BLANK_GLYPH_RE, clean_sns_text, strip_blog_chrome
 
 PART_LABELS: dict[str, tuple[str, str]] = {
     SectionCode.OVERVIEW.value: ("PART 0", "핵심 요약"),
@@ -75,13 +78,19 @@ def voc_quote_text(src: RawSourceItem) -> str:
     ko = (src.metadata_json or {}).get(KO_QUOTE_KEY) if isinstance(src.metadata_json, dict) else None
     if ko:
         return f"{TRANSLATION_MARK} {ko}"
-    return src.evidence_quote or src.title or ""
+    # 블로그 화면 문구·블로그 이름이 섞인 발췌는 지우고 인용한다 (#154)
+    return strip_blog_chrome(src.evidence_quote) or src.title or ""
+
+
+def voc_reaction_text(src: RawSourceItem) -> str:
+    """대표 발화 인용: 원문과 대조해 확인된 반응 문장이 있으면 그것, 없으면 기본 인용문 (#154)."""
+    return reaction_quote(src) or voc_quote_text(src)
 
 
 def voc_full_text(src: RawSourceItem) -> str:
     """펼쳐 보기용 전문: 번역이 있으면 번역 뒤에 원문을 붙인다."""
     ko = (src.metadata_json or {}).get(KO_QUOTE_KEY) if isinstance(src.metadata_json, dict) else None
-    original = src.evidence_quote or src.content or src.title or ""
+    original = strip_blog_chrome(src.evidence_quote or src.content) or src.title or ""
     if ko:
         return f"{TRANSLATION_MARK} {ko} (원문: {original})"
     return original
@@ -2633,40 +2642,55 @@ def build_voc_keyword_slide(
         for e in entries:
             rows.append([label, e["keyword"], f"{e['count']}건", f"{e['share_pct']:.1f}%"])
 
-    head_parts = []
-    if pos:
-        head_parts.append(f"긍정 반응은 '{pos[0]['keyword']}' {pos[0]['count']}건")
-    if neg:
-        head_parts.append(f"아쉬움은 '{neg[0]['keyword']}' {neg[0]['count']}건")
-    headcopy = f"{', '.join(head_parts)}으로 가장 많이 언급"
+    def _side_head(label: str, entries: list[dict[str, Any]], total: int) -> str:
+        if entries:
+            return f"{label}{'은' if label == '아쉬움' else ' 반응은'} '{entries[0]['keyword']}' {entries[0]['count']}건"
+        return f"{label}{'은' if label == '아쉬움' else ' 반응은'} 반복 언급 없음 ({label} 발화 {total}건)"
 
-    def _top_bullet(label: str, entries: list[dict[str, Any]], total: int) -> dict[str, Any] | None:
+    if pos and neg:
+        headcopy = f"{_side_head('긍정', pos, pos_total)}, {_side_head('아쉬움', neg, neg_total)}으로 가장 많이 언급"
+    elif pos:
+        headcopy = f"{_side_head('긍정', pos, pos_total)}으로 가장 많이 언급, {_side_head('아쉬움', neg, neg_total)}"
+    else:
+        headcopy = f"{_side_head('아쉬움', neg, neg_total)}으로 가장 많이 언급, {_side_head('긍정', pos, pos_total)}"
+
+    def _side_bullet(label: str, entries: list[dict[str, Any]], total: int) -> dict[str, Any]:
+        small = " (표본 적음)" if total < SMALL_SAMPLE_TOTAL else ""
         if not entries:
-            return None
+            return {
+                "claim": f"{label}: {KEYWORD_MIN_COUNT}건 이상 반복 언급된 키워드 없음 ({label} 발화 {total}건){small}",
+                "evidence_quote": None,
+                "source_name": None,
+                "source_url": None,
+                "fact_id": None,
+            }
         top = entries[0]
         rep = pick_representative(top["sources"], voc_quote_text)
         return {
-            "claim": f"{label} 반응 1위 '{top['keyword']}' {top['count']}건 ({label} 발화 {total}건 중 {top['share_pct']:.1f}%)",
-            "evidence_quote": smart_truncate(clean_slide_text(voc_quote_text(rep)), 95) or None if rep else None,
+            "claim": f"{label} 반응 1위 '{top['keyword']}' {top['count']}건 ({label} 발화 {total}건 중 {top['share_pct']:.1f}%){small}",
+            "evidence_quote": smart_truncate(clean_slide_text(voc_reaction_text(rep)), 95) or None if rep else None,
             "source_name": channel_label(rep.channel) if rep else None,
             "source_url": rep.source_url if rep else None,
             "fact_id": None,
         }
 
-    bullets = [b for b in (_top_bullet("긍정", pos, pos_total), _top_bullet("아쉬움", neg, neg_total)) if b]
-    pos_cover = sum(e["count"] for e in pos)
-    neg_cover = sum(e["count"] for e in neg)
+    bullets = [_side_bullet("긍정", pos, pos_total), _side_bullet("아쉬움", neg, neg_total)]
+    small_sides = [
+        f"{label} 발화 {total}건"
+        for label, total in (("긍정", pos_total), ("아쉬움", neg_total))
+        if total < SMALL_SAMPLE_TOTAL
+    ]
+    if small_sides:
+        third = f"{', '.join(small_sides)}으로 표본이 적어 순위는 참고용 ({SMALL_SAMPLE_TOTAL}건 미만)"
+    else:
+        cover = [
+            f"{label} 발화의 {sum(e['count'] for e in entries) / max(1, total) * 100:.0f}%"
+            for label, entries, total in (("긍정", pos, pos_total), ("아쉬움", neg, neg_total))
+            if entries
+        ]
+        third = f"상위 키워드가 {', '.join(cover)}를 차지"
     bullets.append(
-        {
-            "claim": (
-                f"상위 키워드가 긍정 발화의 {pos_cover / max(1, pos_total) * 100:.0f}%, "
-                f"아쉬움 발화의 {neg_cover / max(1, neg_total) * 100:.0f}%를 차지"
-            ),
-            "evidence_quote": None,
-            "source_name": None,
-            "source_url": None,
-            "fact_id": None,
-        }
+        {"claim": third, "evidence_quote": None, "source_name": None, "source_url": None, "fact_id": None}
     )
     ranked_sources = [src for e in (*pos, *neg) for src in e["sources"]]
     method = "소비자 게시글마다 AI 가 감성과 반응 키워드를 판정하고, 같은 뜻의 키워드를 묶어 긍정, 아쉬움(부정, 혼합)별 건수 집계"
@@ -2681,7 +2705,7 @@ def build_voc_keyword_slide(
         bullets_json=bullets,
         footnote=(
             f"집계: 소비자 게시글 {voc_total}건 중 긍정 {pos_total}건, 아쉬움(부정, 혼합) {neg_total}건. "
-            "비중은 같은 방향 발화 중 해당 키워드 비율. 출처: 커뮤니티, 블로그, 카페 소비자 게시글"
+            f"{KEYWORD_MIN_COUNT}건 이상 언급된 키워드만 표시, 비중은 같은 방향 발화 중 해당 키워드 비율. 출처: 커뮤니티, 블로그, 카페 소비자 게시글"
         ),
         evidence_map_json=[
             evidence_group(
@@ -2689,7 +2713,9 @@ def build_voc_keyword_slide(
                 label="반응 키워드 순위 표",
                 data_type=DATA_QUANT,
                 method=method,
-                method_short=f"긍정 {pos_total}건, 아쉬움(부정, 혼합) {neg_total}건의 반응 키워드별 건수",
+                method_short=(
+                    f"긍정 {pos_total}건, 아쉬움(부정, 혼합) {neg_total}건 중 {KEYWORD_MIN_COUNT}건 이상 언급된 반응 키워드"
+                ),
                 sources=ranked_sources,
             ),
             evidence_group(
@@ -2834,13 +2860,15 @@ def build_consumer_section_slides(
     order += 1
 
     # 4-3. 긍·부정 반응 키워드 순위 (#152) — 전체 발화에서 많이 언급된 반응부터 보여준다
+    # 순위 장표는 2건 이상 반복 언급된 키워드만 (#154). 실발화 장표는 1건 키워드까지 건수를 붙여 보여준다.
     voc_ranking = rank_voc_keywords(consumer_sources, top_n=VOC_KEYWORD_TOP_N)
     has_voc_ranking = bool(voc_ranking["positive"] or voc_ranking["negative"])
-    if has_voc_ranking:
+    keyword_ranking = rank_voc_keywords(consumer_sources, top_n=VOC_KEYWORD_TOP_N, min_count=KEYWORD_MIN_COUNT)
+    if keyword_ranking["positive"] or keyword_ranking["negative"]:
         slides.append(
             build_voc_keyword_slide(
                 project=project,
-                ranking=voc_ranking,
+                ranking=keyword_ranking,
                 voc_total=len(consumer_sources),
                 order=order,
             )
@@ -2867,8 +2895,8 @@ def build_consumer_section_slides(
         return head[:24]  # PPTX 인용 카드는 [ ] 안 24자까지를 출처 줄로 읽는다
 
     for i in range(max(len(pos_quotes), len(neg_quotes), 1)):
-        pq = smart_truncate(voc_quote_text(pos_quotes[i]), 110) if i < len(pos_quotes) else ""
-        nq = smart_truncate(voc_quote_text(neg_quotes[i]), 110) if i < len(neg_quotes) else ""
+        pq = smart_truncate(voc_reaction_text(pos_quotes[i]), 110) if i < len(pos_quotes) else ""
+        nq = smart_truncate(voc_reaction_text(neg_quotes[i]), 110) if i < len(neg_quotes) else ""
         p_cell = f"[{_quote_head(pos_quotes[i])}] {pq}" if pq else ""
         n_cell = f"[{_quote_head(neg_quotes[i])}] {nq}" if nq else ""
         if p_cell or n_cell:

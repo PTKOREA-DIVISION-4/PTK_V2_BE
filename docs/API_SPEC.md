@@ -192,7 +192,8 @@
 - `GET /api/v1/projects/{project_id}/sources?section_code=4_CONSUMER&channel=theqoo&review_status=PENDING&q=보습&page=1&page_size=30`
 - **Response (`200 OK`)**: `items` (`SourceItemSummary[]`), `facets` (탭/필터 칩 숫자 배지용 `by_review_status`, `by_section`, `by_channel`, `by_provider`), `total`.
   - `sentiment`: `POSITIVE` | `NEGATIVE` | `NEUTRAL` | `MIXED`. 소비자 게시글(`4_CONSUMER`, 리서치 보고서 제외)은 장표 생성 때 전체를 AI 가 판정해 저장한다. 판정 전이면 기본값 `NEUTRAL`.
-  - `voc_keyword`: 소비자 게시글의 반응 키워드(같은 뜻끼리 묶은 대표 키워드, 예: `"흡입력"`). 판정 전이거나 `NEUTRAL` 이면 `null`. 판정 원본은 상세 조회 `metadata_json.voc` (`sentiment`, `keyword`, `theme`).
+  - `voc_keyword`: 소비자 게시글의 반응 키워드(같은 뜻끼리 묶은 대표 키워드, 예: `"흡입력"`). 판정 전이거나 `NEUTRAL` 이면 `null`. 판정 원본은 상세 조회 `metadata_json.voc` (`sentiment`, `keyword`, `theme`, `quote`). `quote` 는 비중립 글에서 AI 가 원문 그대로 뽑은 반응 문장으로, 원문과 글자 대조를 통과한 경우에만 채워진다 (아니면 빈 문자열).
+  - `evidence_quote` 는 블로그 검색 발췌에 섞인 화면 문구(`카테고리 이동 {블로그 이름} ·`, 이웃추가 등)를 지우고 내려준다.
 
 #### 4) 수집 원문 전문 & 형광펜 하이라이트 상세 조회 (슬라이드오버용)
 - `GET /api/v1/projects/{project_id}/sources/{source_id}`
@@ -240,9 +241,9 @@
 
 #### 1) 0~5장 장표 초안 생성 & 조회
 - `POST /api/v1/projects/{project_id}/slides/generate` (`{ "summary_split_mode": "SPLIT_2", "use_approved_only": true }`)
-  - 생성 시작 때 아직 판정하지 않은 소비자 게시글을 50건씩 묶어 AI(Claude)가 감성·반응 키워드를 판정하고 원문에 저장한다. 한 번 판정한 원문은 다시 판정하지 않는다. 새 판정이 있으면 키워드를 같은 뜻끼리 묶는 호출 1회가 더해진다. 소비자 원문 150건 기준 첫 생성 약 $0.17.
-  - 판정 결과가 있으면 소비자 섹션에 `slide_type: "CONSUMER_VOC_KEYWORDS"`(4-3. 긍정·아쉬움 반응 키워드 순위) 1장이 추가된다. 표 `["구분", "반응 키워드", "언급 수", "비중"]`, 방향별 상위 4개. 아쉬움은 부정·혼합 반응, 비중은 같은 방향 발화 중 비율. 기존 4-3~4-5 는 4-4~4-6 으로 바뀐다.
-  - `CONSUMER_VOC_VOICES`(4-4. 실발화 원문)는 상위 키워드마다 대표 발화 1건을 쓴다 (인용문 20자 이상 중 키워드가 직접 들어간 발화 우선, 그중 가장 최근 게시글). 셀은 `"[키워드 N건, 채널] 인용문"`, 선정 기준은 `footnote` 에 적힌다. 이 두 장표의 표는 AI 합성 단계가 덮어쓰지 않고, AI 가 쓰는 소비자 장표 헤드카피·불릿은 같은 키워드 순위를 따르도록 순위를 함께 넘긴다.
+  - 생성 시작 때 아직 판정하지 않은 소비자 게시글을 50건씩 묶어 AI(Claude)가 감성·반응 키워드·반응 문장(비중립만, 원문 대조)을 판정하고 원문에 저장한다. 한 번 판정한 원문은 다시 판정하지 않는다. 새 판정이 있으면 키워드를 같은 뜻끼리 묶는 호출 1회가 더해진다. 반응 문장이 없던 이전 판정분은 비중립 글만 한 번 보충한다. 소비자 원문 150건 기준 첫 생성 약 $0.23.
+  - 2건 이상 언급된 반응 키워드가 있으면 소비자 섹션에 `slide_type: "CONSUMER_VOC_KEYWORDS"`(4-3. 긍정·아쉬움 반응 키워드 순위) 1장이 추가된다. 표 `["구분", "반응 키워드", "언급 수", "비중"]`, 방향별로 2건 이상 언급된 키워드 상위 4개. 아쉬움은 부정·혼합 반응, 비중은 같은 방향 발화 중 비율. 한쪽에 반복 언급 키워드가 없으면 그쪽 행은 없고 헤드카피·불릿에 "반복 언급 없음 (N건)", 같은 방향 발화가 10건 미만이면 불릿에 "(표본 적음)" 이 붙는다. 기존 4-3~4-5 는 4-4~4-6 으로 바뀐다.
+  - `CONSUMER_VOC_VOICES`(4-4. 실발화 원문)는 상위 키워드마다 대표 발화 1건을 쓴다 (1건 키워드 포함). 검증된 반응 문장이 있는 글 → 없으면 인용문 20~120자이고 키워드가 직접 들어간 글, 각 단계에서 가장 최근 게시글. 둘 다 없으면 그 키워드의 발화는 넣지 않는다. 해외 원문은 반응 문장 대신 번역 인용을 쓴다. 셀은 `"[키워드 N건, 채널] 인용문"`, 선정 기준은 `footnote` 에 적힌다. 이 두 장표의 표는 AI 합성 단계가 덮어쓰지 않고, AI 가 쓰는 소비자 장표 헤드카피·불릿은 같은 키워드 순위를 따르도록 순위를 함께 넘긴다.
 - `GET /api/v1/projects/{project_id}/slides`
   - `kpi_cards[]` (`KpiCard`): `label`, `value`, `delta`, `basis`(범위, 기간, 출처 — 최대 48자), `source_name`(언론사·기관), `source_url`(수치 원문 링크).
     - `source_url` 은 실제 수집한 근거 URL(원문·인용·SNS·팩트)과 일치할 때만 채워지고, 아니면 `null` 이다. PPTX 에서는 `basis` 가 이 링크로 걸린다.
