@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.collection import (
+    AwardCaseStudy,
     CreativeInsight,
     DataLabSeries,
     MediaAsset,
@@ -175,7 +176,7 @@ class SourceItemRepository:
         return list((await self.session.execute(stmt)).scalars().all())
 
     async def get_creative_bundle(self, project_id: str) -> dict:
-        """크리에이티브 평가(게시물 주소별)와 종합(공통 패턴·시즌·밈 사례). 없으면 빈 값."""
+        """크리에이티브 평가(게시물 주소별)·종합(공통 패턴·시즌·밈 사례)과 광고제 수상작 사례. 없으면 빈 값."""
         rows = (
             await self.session.execute(select(SnsCreativeAnalysis).where(SnsCreativeAnalysis.project_id == project_id))
         ).scalars().all()
@@ -187,7 +188,27 @@ class SourceItemRepository:
                 .limit(1)
             )
         ).scalar_one_or_none()
+        awards = (
+            await self.session.execute(
+                select(AwardCaseStudy).where(AwardCaseStudy.project_id == project_id).order_by(AwardCaseStudy.rank_order)
+            )
+        ).scalars().all()
         return {
+            # 광고제 수상작 사례 (#148) — 장표 생성 경로를 늘리지 않으려고 같은 묶음으로 넘긴다
+            "award_cases": [
+                {
+                    "rank_order": a.rank_order,
+                    "brand": a.brand,
+                    "campaign": a.campaign,
+                    "award": a.award,
+                    "headline": a.headline,
+                    "items": a.items,
+                    "case_film_url": a.case_film_url,
+                    "images": a.images,
+                    "sources": a.sources,
+                }
+                for a in awards
+            ],
             "analyses": {
                 r.post_url: {"scores": r.scores, "summary": r.summary, "used_image": r.used_image} for r in rows
             },

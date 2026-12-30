@@ -207,6 +207,38 @@ class CreativeSummaryResponse(BaseModel):
     )
 
 
+class AwardCaseItem(BaseModel):
+    text: str
+    source_url: str | None = Field(default=None, description="근거 출처 (리서치 인용 또는 케이스 필름). 없으면 text 는 '공개 자료 없음'")
+
+
+class AwardCaseImage(BaseModel):
+    local_path: str
+    caption: str = ""
+    source_url: str | None = None
+
+
+class AwardCaseResponse(BaseModel):
+    rank_order: int
+    brand: str
+    campaign: str
+    award: str = Field(default="", description="광고제·연도·부문·등급")
+    headline: str = ""
+    items: dict[str, AwardCaseItem] = Field(
+        default_factory=dict,
+        description="11개 세부 분석 항목 — 키: background, objective, insight, creative_idea, storytelling, usp, "
+        "visual_production, differentiation, why, performance, implication",
+    )
+    case_film_url: str | None = None
+    images: list[AwardCaseImage] = Field(default_factory=list)
+    sources: list[str] = Field(default_factory=list)
+
+
+class AwardCasesResponse(BaseModel):
+    project_id: str
+    cases: list[AwardCaseResponse] = Field(default_factory=list)
+
+
 class SnsTopPostsOverviewResponse(BaseModel):
     project_id: str
     period_start: date

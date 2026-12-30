@@ -474,6 +474,7 @@ class ScrapeCreatorsClient(BaseApiClient):
         *,
         video_url: str,
         force_refresh: bool = False,
+        max_chars: int = 800,
     ) -> str:
         """Best-effort YouTube transcript fetch so video summaries reflect spoken content, not just title/thumbnail."""
         if not video_url or "youtu" not in video_url.lower():
@@ -494,7 +495,7 @@ class ScrapeCreatorsClient(BaseApiClient):
         if not text and isinstance(raw.get("transcript"), list):
             parts = [str(seg.get("text") or "").strip() for seg in raw["transcript"] if isinstance(seg, dict)]
             text = " ".join(p for p in parts if p)
-        return re.sub(r"\s+", " ", str(text or "")).strip()[:800]
+        return re.sub(r"\s+", " ", str(text or "")).strip()[:max_chars]
 
     def _normalize_payload(
         self, platform: str, profile: dict[str, Any], posts_raw: dict[str, Any]

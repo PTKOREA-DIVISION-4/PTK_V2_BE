@@ -199,3 +199,26 @@ class CreativeInsight(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
     )
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class AwardCaseStudy(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    """광고제 수상작·우수 캠페인 사례 1건 — 11개 세부 분석 항목과 출처 (수집할 때마다 교체).
+
+    `items` = {항목 키: {"text": 한 문장, "source_url": 출처 또는 null}} — 키는 award_case_service.AWARD_CASE_ITEMS.
+    `images` = [{"local_path", "caption", "source_url"}]
+    """
+
+    __tablename__ = "award_case_studies"
+
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    rank_order: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    brand: Mapped[str] = mapped_column(String(120), nullable=False)
+    campaign: Mapped[str] = mapped_column(String(200), nullable=False)
+    award: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    headline: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    items: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    case_film_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    images: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    sources: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)

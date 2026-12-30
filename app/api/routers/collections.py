@@ -15,6 +15,8 @@ from app.repositories.job_repo import JobRepository
 from app.repositories.project_repo import ProjectRepository
 from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.collection import (
+    AwardCaseResponse,
+    AwardCasesResponse,
     CollectionRetryRequest,
     CollectionRunRequest,
     CreativeSummaryResponse,
@@ -300,6 +302,26 @@ async def get_sns_top5(
         creative_summary=(
             CreativeSummaryResponse.model_validate(creative["insight"]) if creative["insight"] else None
         ),
+    )
+
+
+@router.get(
+    "/award-cases",
+    response_model=AwardCasesResponse,
+    responses={404: {"model": ErrorEnvelope}},
+    summary="광고제 수상작·우수 캠페인 Case Study 조회 (11개 세부 분석 항목과 출처)",
+)
+async def get_award_cases(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> AwardCasesResponse:
+    project = await ProjectRepository(db).get_by_id(project_id)
+    if not project:
+        raise NotFoundError(f"프로젝트({project_id})를 찾을 수 없습니다.")
+    bundle = await SourceItemRepository(db).get_creative_bundle(project_id)
+    return AwardCasesResponse(
+        project_id=project_id,
+        cases=[AwardCaseResponse.model_validate(c) for c in bundle["award_cases"]],
     )
 
 

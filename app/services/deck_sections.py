@@ -9,6 +9,7 @@ from app.models.collection import DataLabSeries, MediaAsset, RawSourceItem, SnsT
 from app.models.factbook import FactItem, SlideDraft
 from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
+from app.services.award_case_service import AWARD_CASE_CHANNEL, AWARD_ITEM_LABELS, AWARD_PAGE_KEYS, NO_PUBLIC_DATA
 from app.services.creative_analysis_service import SEASON_MEME_CHANNEL, aggregate_scores, select_posts_for_analysis
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.localization import (
@@ -1263,6 +1264,116 @@ def build_season_meme_slide(
         bullets_json=bullets,
         footnote=f"출처: Perplexity 시즌·밈 우수 사례 리서치 ({', '.join(domains[:4])})",
     )
+
+
+AWARD_FOOTNOTE_PREFIX = "출처: AI 웹 검색 광고제 수상작 리서치·케이스 필름"
+
+
+def _domains(urls: list[str], limit: int = 4) -> list[str]:
+    out: list[str] = []
+    for u in urls:
+        d = re.sub(r"^https?://(www\.)?", "", u or "").split("/")[0]
+        if d and d not in out:
+            out.append(d)
+    return out[:limit]
+
+
+def build_award_case_slides(
+    *,
+    project: Project,
+    order: int,
+    award_cases: list[dict[str, Any]] | None,
+) -> list[SlideDraft]:
+    """5-4. 광고제 수상작 Case Study — 사례 비교 개요 1장 + 사례당 2장(기획 / 실행·성과). 사례가 없으면 빈 목록."""
+    cases = [c for c in (award_cases or []) if isinstance(c.get("items"), dict)]
+    if not cases:
+        return []
+
+    def _text(c: dict[str, Any], key: str) -> str:
+        return str((c["items"].get(key) or {}).get("text") or NO_PUBLIC_DATA)
+
+    def _url(c: dict[str, Any], key: str) -> str | None:
+        return (c["items"].get(key) or {}).get("source_url")
+
+    slides: list[SlideDraft] = []
+    all_sources = [u for c in cases for u in (c.get("sources") or [])]
+    overview_rows = [
+        [f"{c['brand']} '{c['campaign']}'", c.get("award") or "-", _text(c, "creative_idea"), _text(c, "performance")]
+        for c in cases
+    ]
+    slides.append(
+        SlideDraft(
+            project_id=project.id,
+            section_code=SectionCode.TREND_BENCHMARK.value,
+            slide_order=order,
+            slide_type="AWARD_CASE_OVERVIEW",
+            title="5-4. 광고제 수상작 Case Study — 수상 캠페인 비교 개요",
+            headcopy=f"{'·'.join(c['brand'] for c in cases[:3])} 등 수상작 {len(cases)}건 — 아이디어·성과와 {project.brand_name} 적용 시사점",
+            kpi_cards_json=[],
+            table_json={"headers": ["브랜드·캠페인", "수상", "핵심 아이디어", "성과"], "rows": overview_rows},
+            visual_assets_json=[],
+            bullets_json=[
+                {
+                    "claim": f"{c['brand']}: {_text(c, 'implication')}",
+                    "evidence_quote": None,
+                    "source_name": "광고제 수상작 리서치",
+                    "source_url": _url(c, "implication") or _url(c, "why"),
+                    "fact_id": None,
+                }
+                for c in cases[:3]
+            ],
+            footnote=f"{AWARD_FOOTNOTE_PREFIX} ({', '.join(_domains(all_sources))})",
+        )
+    )
+    order += 1
+
+    total = len(cases)
+    page_titles = ["기획 (배경·목적·인사이트·아이디어·USP)", "실행·성과 (스토리텔링·제작·차별점·선정 이유·성과·시사점)"]
+    for c_idx, c in enumerate(cases, start=1):
+        for p_idx, keys in enumerate(AWARD_PAGE_KEYS):
+            rows = [[AWARD_ITEM_LABELS[k], _text(c, k)] for k in keys]
+            page_sources = [u for u in (_url(c, k) for k in keys) if u]
+            slides.append(
+                SlideDraft(
+                    project_id=project.id,
+                    section_code=SectionCode.TREND_BENCHMARK.value,
+                    slide_order=order,
+                    slide_type="AWARD_CASE_DETAIL",
+                    title=f"5-4 ({c_idx}/{total}). 광고제 수상작 Case Study — {c['brand']} '{c['campaign']}' {page_titles[p_idx]}",
+                    headcopy=(c.get("headline") or f"{c['brand']} '{c['campaign']}' 수상 캠페인 분석") if p_idx == 0 else (
+                        f"선정 이유: {_text(c, 'why')}"
+                    ),
+                    kpi_cards_json=[],
+                    table_json={"headers": ["분석 항목", "내용"], "rows": rows},
+                    visual_assets_json=[
+                        {
+                            "asset_type": "TREND_CASE_DETAIL",
+                            "title": f"{c['brand']} 수상 캠페인",
+                            "caption": c.get("award") or "",
+                            "metadata": {
+                                "brand_name": c["brand"],
+                                "area": "광고제 수상작",
+                                "campaign_name": c["campaign"],
+                                "target_channel": c.get("award") or "",
+                                "source_url": _url(c, "why"),
+                                "source_title": c.get("award") or None,
+                                # 1장은 대표 이미지, 2장은 케이스 필름 썸네일을 우선
+                                "reference_images": list(c.get("images") or [])[:2],
+                                "case_film_url": c.get("case_film_url"),
+                                "item_sources": {k: _url(c, k) for k in keys},
+                                "is_award_case": True,
+                            },
+                        }
+                    ],
+                    # 항목 본문이 이미 표에 있으므로 하단 띠(bullet)는 두지 않는다 — 항목별 출처는 metadata.item_sources
+                    bullets_json=[],
+                    footnote=f"{AWARD_FOOTNOTE_PREFIX} ({', '.join(_domains(page_sources))})"
+                    if page_sources
+                    else AWARD_FOOTNOTE_PREFIX,
+                )
+            )
+            order += 1
+    return slides
 
 
 def _sns_bullets_for_posts(
@@ -2906,7 +3017,7 @@ def build_trend_benchmark_section_slides(
     # 시즌·밈 리서치는 전용 장표에만 쓴다 (5-2·5-3 사례에 섞지 않음)
     trend_sources = [
         s for s in sources
-        if s.section_code == SectionCode.TREND_BENCHMARK.value and s.channel != SEASON_MEME_CHANNEL
+        if s.section_code == SectionCode.TREND_BENCHMARK.value and s.channel not in (SEASON_MEME_CHANNEL, AWARD_CASE_CHANNEL)
     ]
     target_label = (getattr(project, "target_audience", None) or "").strip() or f"{market_label(project)} 핵심 주요 고객"
     # 키워드 발굴 SNS 게시물 썸네일은 전용 장표에만 쓴다 (사례 이미지로 섞지 않음)
@@ -3104,6 +3215,13 @@ def build_trend_benchmark_section_slides(
             )
         )
         order += 1
+
+    # 5-4. 광고제 수상작 Case Study (수집된 경우만)
+    award_slides = build_award_case_slides(
+        project=project, order=order, award_cases=(creative or {}).get("award_cases")
+    )
+    slides.extend(award_slides)
+    order += len(award_slides)
     return slides, order
 
 
