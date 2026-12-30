@@ -64,6 +64,7 @@ def _ensure_project_columns(sync_conn: Any) -> None:
     additions = [
         ("target_audience", "VARCHAR(160) NULL"),
         ("benchmark_brands", "JSON NULL" if dialect != "sqlite" else "TEXT NULL"),
+        ("excluded_brands", "JSON NULL" if dialect != "sqlite" else "TEXT NULL"),
         ("brief_note", "TEXT NULL"),
         ("product_category", "VARCHAR(80) NULL"),
     ]

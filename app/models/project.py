@@ -42,6 +42,8 @@ class Project(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     target_audience: Mapped[str | None] = mapped_column(String(160), nullable=True)
     benchmark_brands: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=list)
+    # 분석에서 뺄 브랜드 (자사명을 포함하는 계열·유사 이름 브랜드 등, #156)
+    excluded_brands: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=list)
     brief_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     competitors: Mapped[list["CompetitorTarget"]] = relationship(

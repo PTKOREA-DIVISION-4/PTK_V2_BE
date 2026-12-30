@@ -4796,6 +4796,20 @@
               ]
             ]
           },
+          "excluded_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "Excluded Brands",
+            "description": "분석에서 제외할 브랜드 (자사 브랜드명을 포함하는 계열·유사 이름 브랜드 등). 이 브랜드만 다룬 자료는 수집·장표에서 빠진다",
+            "examples": [
+              [
+                "자사브랜드 레드"
+              ]
+            ]
+          },
           "brief_note": {
             "anyOf": [
               {
@@ -4924,6 +4938,13 @@
             },
             "type": "array",
             "title": "Benchmark Brands"
+          },
+          "excluded_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excluded Brands"
           },
           "brief_note": {
             "anyOf": [
@@ -5129,6 +5150,21 @@
               }
             ],
             "title": "Benchmark Brands"
+          },
+          "excluded_brands": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 6
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Brands"
           },
           "brief_note": {
             "anyOf": [
@@ -6856,6 +6892,11 @@
             ],
             "title": "Voc Keyword"
           },
+          "brand_excluded": {
+            "type": "boolean",
+            "title": "Brand Excluded",
+            "default": false
+          },
           "review_status": {
             "$ref": "#/components/schemas/ReviewStatus"
           },
@@ -6992,6 +7033,11 @@
               }
             ],
             "title": "Voc Keyword"
+          },
+          "brand_excluded": {
+            "type": "boolean",
+            "title": "Brand Excluded",
+            "default": false
           },
           "review_status": {
             "$ref": "#/components/schemas/ReviewStatus"

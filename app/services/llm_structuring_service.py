@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+
 import asyncio
 import json
 import logging
@@ -22,6 +23,14 @@ from app.repositories.slide_draft_repo import SlideDraftRepository
 from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.common import ProjectStage, SectionCode, SummarySplitMode
 from app.services.collection_orchestrator import extract_best_evidence_quote
+from app.services.brand_exclusion import (
+    append_datalab_overlap_note,
+    apply_brand_exclusion,
+    exclusion_prompt_note,
+    filter_excluded_posts,
+    is_excluded,
+    project_excluded_brands,
+)
 from app.services.consumer_voc_service import label_consumer_voc, voc_label
 from app.services.collection_orchestrator import heartbeat as collection_heartbeat
 from app.services.gap_fill_service import fill_gaps
@@ -98,6 +107,12 @@ class LlmStructuringService:
         creative = await self.source_repo.get_creative_bundle(project_id)
         media_assets = await self.source_repo.list_media_assets(project_id)
 
+        # 분석에서 제외할 브랜드 원문을 뺀다 (#156). 판정은 원문에 저장해 다음 생성 때 재사용
+        sources, excl_changed = await apply_brand_exclusion(self.claude, project, sources)
+        if excl_changed:
+            await self.source_repo.save_voc_labels(excl_changed)
+        sns_posts = filter_excluded_posts(project, sns_posts)
+
         # 소비자 게시글 전체 감성·반응 키워드 판정 (#152) — 결과는 원문에 저장해 다음 생성 때 재사용
         voc_changed = await label_consumer_voc(self.claude, project, sources)
         if voc_changed:
@@ -147,6 +162,7 @@ class LlmStructuringService:
         if self.claude.is_configured() and relevant_sources:
             slides = await self.synthesizer.polish_nominal_endings_with_llm(slides)
         slides = polish_deck_linebreaks([sanitize_slide_draft(s) for s in slides])
+        append_datalab_overlap_note(project, slides)
         await self.slide_repo.replace_all_slides(project_id, paginate_and_reindex(slides))
         project.current_stage = ProjectStage.REVIEW.value
         await self.session.commit()
@@ -205,6 +221,15 @@ class LlmStructuringService:
             sns_posts = await src_repo.list_sns_top_posts(project_id, include_breakout=True)
             creative = await src_repo.get_creative_bundle(project_id)
             media_assets = await src_repo.list_media_assets(project_id)
+
+        # 분석에서 제외할 브랜드 원문을 뺀다 (#156)
+        sources, excl_changed = await apply_brand_exclusion(self.claude, project, sources)
+        if excl_changed:
+            async with db_write_lock:
+                async with ctx.session_factory() as s:
+                    await SourceItemRepository(s).save_voc_labels(excl_changed)
+                    await s.commit()
+        sns_posts = filter_excluded_posts(project, sns_posts)
 
         # 소비자 게시글 전체 감성·반응 키워드 판정 (#152). 원문을 읽은 세션은 닫혔으므로 새 세션으로 저장한다.
         voc_changed = await label_consumer_voc(self.claude, project, sources)
@@ -367,6 +392,7 @@ class LlmStructuringService:
         if self.claude.is_configured():
             await self.synthesizer.polish_nominal_endings_with_llm(deck_for_fill)
         deck_for_fill = polish_deck_linebreaks([sanitize_slide_draft(s) for s in deck_for_fill])
+        append_datalab_overlap_note(project, deck_for_fill)
         await _save_snapshot(deck_for_fill)
         await ctx.update_subtask(
             "polish_layout",
@@ -411,7 +437,7 @@ class LlmStructuringService:
                 result = await fill_gaps(
                     project=project,
                     slides=slides,
-                    research=perplexity.research_topic,
+                    research=_with_exclusion_note(perplexity.research_topic, exclusion_prompt_note(project)),
                     on_progress=_progress,
                 )
             async with db_write_lock:
@@ -527,6 +553,8 @@ class LlmStructuringService:
 
         facts = await self.fact_repo.list_by_project(project_id)
         sources = await self.source_repo.list_for_synthesis(project_id, use_approved_only=False)
+        excluded = project_excluded_brands(project)
+        sources = [s for s in sources if not is_excluded(s, excluded)]  # 저장된 판정만 사용 (#156)
         datalab_series = await self.source_repo.list_datalab(project_id)
         non_summary = [
             s for s in existing if s.section_code != SectionCode.SUMMARY_CONCLUSION.value
@@ -739,3 +767,14 @@ class LlmStructuringService:
             "bullets": bullets,
             "as_is_to_be": as_is_to_be,
         }
+
+
+def _with_exclusion_note(research, note: str):
+    """빈칸 재검색 프롬프트 뒤에 제외 브랜드 지시를 붙인다 (#156)."""
+    if not note:
+        return research
+
+    async def _research(*, query_prompt: str, **kwargs):
+        return await research(query_prompt=query_prompt + note, **kwargs)
+
+    return _research

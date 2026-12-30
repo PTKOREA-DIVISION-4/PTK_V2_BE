@@ -160,6 +160,12 @@ class ProjectCreateRequest(BaseModel):
         description="트렌드 동향 분석 참고 브랜드(미입력 시 타겟·유사 카테고리 기준 자동 선정)",
         examples=[["참고브랜드A", "참고브랜드B"]],
     )
+    excluded_brands: list[str] = Field(
+        default_factory=list,
+        max_length=6,
+        description="분석에서 제외할 브랜드 (자사 브랜드명을 포함하는 계열·유사 이름 브랜드 등). 이 브랜드만 다룬 자료는 수집·장표에서 빠진다",
+        examples=[["자사브랜드 레드"]],
+    )
     brief_note: str | None = Field(
         default=None,
         max_length=10000,
@@ -192,6 +198,7 @@ class ProjectUpdateRequest(BaseModel):
     naver_shopping_category_id: str | None = None
     target_audience: str | None = Field(default=None, max_length=160)
     benchmark_brands: list[str] | None = Field(default=None, max_length=6)
+    excluded_brands: list[str] | None = Field(default=None, max_length=6)
     brief_note: str | None = Field(default=None, max_length=10000)
     competitors: list[CompetitorTargetInput] | None = Field(default=None, max_length=4)
     sns_accounts: list[SnsAccountInput] | None = None
@@ -213,6 +220,7 @@ class ProjectResponse(BaseModel):
     naver_shopping_category_id: str | None = None
     target_audience: str | None = None
     benchmark_brands: list[str] = Field(default_factory=list)
+    excluded_brands: list[str] = Field(default_factory=list)
     brief_note: str | None = None
     competitors: list[CompetitorTargetResponse] = Field(default_factory=list)
     sns_accounts: list[SnsAccountResponse] = Field(default_factory=list)

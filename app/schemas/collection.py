@@ -61,6 +61,8 @@ class SourceItemSummary(BaseModel):
     sentiment: str
     # 소비자 게시글 반응 키워드 (같은 뜻끼리 묶은 대표 키워드, #152). 판정 전·중립이면 없음
     voc_keyword: str | None = None
+    # 분석 제외 브랜드(계열 브랜드) 원문으로 판정돼 장표 생성에서 빠지는지 (#156). 판정은 장표 생성 때 이뤄진다
+    brand_excluded: bool = False
     review_status: ReviewStatus
     has_media: bool = False
     thumbnail_path: str | None = None

@@ -193,6 +193,7 @@
 - **Response (`200 OK`)**: `items` (`SourceItemSummary[]`), `facets` (탭/필터 칩 숫자 배지용 `by_review_status`, `by_section`, `by_channel`, `by_provider`), `total`.
   - `sentiment`: `POSITIVE` | `NEGATIVE` | `NEUTRAL` | `MIXED`. 소비자 게시글(`4_CONSUMER`, 리서치 보고서 제외)은 장표 생성 때 전체를 AI 가 판정해 저장한다. 판정 전이면 기본값 `NEUTRAL`.
   - `voc_keyword`: 소비자 게시글의 반응 키워드(같은 뜻끼리 묶은 대표 키워드, 예: `"흡입력"`). 판정 전이거나 `NEUTRAL` 이면 `null`. 판정 원본은 상세 조회 `metadata_json.voc` (`sentiment`, `keyword`, `theme`, `quote`). `quote` 는 비중립 글에서 AI 가 원문 그대로 뽑은 반응 문장으로, 원문과 글자 대조를 통과한 경우에만 채워진다 (아니면 빈 문자열).
+  - `brand_excluded`: 분석 제외 브랜드(`excluded_brands`) 원문으로 판정돼 장표 생성에서 빠지는 원문이면 `true`. 판정은 장표 생성 때 이뤄지며 근거는 상세 조회 `metadata_json.brand_exclusion` (`excluded`, `verdict`: `KEEP`/`EXCLUDE`, `by`: `RULE`/`AI`, `reason?`). 목록이 바뀌면 다시 판정할 때까지 `false`.
   - `evidence_quote` 는 블로그 검색 발췌에 섞인 화면 문구(`카테고리 이동 {블로그 이름} ·`, 이웃추가 등)를 지우고 내려준다.
 
 #### 4) 수집 원문 전문 & 형광펜 하이라이트 상세 조회 (슬라이드오버용)
@@ -325,6 +326,7 @@
   - `target_audience?: string` — 핵심 타겟 연령대·고객층
   - `benchmark_brands?: string[]` — 트렌드 동향 분석 참고 브랜드 목록 (최대 6개, 미입력 시 자동 선정)
   - `brief_note?: string` — 기획자 사전 요청사항
+  - `excluded_brands?: string[]` (최대 6개) — 분석에서 제외할 브랜드. 자사와 이름이 비슷한 계열 브랜드(예: `A브랜드` 분석 시 `A브랜드 레드`)를 적는다. 앞뒤 공백·중복·자사 브랜드명과 같은 항목은 서버가 뺀다. 장표 생성 때 이 브랜드만 다루는 원문은 규칙으로, 자사와 함께 언급된 원문은 AI 가 판정해 분석에서 뺀다(원문은 지우지 않음, 목록을 비우면 되돌아옴). Perplexity 리서치·빈칸 재검색 질의와 장표 작성 지시에도 '분석 대상 아님' 문구가 붙고, 제외 브랜드가 자사명을 포함하면 데이터랩 장표 각주에 `계열 브랜드 검색 포함 가능` 이 붙는다. `PATCH` 에 `[]` 를 보내면 목록을 비운다.
   - `product_category?: string` (최대 80자) — 제품 카테고리 (예: `비빔 라면`). 산업군(`industry_category`)과 제품명 사이 단계로, 장표의 `국내 ○○ 시장`·`○○ 카테고리` 문구, 시장·소비자 리서치 질의, 경쟁사·시장 키워드 그룹에 쓰인다. 비어 있으면(이전 프로젝트 포함) 제품명으로 대체. `PATCH` 에 빈 문자열을 보내면 값을 지운다. `POST /projects/recommend-keywords` 요청에도 같은 필드를 받는다.
 - **근거 문서 이미지 노출** (`GET /sources`, `GET /sources/{source_id}`):
   - `SourceItemSummary.thumbnail_path?: string` — 크롤링·로컬 아카이빙된 대표 이미지 경로(`/media/{project_id}/{filename}` 변환용)
