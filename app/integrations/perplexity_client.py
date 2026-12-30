@@ -36,7 +36,7 @@ class PerplexityClient(BaseApiClient):
         *,
         topic_title: str,
         query_prompt: str,
-        recency_filter: str = "year",
+        recency_filter: str | None = "year",
         force_refresh: bool = False,
         return_images: bool = False,
     ) -> dict[str, Any]:
@@ -55,8 +55,10 @@ class PerplexityClient(BaseApiClient):
                 {"role": "user", "content": query_prompt},
             ],
             "temperature": 0.1,
-            "search_recency_filter": recency_filter,
         }
+        # None 이면 기간 제한 없이 검색 (수상작처럼 1년보다 오래된 사례)
+        if recency_filter:
+            payload["search_recency_filter"] = recency_filter
         if return_images:
             payload["return_images"] = True
         headers = {

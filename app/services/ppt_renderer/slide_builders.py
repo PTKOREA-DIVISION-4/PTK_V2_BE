@@ -579,7 +579,7 @@ class SlideBuilder:
                 self._draw_brand_voc_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height, own_brand=project.brand_name if project else "")
         elif draft.slide_type == "COMPETITOR_DETAIL" and draft.table_json:
             self._draw_competitor_detail_cards(slide, draft.table_json, left=0.55, top=body_top, width=12.23, height=body_height)
-        elif draft.slide_type == "TREND_BENCHMARK_CASE_DETAIL" and draft.table_json:
+        elif draft.slide_type in ("TREND_BENCHMARK_CASE_DETAIL", "AWARD_CASE_DETAIL") and draft.table_json:
             self._draw_trend_case_detail(slide, draft, top=body_top, height=body_height)
         elif has_table or has_visual:
             self._draw_visual_and_table_body(
@@ -786,7 +786,7 @@ class SlideBuilder:
                 r_brand.font.size = TYPO_BREADCRUMB
                 r_brand.font.bold = True
                 r_brand.font.color.rgb = COLOR_EMPHASIS if is_own_b else COLOR_INK_MUTED
-        elif draft.slide_type == "TREND_BENCHMARK_CASE_DETAIL":
+        elif draft.slide_type in ("TREND_BENCHMARK_CASE_DETAIL", "AWARD_CASE_DETAIL"):
             case_meta = next(
                 (
                     (a.get("metadata") or {})
@@ -2637,10 +2637,12 @@ class SlideBuilder:
             mp.font.color.rgb = COLOR_INK_MUTED
             cur_y += 0.38
 
+        # 수상작 사례 장표는 5~6개 항목, 5-3 트렌드 사례는 4개
+        max_rows = 6 if draft.slide_type == "AWARD_CASE_DETAIL" else 4
         rows = [
             r for r in ((draft.table_json or {}).get("rows") or [])
             if isinstance(r, list) and len(r) >= 2
-        ][:4]
+        ][:max_rows]
         avail_h = max(1.8, (top + height) - cur_y)
         row_h = avail_h / max(1, len(rows))
         label_w = 2.05 if has_imgs else 2.45

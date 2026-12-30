@@ -26,6 +26,7 @@ from app.integrations.scrapecreators_client import ScrapeCreatorsClient
 from app.integrations.web_image_extractor import WebDocumentImageExtractor
 from app.models.base import utcnow_naive
 from app.models.collection import (
+    AwardCaseStudy,
     CreativeInsight,
     DataLabSeries,
     MediaAsset,
@@ -40,10 +41,25 @@ from app.schemas.collection import CollectionRetryRequest, CollectionRunRequest
 from app.schemas.common import ProjectStage, SectionCode
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.kosis_stats_service import KOSIS_PROVIDER, collect_kosis_items
-from app.services.localization import refine_channel
+from app.services.localization import refine_channel, site_name
 from app.services.press_relevance_service import extract_url_date, normalize_press_date, split_snippet_date
 from app.services.project_labels import market_label
 from app.services.research_query_planner import build_perplexity_queries
+from app.services.award_case_service import (
+    AWARD_CASE_CHANNEL,
+    AWARD_CITATION_LIMIT,
+    AWARD_TRANSCRIPT_MAX,
+    SELECTION_SYSTEM_PROMPT,
+    STRUCTURE_SYSTEM_PROMPT,
+    build_deep_dive_query,
+    build_discovery_queries,
+    build_selection_prompt,
+    build_structure_prompt,
+    find_case_film_url,
+    sanitize_case,
+    sanitize_selection,
+    youtube_thumbnail_url,
+)
 from app.services.creative_analysis_service import (
     CREATIVE_BATCH_SIZE,
     CREATIVE_SYSTEM_PROMPT,
@@ -106,6 +122,7 @@ ALL_COLLECTION_SUBTASKS: list[tuple[str, str]] = [
     ("kosis_stats", "통계청 KOSIS 산업 통계 수집"),
     ("media_archiving", "참조 이미지·영상 주요 장면 스크린샷 로컬 아카이빙"),
     ("creative_analysis", "SNS 콘텐츠 크리에이티브 5기준 분석 및 시즌·밈 우수 사례 리서치 (Claude·Perplexity)"),
+    ("award_case_study", "광고제 수상작·우수 캠페인 Case Study 11개 항목 분석 (Perplexity·Claude)"),
 ]
 
 
@@ -610,6 +627,8 @@ class CollectionOrchestrator:
             tasks.append(self._run_news_press(ctx, project, force_refresh))
         if "kosis_stats" in key_set:
             tasks.append(self._run_kosis_stats(ctx, project, force_refresh))
+        if "award_case_study" in key_set:
+            tasks.append(self._run_award_case_study(ctx, project, force_refresh))
 
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -715,6 +734,7 @@ class CollectionOrchestrator:
                         RawSourceItem.provider == "PERPLEXITY",
                         RawSourceItem.channel != "gap_fill",  # 장표 빈칸 보강 근거는 장표 생성 때 관리
                         RawSourceItem.channel != SEASON_MEME_CHANNEL,  # 시즌·밈 리서치는 creative_analysis 단계가 관리
+                        RawSourceItem.channel != AWARD_CASE_CHANNEL,  # 수상작 리서치는 award_case_study 단계가 관리
                         new_items=items,
                     )
                     await session.commit()
@@ -2098,6 +2118,219 @@ class CollectionOrchestrator:
             await ctx.update_subtask(key, status="COMPLETED", progress_pct=100, collected_count=analyzed, log_message=msg)
         except Exception as exc:
             logger.exception("Creative analysis failed for %s", project.id)
+            await ctx.update_subtask(
+                key, status="FAILED", progress_pct=100, error_message=str(exc), log_message=f"실패: {exc}"
+            )
+
+    async def _research_items(
+        self, project: Project, outcomes: list[tuple[str, Any]], *, channel: str, limit: int
+    ) -> tuple[list[dict[str, Any]], list[RawSourceItem]]:
+        """Perplexity 결과 → (프롬프트용 dict, 저장용 원문 자료). 실패·빈 응답은 건너뛴다."""
+        research: list[dict[str, Any]] = []
+        items: list[RawSourceItem] = []
+        for title, out in outcomes:
+            if isinstance(out, Exception) or not isinstance(out, dict):
+                continue
+            content = str(out.get("content") or "")
+            citations = [str(c) for c in (out.get("citations") or []) if str(c).startswith("http")][:limit]
+            if not content:
+                continue
+            research.append({"title": title, "content": content, "citations": citations})
+            quote = extract_best_evidence_quote(content, [project.brand_name, project.industry_category])
+            spans, verified = compute_highlight_spans(content, quote)
+            items.append(
+                RawSourceItem(
+                    project_id=project.id,
+                    section_code=SectionCode.TREND_BENCHMARK.value,
+                    provider="PERPLEXITY",
+                    channel=channel,
+                    title=title[:480],
+                    content=content,
+                    source_url=sanitize_source_url(citations[0]) if citations else None,
+                    published_at=utcnow_naive(),
+                    evidence_quote=quote,
+                    highlight_spans=spans,
+                    sentiment="NEUTRAL",
+                    review_status="PENDING",
+                    metadata_json={
+                        "citations": citations,
+                        "citation_titles": {
+                            str(sr.get("url")): str(sr.get("title"))[:120]
+                            for sr in (out.get("search_results") or [])
+                            if isinstance(sr, dict) and sr.get("url") and sr.get("title")
+                        },
+                        "is_quote_verified": verified,
+                    },
+                )
+            )
+        return research, items
+
+    async def _run_award_case_study(
+        self, ctx: JobContext, project: Project, force_refresh: bool
+    ) -> None:
+        """광고제 수상작 Case Study (#148): 후보 리서치 → 사례 선정 → 사례별 심층 리서치·케이스 필름 자막 → 11개 항목 정리.
+
+        후보 리서치는 선정에만 쓰고 저장하지 않는다 (부록 출처는 사례 근거만). 사례 하나가 실패해도 나머지는 저장한다.
+        """
+        key = "award_case_study"
+        await ctx.update_subtask(key, status="RUNNING", progress_pct=5, log_message="광고제 수상작 후보 리서치 시작")
+        claude = AnthropicClient()
+        if not claude.is_configured():
+            await ctx.update_subtask(
+                key, status="FAILED", progress_pct=100,
+                error_message="ANTHROPIC_API_KEY 미설정", log_message="실패: Claude API 키가 없어 수상작 분석을 건너뜀",
+            )
+            return
+        perplexity = PerplexityClient()
+        try:
+            queries = build_discovery_queries(project)
+            async with heartbeat(ctx, key, "수상작 후보 리서치 응답 대기 중"):
+                outs = await asyncio.gather(
+                    *(
+                        perplexity.research_topic(
+                            topic_title=q.title, query_prompt=q.prompt, recency_filter=None, force_refresh=force_refresh
+                        )
+                        for q in queries
+                    ),
+                    return_exceptions=True,
+                )
+            discovery, _ = await self._research_items(
+                project, [(q.title, o) for q, o in zip(queries, outs)], channel=AWARD_CASE_CHANNEL, limit=AWARD_CITATION_LIMIT
+            )
+            if not discovery:
+                raise RuntimeError("수상작 후보 리서치 결과 없음")
+            await ctx.update_subtask(key, progress_pct=25, log_message=f"후보 리서치 {len(discovery)}/{len(queries)}건 — 사례 선정 중")
+
+            async with heartbeat(ctx, key, "사례 선정 응답 대기 중"):
+                raw_sel = await claude.complete_json(
+                    system_prompt=SELECTION_SYSTEM_PROMPT,
+                    user_prompt=build_selection_prompt(project, discovery),
+                    max_tokens=1500,
+                )
+            allowed = {u for r in discovery for u in r["citations"]}
+            cases = sanitize_selection(raw_sel, allowed)
+            if not cases:
+                raise RuntimeError("수상 출처가 확인된 사례 없음")
+            await ctx.update_subtask(
+                key, progress_pct=35,
+                log_message=f"사례 {len(cases)}건 선정: " + ", ".join(f"{c['brand']} '{c['campaign']}'" for c in cases),
+            )
+
+            deep_queries = [build_deep_dive_query(c) for c in cases]
+            async with heartbeat(ctx, key, "사례별 심층 리서치 응답 대기 중"):
+                deep_outs = await asyncio.gather(
+                    *(
+                        perplexity.research_topic(
+                            topic_title=q.title, query_prompt=q.prompt, recency_filter=None, force_refresh=force_refresh
+                        )
+                        for q in deep_queries
+                    ),
+                    return_exceptions=True,
+                )
+            scrape = ScrapeCreatorsClient()
+            downloader = MediaDownloader()
+            doc_extractor = WebDocumentImageExtractor(downloader=downloader)
+            saved_cases: list[AwardCaseStudy] = []
+            research_items: list[RawSourceItem] = []
+            for idx, (case, q, out) in enumerate(zip(cases, deep_queries, deep_outs), start=1):
+                research, items = await self._research_items(
+                    project, [(q.title, out)], channel=AWARD_CASE_CHANNEL, limit=AWARD_CITATION_LIMIT
+                )
+                if not research:
+                    await ctx.update_subtask(key, log_message=f"'{case['campaign']}' 심층 리서치 실패 — 건너뜀")
+                    continue
+                res = research[0]
+                # 선정 근거가 된 수상 출처도 인용에 넣어 Why 항목이 가리킬 수 있게 한다
+                citations = list(res["citations"])
+                if case["source_url"] not in citations:
+                    citations.append(case["source_url"])
+                res["citations"] = citations
+                items[0].metadata_json = {**(items[0].metadata_json or {}), "citations": citations}
+                film = find_case_film_url(res["content"], citations)
+                transcript = ""
+                if film:
+                    try:
+                        transcript = await scrape.fetch_youtube_transcript(
+                            video_url=film, force_refresh=force_refresh, max_chars=AWARD_TRANSCRIPT_MAX
+                        )
+                    except Exception:
+                        transcript = ""
+                try:
+                    async with heartbeat(ctx, key, f"사례 {idx}/{len(cases)} 정리 응답 대기 중"):
+                        raw_case = await claude.complete_json(
+                            system_prompt=STRUCTURE_SYSTEM_PROMPT,
+                            user_prompt=build_structure_prompt(case, res, transcript),
+                            max_tokens=2500,
+                        )
+                except Exception as exc:
+                    await ctx.update_subtask(key, log_message=f"'{case['campaign']}' 정리 실패: {exc}")
+                    continue
+                data = sanitize_case(raw_case, case, citations, film)
+                if data is None:
+                    await ctx.update_subtask(key, log_message=f"'{case['campaign']}' 수상 근거 출처 확인 불가 — 제외")
+                    continue
+                images: list[dict[str, Any]] = []
+                thumb = youtube_thumbnail_url(film)
+                if thumb:
+                    dl = await downloader.download_image(project_id=project.id, image_url=thumb, prefix="award")
+                    if dl and dl.get("local_path"):
+                        images.append({"local_path": dl["local_path"], "caption": "케이스 필름", "source_url": film})
+                for page in data["sources"][:3]:
+                    if len(images) >= 2:
+                        break
+                    if page == film:
+                        continue
+                    try:
+                        got = await doc_extractor.extract_and_download(project_id=project.id, page_url=page, max_images=1)
+                    except Exception:
+                        got = []
+                    if got and got[0].get("local_path"):
+                        images.append({"local_path": got[0]["local_path"], "caption": site_name(page), "source_url": page})
+                saved_cases.append(
+                    AwardCaseStudy(
+                        project_id=project.id,
+                        rank_order=len(saved_cases) + 1,
+                        brand=data["brand"],
+                        campaign=data["campaign"],
+                        award=data["award"],
+                        headline=data["headline"],
+                        items=data["items"],
+                        case_film_url=film,
+                        images=images,
+                        sources=data["sources"],
+                    )
+                )
+                research_items.extend(items)
+                filled = sum(1 for c in data["items"].values() if c["source_url"])
+                await ctx.update_subtask(
+                    key,
+                    progress_pct=35 + int(idx / len(cases) * 60),
+                    log_message=(
+                        f"사례 {idx}/{len(cases)} '{data['campaign']}' — 11개 항목 중 출처 확인 {filled}개"
+                        + (" · 케이스 필름 자막 반영" if transcript else "")
+                        + f" · 이미지 {len(images)}장"
+                    ),
+                )
+
+            if not saved_cases:
+                raise RuntimeError("저장할 수 있는 사례 없음 (수상 근거 출처 확인 실패)")
+            async with self._db_write_lock:
+                async with self.session_factory() as session:
+                    await session.execute(delete(AwardCaseStudy).where(AwardCaseStudy.project_id == project.id))
+                    session.add_all(saved_cases)
+                    await replace_source_items(
+                        session,
+                        RawSourceItem.project_id == project.id,
+                        RawSourceItem.channel == AWARD_CASE_CHANNEL,
+                        new_items=research_items,
+                    )
+                    await session.commit()
+            await ctx.update_subtask(
+                key, status="COMPLETED", progress_pct=100, collected_count=len(saved_cases),
+                log_message=f"광고제 수상작 사례 {len(saved_cases)}/{len(cases)}건 저장",
+            )
+        except Exception as exc:
+            logger.exception("Award case study failed for %s", project.id)
             await ctx.update_subtask(
                 key, status="FAILED", progress_pct=100, error_message=str(exc), log_message=f"실패: {exc}"
             )

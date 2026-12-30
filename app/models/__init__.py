@@ -1,6 +1,7 @@
 from app.models.api_usage import ApiUsageEvent
 from app.models.base import Base
 from app.models.collection import (
+    AwardCaseStudy,
     CreativeInsight,
     DataLabSeries,
     MediaAsset,
@@ -30,6 +31,7 @@ __all__ = [
     "SnsPostSnapshot",
     "SnsCreativeAnalysis",
     "CreativeInsight",
+    "AwardCaseStudy",
     "FactItem",
     "SlideDraft",
     "PlannerComment",

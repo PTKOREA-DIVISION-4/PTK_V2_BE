@@ -1152,6 +1152,58 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/award-cases": {
+      "get": {
+        "tags": [
+          "Step 2. Data Collection & Bulk Review"
+        ],
+        "summary": "광고제 수상작·우수 캠페인 Case Study 조회 (11개 세부 분석 항목과 출처)",
+        "operationId": "get_award_cases_api_v1_projects__project_id__award_cases_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AwardCasesResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/slides/generate": {
       "post": {
         "tags": [
@@ -3177,6 +3229,147 @@
         },
         "type": "object",
         "title": "AsIsToBeContent"
+      },
+      "AwardCaseImage": {
+        "properties": {
+          "local_path": {
+            "type": "string",
+            "title": "Local Path"
+          },
+          "caption": {
+            "type": "string",
+            "title": "Caption",
+            "default": ""
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "local_path"
+        ],
+        "title": "AwardCaseImage"
+      },
+      "AwardCaseItem": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "근거 출처 (리서치 인용 또는 케이스 필름). 없으면 text 는 '공개 자료 없음'"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "AwardCaseItem"
+      },
+      "AwardCaseResponse": {
+        "properties": {
+          "rank_order": {
+            "type": "integer",
+            "title": "Rank Order"
+          },
+          "brand": {
+            "type": "string",
+            "title": "Brand"
+          },
+          "campaign": {
+            "type": "string",
+            "title": "Campaign"
+          },
+          "award": {
+            "type": "string",
+            "title": "Award",
+            "description": "광고제·연도·부문·등급",
+            "default": ""
+          },
+          "headline": {
+            "type": "string",
+            "title": "Headline",
+            "default": ""
+          },
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AwardCaseItem"
+            },
+            "type": "object",
+            "title": "Items",
+            "description": "11개 세부 분석 항목 — 키: background, objective, insight, creative_idea, storytelling, usp, visual_production, differentiation, why, performance, implication"
+          },
+          "case_film_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Film Url"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/AwardCaseImage"
+            },
+            "type": "array",
+            "title": "Images"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank_order",
+          "brand",
+          "campaign"
+        ],
+        "title": "AwardCaseResponse"
+      },
+      "AwardCasesResponse": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/AwardCaseResponse"
+            },
+            "type": "array",
+            "title": "Cases"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "title": "AwardCasesResponse"
       },
       "CollectionRetryRequest": {
         "properties": {
