@@ -147,6 +147,18 @@ class SourceItemRepository:
         non_rejected = stmt.where(RawSourceItem.review_status != "REJECTED")
         return list((await self.session.execute(non_rejected)).scalars().all())
 
+    async def save_voc_labels(self, items: list[RawSourceItem]) -> None:
+        """소비자 게시글 감성·반응 키워드 판정 결과 저장 (#152).
+
+        진행 표시 생성 경로는 원문을 닫힌 세션에서 읽으므로 객체 변경이 저장되지 않는다. 값을 직접 갱신한다."""
+        for it in items:
+            await self.session.execute(
+                update(RawSourceItem)
+                .where(RawSourceItem.id == it.id)
+                .values(sentiment=it.sentiment, metadata_json=dict(it.metadata_json or {}))
+            )
+        await self.session.flush()
+
     async def clear_by_providers(self, project_id: str, providers: list[str]) -> None:
         await self.session.execute(
             delete(RawSourceItem).where(

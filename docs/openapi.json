@@ -6845,6 +6845,17 @@
             "type": "string",
             "title": "Sentiment"
           },
+          "voc_keyword": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voc Keyword"
+          },
           "review_status": {
             "$ref": "#/components/schemas/ReviewStatus"
           },
@@ -6970,6 +6981,17 @@
           "sentiment": {
             "type": "string",
             "title": "Sentiment"
+          },
+          "voc_keyword": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voc Keyword"
           },
           "review_status": {
             "$ref": "#/components/schemas/ReviewStatus"

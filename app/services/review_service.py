@@ -39,6 +39,7 @@ from app.schemas.review import (
 )
 from app.services.evidence_map import present_groups
 from app.services.llm_structuring_service import LlmStructuringService
+from app.services.consumer_voc_service import voc_theme
 
 
 def _clean_source_title(title: str | None) -> str:
@@ -98,6 +99,7 @@ class ReviewService:
                 published_at=r.published_at,
                 evidence_quote=clean_evidence_quote(r.evidence_quote),
                 sentiment=r.sentiment,
+                voc_keyword=voc_theme(r) or None,
                 review_status=ReviewStatus(r.review_status),
                 has_media=bool(r.media_assets),
                 thumbnail_path=next(
@@ -134,6 +136,7 @@ class ReviewService:
                 HighlightSpan.model_validate(s) for s in (item.highlight_spans or [])
             ],
             sentiment=item.sentiment,
+            voc_keyword=voc_theme(item) or None,
             review_status=ReviewStatus(item.review_status),
             has_media=bool(item.media_assets),
             thumbnail_path=next(

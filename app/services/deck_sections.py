@@ -10,6 +10,12 @@ from app.models.factbook import FactItem, SlideDraft
 from app.models.project import CompetitorTarget, Project
 from app.schemas.common import SectionCode, SummarySplitMode
 from app.services.award_case_service import AWARD_CASE_CHANNEL, AWARD_ITEM_LABELS, AWARD_PAGE_KEYS, NO_PUBLIC_DATA
+from app.services.consumer_voc_service import (
+    REPRESENTATIVE_RULE,
+    REPRESENTATIVE_RULE_SHORT,
+    pick_representative,
+    rank_voc_keywords,
+)
 from app.services.creative_analysis_service import SEASON_MEME_CHANNEL, aggregate_scores, select_posts_for_analysis
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.localization import (
@@ -2597,6 +2603,107 @@ def build_competitor_section_slides(
     return slides, order
 
 
+VOC_KEYWORD_TOP_N = 4  # 실발화 장표가 한 장에 4행이므로 키워드도 방향별 4개
+
+
+def _representative_quotes(entries: list[dict[str, Any]], tags: dict[str, str]) -> list[RawSourceItem]:
+    """키워드 순위 항목마다 대표 발화 1건. tags 에 원문 id → '키워드 N건' 을 채운다."""
+    picked: list[RawSourceItem] = []
+    for entry in entries:
+        rep = pick_representative([s for s in entry["sources"] if s not in picked], voc_quote_text)
+        if rep is None:
+            continue
+        picked.append(rep)
+        tags[rep.id] = f"{entry['keyword']} {entry['count']}건"
+    return picked
+
+
+def build_voc_keyword_slide(
+    *,
+    project: Project,
+    ranking: dict[str, Any],
+    voc_total: int,
+    order: int,
+) -> SlideDraft:
+    """4-3. 긍정·부정(혼합 포함) 반응 키워드 언급 수 순위 (#152)."""
+    pos, neg = ranking["positive"], ranking["negative"]
+    pos_total, neg_total = ranking["positive_total"], ranking["negative_total"]
+    rows: list[list[str]] = []
+    for label, entries in (("긍정", pos), ("아쉬움", neg)):
+        for e in entries:
+            rows.append([label, e["keyword"], f"{e['count']}건", f"{e['share_pct']:.1f}%"])
+
+    head_parts = []
+    if pos:
+        head_parts.append(f"긍정 반응은 '{pos[0]['keyword']}' {pos[0]['count']}건")
+    if neg:
+        head_parts.append(f"아쉬움은 '{neg[0]['keyword']}' {neg[0]['count']}건")
+    headcopy = f"{', '.join(head_parts)}으로 가장 많이 언급"
+
+    def _top_bullet(label: str, entries: list[dict[str, Any]], total: int) -> dict[str, Any] | None:
+        if not entries:
+            return None
+        top = entries[0]
+        rep = pick_representative(top["sources"], voc_quote_text)
+        return {
+            "claim": f"{label} 반응 1위 '{top['keyword']}' {top['count']}건 ({label} 발화 {total}건 중 {top['share_pct']:.1f}%)",
+            "evidence_quote": smart_truncate(clean_slide_text(voc_quote_text(rep)), 95) or None if rep else None,
+            "source_name": channel_label(rep.channel) if rep else None,
+            "source_url": rep.source_url if rep else None,
+            "fact_id": None,
+        }
+
+    bullets = [b for b in (_top_bullet("긍정", pos, pos_total), _top_bullet("아쉬움", neg, neg_total)) if b]
+    pos_cover = sum(e["count"] for e in pos)
+    neg_cover = sum(e["count"] for e in neg)
+    bullets.append(
+        {
+            "claim": (
+                f"상위 키워드가 긍정 발화의 {pos_cover / max(1, pos_total) * 100:.0f}%, "
+                f"아쉬움 발화의 {neg_cover / max(1, neg_total) * 100:.0f}%를 차지"
+            ),
+            "evidence_quote": None,
+            "source_name": None,
+            "source_url": None,
+            "fact_id": None,
+        }
+    )
+    ranked_sources = [src for e in (*pos, *neg) for src in e["sources"]]
+    method = "소비자 게시글마다 AI 가 감성과 반응 키워드를 판정하고, 같은 뜻의 키워드를 묶어 긍정, 아쉬움(부정, 혼합)별 건수 집계"
+    return SlideDraft(
+        project_id=project.id,
+        section_code=SectionCode.CONSUMER.value,
+        slide_order=order,
+        slide_type="CONSUMER_VOC_KEYWORDS",
+        title="4-3. 소비자 분석 — 긍정·아쉬움 반응 키워드 순위 (언급 수)",
+        headcopy=headcopy,
+        table_json={"headers": ["구분", "반응 키워드", "언급 수", "비중"], "rows": rows},
+        bullets_json=bullets,
+        footnote=(
+            f"집계: 소비자 게시글 {voc_total}건 중 긍정 {pos_total}건, 아쉬움(부정, 혼합) {neg_total}건. "
+            "비중은 같은 방향 발화 중 해당 키워드 비율. 출처: 커뮤니티, 블로그, 카페 소비자 게시글"
+        ),
+        evidence_map_json=[
+            evidence_group(
+                element=ELEMENT_TABLE,
+                label="반응 키워드 순위 표",
+                data_type=DATA_QUANT,
+                method=method,
+                method_short=f"긍정 {pos_total}건, 아쉬움(부정, 혼합) {neg_total}건의 반응 키워드별 건수",
+                sources=ranked_sources,
+            ),
+            evidence_group(
+                element=ELEMENT_BULLETS,
+                label="핵심 발견",
+                data_type=DATA_QUANT,
+                method="키워드 순위 표의 건수와 비중, 1위 키워드 대표 발화",
+                method_short="키워드 순위 표 기준",
+                sources=ranked_sources,
+            ),
+        ],
+    )
+
+
 def build_consumer_section_slides(
     *,
     project: Project,
@@ -2649,9 +2756,9 @@ def build_consumer_section_slides(
             part_title="PART 4 · 4. 소비자 분석 (타깃·자사 반응 원인·브랜드 인식)",
             subtitle="사용 장면별 제약·자사 긍정/부정 반응 원인·실발화 및 브랜드별 인식 비교",
             slide_topics=[
-                "4-1~4-3: 사용 장면별 제약·득실, VOC 감성 분포 및 실발화 원문 대조",
-                "4-4: 자사 긍정·부정 반응 원인(Why) 심층 분석",
-                "4-5: 자사·경쟁 브랜드별 소비자 인식 키워드 비교",
+                "4-1~4-4: 사용 장면별 제약·득실, VOC 감성 분포, 긍·부정 반응 키워드 순위 및 대표 발화",
+                "4-5: 자사 긍정·부정 반응 원인(Why) 심층 분석",
+                "4-6: 자사·경쟁 브랜드별 소비자 인식 키워드 비교",
             ],
             kpi_chips=[
                 {"label": "분석 VOC 원문", "value": f"{len(consumer_sources)}건", "delta": f"긍정 {pos_cnt} / 우려 {neg_cnt}", "basis": "블로그·카페·커뮤니티"},
@@ -2726,19 +2833,44 @@ def build_consumer_section_slides(
     )
     order += 1
 
-    # 4-3. 실발화 원문
-    pos_quotes = [s for s in consumer_sources if s.sentiment == "POSITIVE"][:3]
-    neg_quotes = [s for s in consumer_sources if s.sentiment == "NEGATIVE"][:3]
-    if len(neg_quotes) < 2:
-        mixed_quotes = [s for s in consumer_sources if s.sentiment == "MIXED" and s not in neg_quotes]
-        neg_quotes.extend(mixed_quotes[: max(0, 3 - len(neg_quotes))])
+    # 4-3. 긍·부정 반응 키워드 순위 (#152) — 전체 발화에서 많이 언급된 반응부터 보여준다
+    voc_ranking = rank_voc_keywords(consumer_sources, top_n=VOC_KEYWORD_TOP_N)
+    has_voc_ranking = bool(voc_ranking["positive"] or voc_ranking["negative"])
+    if has_voc_ranking:
+        slides.append(
+            build_voc_keyword_slide(
+                project=project,
+                ranking=voc_ranking,
+                voc_total=len(consumer_sources),
+                order=order,
+            )
+        )
+        order += 1
+
+    # 4-4. 실발화 원문 — 키워드 순위가 있으면 상위 키워드마다 대표 발화 1건 (임의 선택 방지)
+    quote_tags: dict[str, str] = {}
+    if has_voc_ranking:
+        pos_quotes = _representative_quotes(voc_ranking["positive"], quote_tags)
+        neg_quotes = _representative_quotes(voc_ranking["negative"], quote_tags)
+    else:
+        pos_quotes = [s for s in consumer_sources if s.sentiment == "POSITIVE"][:3]
+        neg_quotes = [s for s in consumer_sources if s.sentiment == "NEGATIVE"][:3]
+        if len(neg_quotes) < 2:
+            mixed_quotes = [s for s in consumer_sources if s.sentiment == "MIXED" and s not in neg_quotes]
+            neg_quotes.extend(mixed_quotes[: max(0, 3 - len(neg_quotes))])
     voice_rows: list[list[str]] = []
     voc_evidence_items: list[dict[str, Any]] = []
+
+    def _quote_head(src: RawSourceItem) -> str:
+        tag = quote_tags.get(src.id)
+        head = f"{tag}, {channel_label(src.channel)}" if tag else channel_label(src.channel)
+        return head[:24]  # PPTX 인용 카드는 [ ] 안 24자까지를 출처 줄로 읽는다
+
     for i in range(max(len(pos_quotes), len(neg_quotes), 1)):
         pq = smart_truncate(voc_quote_text(pos_quotes[i]), 110) if i < len(pos_quotes) else ""
         nq = smart_truncate(voc_quote_text(neg_quotes[i]), 110) if i < len(neg_quotes) else ""
-        p_cell = f"[{channel_label(pos_quotes[i].channel)}] {pq}" if pq else ""
-        n_cell = f"[{channel_label(neg_quotes[i].channel)}] {nq}" if nq else ""
+        p_cell = f"[{_quote_head(pos_quotes[i])}] {pq}" if pq else ""
+        n_cell = f"[{_quote_head(neg_quotes[i])}] {nq}" if nq else ""
         if p_cell or n_cell:
             voice_rows.append([p_cell, n_cell])
         if i < len(pos_quotes):
@@ -2746,6 +2878,7 @@ def build_consumer_section_slides(
             voc_evidence_items.append(
                 {
                     "sentiment": "POSITIVE",
+                    "keyword": quote_tags.get(ps.id),
                     "channel": channel_label(ps.channel),
                     "title": clean_slide_text(ps.title)[:100],
                     "quote": pq,
@@ -2763,6 +2896,7 @@ def build_consumer_section_slides(
             voc_evidence_items.append(
                 {
                     "sentiment": "NEGATIVE",
+                    "keyword": quote_tags.get(ns.id),
                     "channel": channel_label(ns.channel),
                     "title": clean_slide_text(ns.title)[:100],
                     "quote": nq,
@@ -2782,7 +2916,7 @@ def build_consumer_section_slides(
             section_code=SectionCode.CONSUMER.value,
             slide_order=order,
             slide_type="CONSUMER_VOC_VOICES",
-            title="4-3. 소비자 분석 — 실발화 원문: 선택 이유 vs 불만·이탈 요인",
+            title="4-4. 소비자 분석 — 실발화 원문: 선택 이유 vs 불만·이탈 요인",
             headcopy="커뮤니티·블로그·리뷰 실사용 원문에서 검증된 핵심 추천 근거와 이탈·불만 트리거 대조",
             table_json=(
                 {"headers": ["믿고 사는 이유 (긍정 KBF 발화)", "이탈·고민 요인 (부정/허들 발화)"], "rows": voice_rows[:4]}
@@ -2801,13 +2935,22 @@ def build_consumer_section_slides(
                 else []
             ),
             bullets_json=facts_to_bullets(consumer_facts, fallback_claim="실사용 후기 내 반복 등장 키워드 및 원문 신뢰 요인"),
-            footnote="출처: 커뮤니티·블로그·카페 소비자 게시글 원문",
+            footnote=(
+                f"선정 기준: {REPRESENTATIVE_RULE} ([ ] 안 건수는 4-3 키워드 언급 수). 출처: 커뮤니티, 블로그, 카페 소비자 게시글 원문"
+                if has_voc_ranking
+                else "출처: 커뮤니티·블로그·카페 소비자 게시글 원문"
+            ),
             evidence_map_json=[
                 evidence_group(
                     element=ELEMENT_TABLE,
                     label="실발화 원문 표",
                     data_type=DATA_QUAL,
-                    method="긍정, 부정 소비자 게시글 원문 인용",
+                    method=(
+                        f"긍정, 부정 소비자 게시글 원문 인용. {REPRESENTATIVE_RULE}"
+                        if has_voc_ranking
+                        else "긍정, 부정 소비자 게시글 원문 인용"
+                    ),
+                    method_short=REPRESENTATIVE_RULE_SHORT if has_voc_ranking else None,
                     sources=[*pos_quotes, *neg_quotes],
                     ai_reference_sources=ai_refs,
                 ),
@@ -2817,7 +2960,7 @@ def build_consumer_section_slides(
     )
     order += 1
 
-    # 4-4. 자사 긍정·부정 반응 원인 심층 분석 (Why)
+    # 4-5. 자사 긍정·부정 반응 원인 심층 분석 (Why)
     own_cons_srcs = _filter_brand_sources(consumer_sources, project.brand_name) or consumer_sources
     own_pos_srcs = [s for s in own_cons_srcs if s.sentiment == "POSITIVE"][:3]
     own_neg_srcs = [s for s in own_cons_srcs if s.sentiment in {"NEGATIVE", "MIXED"}][:3]
@@ -2864,7 +3007,7 @@ def build_consumer_section_slides(
             section_code=SectionCode.CONSUMER.value,
             slide_order=order,
             slide_type="OWN_SENTIMENT_DEEP_DIVE",
-            title=f"4-4. 소비자 분석 — {project.brand_name} 긍정·부정 반응의 구체적 원인 분석",
+            title=f"4-5. 소비자 분석 — {project.brand_name} 긍정·부정 반응의 구체적 원인 분석",
             headcopy=f"{project.brand_name} {project.product_name}에 대한 소비자 만족 이유와 불만·이탈 원인 심층 진단",
             table_json=(
                 {
@@ -2905,7 +3048,7 @@ def build_consumer_section_slides(
     )
     order += 1
 
-    # 4-5. 브랜드별 소비자 인식 비교
+    # 4-6. 브랜드별 소비자 인식 비교
     compare_brands = [project.brand_name, *[c.brand_name for c in project.competitors[:4]]]
     comp_brand_rows = []
     brand_sentiment_rows: list[dict[str, Any]] = []
@@ -2949,7 +3092,7 @@ def build_consumer_section_slides(
             section_code=SectionCode.CONSUMER.value,
             slide_order=order,
             slide_type="CONSUMER_BRAND_COMPARE",
-            title="4-5. 소비자 분석 — 자사·경쟁사 브랜드별 소비자 인식 키워드 비교",
+            title="4-6. 소비자 분석 — 자사·경쟁사 브랜드별 소비자 인식 키워드 비교",
             headcopy=f"{project.brand_name} 대비 경쟁 브랜드 선택 시 소비자가 언급하는 인식 격차와 전환 장벽 진단",
             table_json={
                 "headers": ["브랜드", "핵심 호감·연상 키워드", "우려·이탈 키워드", "자사 시사점"],

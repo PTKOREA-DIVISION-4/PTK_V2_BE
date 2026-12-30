@@ -24,6 +24,7 @@ from app.services.brand_name_guard import (
     canonical_brand_list,
     extract_rendered_sns_brands,
 )
+from app.services.consumer_voc_service import rank_voc_keywords
 from app.services.datalab_metrics_service import DataLabMetricsService
 from app.services.deck_sections import (
     KPI_BASIS_MAX,
@@ -59,6 +60,22 @@ from app.services.deck_linebreak_polisher import (
 )
 
 logger = logging.getLogger(__name__)
+
+def _keyword_ranking_brief(sources: list[RawSourceItem]) -> dict[str, Any]:
+    """AI 합성에 넘길 소비자 반응 키워드 순위 (#152). 원문 객체는 빼고 키워드·건수만."""
+    ranking = rank_voc_keywords(sources, top_n=5)
+    if not (ranking["positive"] or ranking["negative"]):
+        return {}
+    return {
+        "positive": [{"keyword": e["keyword"], "count": e["count"]} for e in ranking["positive"]],
+        "negative_or_mixed": [{"keyword": e["keyword"], "count": e["count"]} for e in ranking["negative"]],
+        "positive_total": ranking["positive_total"],
+        "negative_or_mixed_total": ranking["negative_total"],
+    }
+
+
+# 표를 시스템이 집계·선정 기준으로 채우는 장표 — AI 합성 블록의 table 을 적용하지 않는다 (#152)
+VOC_FIXED_TABLE_TYPES: frozenset[str] = frozenset({"CONSUMER_VOC_VOICES", "CONSUMER_VOC_KEYWORDS"})
 
 
 def _target_label(project: Project) -> str:
@@ -1208,6 +1225,7 @@ class DeckSynthesizer:
             "sns_profiles": sns_profiles,
             "sns_posts": sns_items,
             "consumer_voc": voc_items,
+            "consumer_keyword_ranking": _keyword_ranking_brief(sources),
             "sns_anomalies": sns_anomalies,
             # 보도 주제·시기·브랜드별 분포 (장표에 쓸 내용). 수집 품질 지표는 넘기지 않는다.
             "press_overview": {
@@ -1446,15 +1464,17 @@ class DeckSynthesizer:
             f"{whitelist_block}\n\n"
             f"[Perplexity 소비자 리서치]\n{json.dumps(cons_reports, ensure_ascii=False)}\n\n"
             f"[실소비자 커뮤니티/블로그 VOC]\n{json.dumps(ctx['consumer_voc'], ensure_ascii=False)}\n\n"
+            f"[소비자 반응 키워드 순위 — 전체 게시글 판정 집계, 건수 그대로 사용]\n{json.dumps(ctx.get('consumer_keyword_ranking') or {}, ensure_ascii=False)}\n\n"
             f"{PPT_STYLE_PROMPT_RULES}\n\n"
             "아래 5개 소비자 분석 블록 JSON을 작성해줘. 각 블록 bullets 3개({claim, evidence_quote, source_name, source_url}) 필수.\n"
+            "consumer_voc·consumer_voc_voices 의 headcopy·bullets 에서 긍정·부정(아쉬움) 상위 반응을 말할 때는 위 키워드 순위의 키워드와 건수를 따를 것. 순위가 비어 있지 않으면 순위에 없는 키워드를 '상위'·'가장 많은' 반응이라고 쓰지 말 것.\n"
             "consumer_target은 단순 인구통계가 아니라 구체적 '사용 장면(Usage Scenario)'별 물리·규정 제약 조건과 기능 선택의 득·실(Trade-off)을 반드시 도출할 것.\n"
             f"own_sentiment_deep_dive는 자사 '{project.brand_name}' 단독으로 소비자가 긍정적으로 느끼는 이유(긍정 3행)와 부정·이탈을 느끼는 이유(부정 3행)를 "
             "단순 키워드가 아니라 '왜 그렇게 느끼는지(Why)' 구체적 원인과 근거 중심으로 정리할 것.\n"
             "반환 JSON 키:\n"
             "- consumer_target: {headcopy, table:{headers:['사용 장면(Usage Scenario)','물리·환경 제약','기능 득(Gain)','기능 실(Trade-off)'], rows(VOC·리서치로 확인된 장면만 2~3행, 각 셀 <=40자)}, bullets(3개), footnote}\n"
             "- consumer_voc: {headcopy, bullets(3개 — 감성 분포 및 채널별 발화 특성), footnote}\n"
-            "- consumer_voc_voices: {headcopy, table:{headers:['믿고 사는 이유 (긍정 KBF 발화)','이탈·고민 요인 (우려/허들 발화)'], rows(3~4행)}, bullets(3개), footnote}\n"
+            "- consumer_voc_voices: {headcopy, bullets(3개 — 긍·부정 상위 반응 키워드와 대표 발화가 보여주는 선택 이유·이탈 요인)} (원문 인용 표는 시스템이 키워드 순위 기준으로 채우므로 table·footnote 를 쓰지 말 것)\n"
             "- own_sentiment_deep_dive: {headcopy, table:{headers:['구분','핵심 요인','왜 그렇게 느끼는가 (구체적 이유)','근거·시사점'], rows(긍정 3행 + 부정 3행, 1열은 '긍정' 또는 '부정')}, bullets(3개 — 자사 긍정 강점 유지·부정 원인 해소 방향), footnote}\n"
             "- consumer_brand_compare: {headcopy, table:{headers:['브랜드','핵심 호감·연상 키워드','우려·이탈 키워드','자사 시사점'], rows(3~5행)}, bullets(3개), footnote}"
         )
@@ -1787,7 +1807,8 @@ class DeckSynthesizer:
                     slide.headcopy = hc[:180]
                 if "kpi_cards" in block and slide.slide_type not in (sns_slides | press_slides):
                     slide.kpi_cards_json = _sanitize_kpis(block.get("kpi_cards"), list(slide.kpi_cards_json or []))
-                if "table" in block and slide.slide_type not in press_slides:
+                # 실발화 표는 키워드 순위 기준 대표 발화로 채운다 — AI 가 예시를 골라 덮어쓰지 않게 (#152)
+                if "table" in block and slide.slide_type not in press_slides and slide.slide_type not in VOC_FIXED_TABLE_TYPES:
                     prev_table = slide.table_json
                     slide.table_json = _sanitize_table(block.get("table"), slide.table_json)
                     if slide.table_json is not prev_table:

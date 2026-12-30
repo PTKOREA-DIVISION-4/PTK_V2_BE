@@ -22,6 +22,7 @@ from app.repositories.slide_draft_repo import SlideDraftRepository
 from app.repositories.source_item_repo import SourceItemRepository
 from app.schemas.common import ProjectStage, SectionCode, SummarySplitMode
 from app.services.collection_orchestrator import extract_best_evidence_quote
+from app.services.consumer_voc_service import label_consumer_voc, voc_label
 from app.services.collection_orchestrator import heartbeat as collection_heartbeat
 from app.services.gap_fill_service import fill_gaps
 from app.services.text_cleanup import clean_evidence_quote
@@ -96,6 +97,11 @@ class LlmStructuringService:
         sns_posts = await self.source_repo.list_sns_top_posts(project_id, include_breakout=True)
         creative = await self.source_repo.get_creative_bundle(project_id)
         media_assets = await self.source_repo.list_media_assets(project_id)
+
+        # 소비자 게시글 전체 감성·반응 키워드 판정 (#152) — 결과는 원문에 저장해 다음 생성 때 재사용
+        voc_changed = await label_consumer_voc(self.claude, project, sources)
+        if voc_changed:
+            await self.source_repo.save_voc_labels(voc_changed)
 
         relevant_sources, tag_by_source_id = await self._select_relevant_sources(project, sources)
 
@@ -199,6 +205,14 @@ class LlmStructuringService:
             sns_posts = await src_repo.list_sns_top_posts(project_id, include_breakout=True)
             creative = await src_repo.get_creative_bundle(project_id)
             media_assets = await src_repo.list_media_assets(project_id)
+
+        # 소비자 게시글 전체 감성·반응 키워드 판정 (#152). 원문을 읽은 세션은 닫혔으므로 새 세션으로 저장한다.
+        voc_changed = await label_consumer_voc(self.claude, project, sources)
+        if voc_changed:
+            async with db_write_lock:
+                async with ctx.session_factory() as s:
+                    await SourceItemRepository(s).save_voc_labels(voc_changed)
+                    await s.commit()
 
         relevant_sources, tag_by_source_id = await self._select_relevant_sources(project, sources)
 
@@ -613,7 +627,8 @@ class LlmStructuringService:
             info = class_map.get(src.id)
             if info:
                 sent = str(info.get("sentiment") or "").upper()
-                if sent in valid_sentiments:
+                # 소비자 게시글 전체 판정(#152)이 끝난 원문은 그 결과를 유지한다
+                if sent in valid_sentiments and voc_label(src) is None:
                     src.sentiment = sent
                 if info.get("category_tag"):
                     tag_by_id[src.id] = clean_slide_text(str(info["category_tag"]))[:60]
