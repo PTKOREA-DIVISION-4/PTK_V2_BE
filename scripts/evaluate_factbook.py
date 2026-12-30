@@ -31,12 +31,28 @@ def post_json(path: str, body: dict | None = None):
     return json.loads(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
 
 
+SOURCES_PAGE_SIZE = 200  # API 상한 (page_size le=200)
+SOURCES_MAX_PAGES = 50  # 안전 상한: 1만 건
+
+
+def fetch_all_sources(pid: str) -> list[dict]:
+    """원문 자료를 모든 페이지에서 읽는다. 첫 페이지만 읽으면 200건 밖 자료(예: 보도 기사)가 채점에서 빠진다."""
+    items: list[dict] = []
+    for page in range(1, SOURCES_MAX_PAGES + 1):
+        res = get_json(f"/projects/{pid}/sources?page={page}&page_size={SOURCES_PAGE_SIZE}")
+        batch = res.get("items") or []
+        items.extend(batch)
+        total = res.get("total")
+        if not batch or len(batch) < SOURCES_PAGE_SIZE or (isinstance(total, int) and len(items) >= total):
+            break
+    return items
+
+
 def evaluate(pid: str, pptx_path: Path, api_base: str = API) -> dict:
     global API
     API = api_base.rstrip("/")
     slides = get_json(f"/projects/{pid}/slides")
-    sources_res = get_json(f"/projects/{pid}/sources?page=1&page_size=200")
-    sources = sources_res["items"]
+    sources = fetch_all_sources(pid)
     dl = get_json(f"/projects/{pid}/datalab")
     sns = get_json(f"/projects/{pid}/sns-top5")
     qc = post_json(f"/projects/{pid}/exports/qc")
